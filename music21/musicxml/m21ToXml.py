@@ -1415,6 +1415,8 @@ class ScoreExporter(XMLExporterBase, PartStaffExporterMixin):
         self.refStreamOrTimeRange = [0.0, self.highestTime]
 
         self.partExporterList: list[PartExporter] = []
+        # divisions shared by joined PartStaffs, keyed by id(staffGroup)
+        self.staffGroupDivisions: dict[int, int] = {}
 
         self.groupsToJoin: list[layout.StaffGroup] = []
         # key = id(stream) (NB: not stream.id); value = .instrumentStream
@@ -2654,6 +2656,8 @@ class PartExporter(XMLExporterBase):
         # keep track of this so that we only put out new attributes when something
         # has changed
         self.lastDivisions = None
+        # divisions per quarter for this part; computed in parse()
+        self.currentDivisions = defaults.divisionsPerQuarter
 
         # The staffGroup to which this part belongs (if it belongs to one)
         self.staffGroup: layout.StaffGroup|None = None
@@ -2705,6 +2709,8 @@ class PartExporter(XMLExporterBase):
             raise MusicXMLExportException(
                 'Cannot export with makeNotation=False if there are no measures')
 
+        self.currentDivisions = self._computeDivisions()
+
         # make sure that all instances of the same class have unique ids
         self.spannerBundle.setIdLocals()
 
@@ -2728,6 +2734,40 @@ class PartExporter(XMLExporterBase):
             self.xmlRoot.append(mxMeasure)
 
         return self.xmlRoot
+
+    def _computeDivisions(self) -> int:
+        '''
+        Smallest multiple of the default divisions that represents every duration
+        in this part exactly, so exotic tuplets survive a round trip. Joined
+        PartStaffs share one value, since they become a single written part.
+        '''
+        groupKey: int|None = None
+        partStreams = [self.stream]
+        if self.staffGroup is not None and self.parent is not None:
+            groupKey = id(self.staffGroup)
+            cached = self.parent.staffGroupDivisions.get(groupKey)
+            if cached is not None:
+                return cached
+            partStreams += [pex.stream for pex in self.parent.partExporterList
+                            if pex is not self and pex.staffGroup is self.staffGroup]
+
+        denominators = {fractions.Fraction(el.duration.quarterLength).denominator
+                        for partStream in partStreams
+                        for el in partStream.recurse().notesAndRests}
+        divisions = defaults.divisionsPerQuarter
+        # 11 * 13 admits an 11-tuplet (or 13, or both) without letting
+        # divisions grow without bound; beyond that, keep the default rounding.
+        maxDivisions = defaults.divisionsPerQuarter * 11 * 13
+        for denominator in denominators:
+            candidate = math.lcm(divisions, denominator)
+            if candidate > maxDivisions:
+                divisions = defaults.divisionsPerQuarter
+                break
+            divisions = candidate
+
+        if groupKey is not None and self.parent is not None:
+            self.parent.staffGroupDivisions[groupKey] = divisions
+        return divisions
 
     def instrumentSetup(self):
         '''
@@ -3128,7 +3168,8 @@ class MeasureExporter(XMLExporterBase):
 
         self.parent = parent
         self.xmlRoot = Element('measure')
-        self.currentDivisions = defaults.divisionsPerQuarter
+        self.currentDivisions = getattr(parent, 'currentDivisions',
+                                         defaults.divisionsPerQuarter)
 
         # Adding ids to measure in the MusicXML export
         synchronizeIds(self.xmlRoot, self.stream)
@@ -7146,8 +7187,9 @@ class MeasureExporter(XMLExporterBase):
         # TODO: footnote
         # TODO: level
 
-        # TODO: Do something more intelligent with this
-        self.currentDivisions = defaults.divisionsPerQuarter
+        # divisions come from the part; see PartExporter._computeDivisions
+        self.currentDivisions = getattr(self.parent, 'currentDivisions',
+                                         defaults.divisionsPerQuarter)
 
         if self.parent is None or self.currentDivisions != self.parent.lastDivisions:
             mxDivisions = SubElement(mxAttributes, 'divisions')

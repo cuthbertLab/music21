@@ -1108,6 +1108,68 @@ class Test(unittest.TestCase):
         self.assertEqual(len(mxArpeggios), 1)
         self.assertIsNone(mxArpeggios[0].get('number'))
 
+    def test_eleven_tuplet_round_trip(self):
+        # Durations whose denominators do not divide the default divisions
+        # must be written exactly, not rounded (and must be re-writable).
+        def roundTrip(s, makeNotation=True):
+            if makeNotation:
+                xmlOut = self.getXml(s)
+            else:
+                gex = GeneralObjectExporter()
+                gex.makeNotation = False
+                xmlOut = gex.parse(s).decode('utf-8')
+            reread = converter.parseData(xmlOut, format='musicxml')
+            qls = [fractions.Fraction(n.quarterLength)
+                   for n in reread.recurse().notes]
+            return xmlOut, qls, reread
+
+        with self.subTest(case='11-tuplet read from divisions=11 file'):
+            tm = ('<time-modification><actual-notes>11</actual-notes>'
+                  '<normal-notes>4</normal-notes></time-modification>')
+            notesXml = ''.join(
+                f'<note><pitch><step>C</step><octave>5</octave></pitch>'
+                f'<duration>1</duration><type>16th</type>{tm}</note>'
+                for _ in range(11))
+            xmlIn = ('<?xml version="1.0" encoding="UTF-8"?>'
+                     '<score-partwise version="4.0"><part-list>'
+                     '<score-part id="P1"><part-name>P</part-name></score-part></part-list>'
+                     '<part id="P1"><measure number="1"><attributes>'
+                     '<divisions>11</divisions><time><beats>1</beats><beat-type>4</beat-type>'
+                     '</time><clef><sign>G</sign><line>2</line></clef></attributes>'
+                     + notesXml + '</measure></part></score-partwise>')
+            s = converter.parseData(xmlIn, format='musicxml')
+            self.assertEqual(
+                {fractions.Fraction(n.quarterLength) for n in s.recurse().notes},
+                {fractions.Fraction(1, 11)})
+            xmlOut, qls, reread = roundTrip(s)
+            self.assertIn('<divisions>110880</divisions>', xmlOut)
+            self.assertEqual(set(qls), {fractions.Fraction(1, 11)})
+            self.assertEqual(sum(qls), fractions.Fraction(1, 1))
+            # re-writing the re-read score is stable and still exact
+            _, qls2, _ = roundTrip(reread)
+            self.assertEqual(set(qls2), {fractions.Fraction(1, 11)})
+
+        with self.subTest(case='eleven notes of 3/11 quarter'):
+            m = stream.Measure(number=1)
+            for _ in range(11):
+                n = note.Note('C5')
+                n.duration = duration.Duration(fractions.Fraction(3, 11))
+                m.append(n)
+            xmlOut, qls, reread = roundTrip(stream.Score([stream.Part([m])]))
+            self.assertEqual(set(qls), {fractions.Fraction(3, 11)})
+            self.assertEqual(sum(qls), fractions.Fraction(3, 1))
+            # must not raise "inexpressible" on re-write; stable without
+            # re-barring (makeNotation may split 3/11 into tied 1/11 + 2/11)
+            _, qls2, _ = roundTrip(reread, makeNotation=False)
+            self.assertEqual(set(qls2), {fractions.Fraction(3, 11)})
+
+        with self.subTest(case='plain quarters keep default divisions'):
+            m = stream.Measure(number=1)
+            m.append(meter.TimeSignature('4/4'))
+            m.repeatAppend(note.Note('C5', quarterLength=1), 4)
+            xmlOut = self.getXml(stream.Score([stream.Part([m])]))
+            self.assertEqual(xmlOut.count('<divisions>10080</divisions>'), 1)
+
     def testExportChordSymbolsWithRealizedDurations(self):
 
         def realizeDurationsAndAssertTags(mm: stream.Measure, forwardTag=False, offsetTag=False):
