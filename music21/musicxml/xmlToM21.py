@@ -2076,11 +2076,8 @@ class PartParser(XMLParserBase):
         # requires creating a new instrument.
 
         if self.activeInstrument is not None:
-            if (self.activeInstrument.transposition is None
-                    and self.firstMeasureParsed is False):
-                # We already created an instrument (activeInstrument) from the
-                # PartInfo. We haven't done anything with it yet, so
-                # no need for a change of instrument
+            if self.firstMeasureParsed is False:
+                # Guessed from PartInfo and unused yet; STEP 2 overwrites its default.
                 pass
                 # warnings.warn('Put trans on active instrument', MusicXMLWarning)
             elif self.activeInstrument.transposition != newTransposition:
