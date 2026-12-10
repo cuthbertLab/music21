@@ -1232,14 +1232,23 @@ class Converter:
 # ------------------------------------------------------------------------------
 # module level convenience methods
 
-# pylint: disable=redefined-builtin
-# noinspection PyShadowingBuiltins
-def writesUnifiedOpusFiles(format: str | None) -> bool:
-    if format is None:
+def writesUnifiedOpusFiles(fmt: str | None) -> bool:
+    '''
+    Given a format string, returns whether or not the associated writer can
+    write an Opus (i.e. multiple Scores) into a single file. Currently, this
+    is only supported by the Lilypond writer.
+
+        >>> converter.writesUnifiedOpusFiles('lily')
+        True
+        >>> converter.writesUnifiedOpusFiles('musicxml')
+        False
+
+    '''
+    if fmt is None:
         return False
 
     v = Converter()
-    v.setSubConverterFromFormat(format)
+    v.setSubConverterFromFormat(fmt)
 
     if v.subConverter is None:
         return False
@@ -1247,6 +1256,8 @@ def writesUnifiedOpusFiles(format: str | None) -> bool:
         return False
     return v.subConverter.writesUnifiedOpusFiles
 
+# pylint: disable=redefined-builtin
+# noinspection PyShadowingBuiltins
 def parseFile(fp,
               number=None,
               format=None,
