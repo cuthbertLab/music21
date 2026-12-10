@@ -792,6 +792,141 @@ class Test(unittest.TestCase):
         s = converter.parse(testPrimitive.directions31a)
         self.assertEqual(len(s[dynamics.Crescendo]), 2)
 
+    def testImportWedgeStopBeforeStart(self):
+        import warnings
+        from music21 import converter
+
+        head = ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<score-partwise version="4.0"><part-list>'
+                '<score-part id="P1"><part-name>P</part-name></score-part></part-list>'
+                '<part id="P1">')
+        attrs = ('<attributes><divisions>1</divisions>'
+                 '<time><beats>4</beats><beat-type>4</beat-type></time>'
+                 '<clef><sign>G</sign><line>2</line></clef></attributes>')
+
+        def n(step, octave=4, dur=1, voice=1):
+            kind = {1: 'quarter', 4: 'whole'}[dur]
+            return (f'<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>'
+                    f'<duration>{dur}</duration><voice>{voice}</voice>'
+                    f'<type>{kind}</type></note>')
+
+        def wedge(kind):
+            return (f'<direction><direction-type><wedge type="{kind}" number="1"/>'
+                    '</direction-type></direction>')
+
+        bar1 = ('<measure number="1">' + attrs + n('C') + n('D') + wedge('stop')
+                + n('E') + n('F') + '<backup><duration>4</duration></backup>'
+                + wedge('crescendo') + n('C', 3, 4, voice=2) + '</measure>')
+        bar2 = ('<measure number="2">' + wedge('diminuendo') + n('G') + n('A')
+                + wedge('stop') + n('B') + n('C', 5) + '</measure>')
+        with warnings.catch_warnings(record=True) as wList:
+            warnings.simplefilter('always')
+            s = converter.parseData(head + bar1 + bar2 + '</part></score-partwise>',
+                                    format='musicxml')
+        self.assertFalse([w for w in wList if 'wedge' in str(w.message).lower()])
+
+        def spans(w):
+            return [(e.nameWithOctave, e.measureNumber, float(e.getOffsetInHierarchy(s)))
+                    for e in w.getSpannedElements()]
+
+        cresc = s[dynamics.Crescendo]
+        dim = s[dynamics.Diminuendo]
+        self.assertEqual(len(cresc), 1)
+        self.assertEqual(len(dim), 1)
+        self.assertEqual(cresc[0].idLocal, '1')
+        self.assertEqual(dim[0].idLocal, '1')
+        self.assertEqual(spans(cresc[0]), [('C3', 1, 0.0), ('D4', 1, 1.0)])
+        self.assertEqual(spans(dim[0]), [('G4', 2, 4.0), ('A4', 2, 5.0)])
+
+    def testImportWedgeStrayStopBeforeLaterStart(self):
+        import warnings
+        from music21 import converter
+
+        head = ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<score-partwise version="4.0"><part-list>'
+                '<score-part id="P1"><part-name>P</part-name></score-part></part-list>'
+                '<part id="P1">')
+        attrs = ('<attributes><divisions>1</divisions>'
+                 '<time><beats>4</beats><beat-type>4</beat-type></time>'
+                 '<clef><sign>G</sign><line>2</line></clef></attributes>')
+        n = {p: (f'<note><pitch><step>{p[0]}</step><octave>{p[1]}</octave></pitch>'
+                 '<duration>1</duration><voice>1</voice><type>quarter</type></note>')
+             for p in ('C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5')}
+        wedge = lambda kind: (f'<direction><direction-type><wedge type="{kind}" number="1"/>'
+                              '</direction-type></direction>')
+        bar1 = ('<measure number="1">' + attrs + n['C4'] + wedge('stop') + n['D4']
+                + wedge('crescendo') + n['E4'] + n['F4'] + '</measure>')
+        bar2 = ('<measure number="2">' + n['G4'] + wedge('stop') + n['A4']
+                + n['B4'] + n['C5'] + '</measure>')
+        with warnings.catch_warnings(record=True) as wList:
+            warnings.simplefilter('always')
+            s = converter.parseData(head + bar1 + bar2 + '</part></score-partwise>',
+                                    format='musicxml')
+
+        wedgeWarnings = [str(w.message) for w in wList if 'wedge' in str(w.message).lower()]
+        self.assertEqual(len(wedgeWarnings), 1)
+        self.assertIn('m. 1', wedgeWarnings[0])
+
+        cresc = s[dynamics.Crescendo]
+        self.assertEqual(len(cresc), 1)
+        self.assertFalse(s[dynamics.Diminuendo])
+        spans = [(e.nameWithOctave, e.measureNumber, float(e.getOffsetInHierarchy(s)))
+                 for e in cresc[0].getSpannedElements()]
+        self.assertEqual(spans, [('E4', 1, 2.0), ('G4', 2, 4.0)])
+
+    def testDirectionSpannerStopBeforeStart(self):
+        import warnings
+        from music21 import converter
+
+        head = ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<score-partwise version="4.0"><part-list>'
+                '<score-part id="P1"><part-name>P</part-name></score-part></part-list>'
+                '<part id="P1">')
+        attrs = ('<attributes><divisions>1</divisions>'
+                 '<time><beats>4</beats><beat-type>4</beat-type></time>'
+                 '<clef><sign>G</sign><line>2</line></clef></attributes>')
+
+        def note(step, octave=4, dur=1, voice=1):
+            kind = {1: 'quarter', 4: 'whole'}[dur]
+            return (f'<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>'
+                    f'<duration>{dur}</duration><voice>{voice}</voice>'
+                    f'<type>{kind}</type></note>')
+
+        def direction(xml):
+            return f'<direction><direction-type>{xml}</direction-type></direction>'
+
+        cases = {
+            'dashes': ('<dashes type="stop" number="1"/>',
+                       '<dashes type="start" number="1"/>',
+                       spanner.Line),
+            'octave-shift': ('<octave-shift type="stop" number="1"/>',
+                             '<octave-shift type="down" number="1" size="8"/>',
+                             spanner.Ottava),
+            'pedal': ('<pedal type="stop" number="1"/>',
+                      '<pedal type="start" number="1"/>',
+                      expressions.PedalMark),
+        }
+        for tag, (stop, start, spClass) in cases.items():
+            with self.subTest(tag=tag):
+                bar = ('<measure number="1">' + attrs + note('C') + note('D')
+                       + direction(stop) + note('E') + note('F')
+                       + '<backup><duration>4</duration></backup>'
+                       + direction(start) + note('C', 3, 4, voice=2) + '</measure>')
+                with warnings.catch_warnings(record=True) as wList:
+                    warnings.simplefilter('always')
+                    s = converter.parseData(head + bar + '</part></score-partwise>',
+                                            format='musicxml')
+                self.assertFalse([w for w in wList if tag in str(w.message).lower()])
+                spans = list(s.spannerBundle.getByClass(spClass))
+                self.assertEqual(len(spans), 1)
+                self.assertTrue(spans[0].completeStatus)
+                if tag == 'dashes':
+                    self.assertEqual(spans[0].endTick, 'none')
+                spannedNames = [(e.nameWithOctave, float(e.getOffsetInHierarchy(s)))
+                                for e in spans[0].getSpannedElements()]
+                self.assertIn(('C3', 0.0), spannedNames)
+                self.assertIn(('D4', 1.0), spannedNames)
+
     def testBracketImportB(self):
         from music21 import converter
         from music21.musicxml import testPrimitive

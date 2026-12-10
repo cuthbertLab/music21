@@ -2473,6 +2473,14 @@ class MeasureParser(XMLParserBase):
         # key is PedalMark; value is OffsetQL
         self.pedalToStartOffset: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
+        # Stops parsed before their starts (possible across voices):
+        # key is (spanner class name used for lookup, idLocal); value is
+        # (offset in measure of the stop, last note at the stop or None,
+        # stop direction element).
+        self.deferredSpannerStops: dict[
+            tuple[str, str|None], tuple[OffsetQL|None, note.GeneralNote|None, ET.Element]
+        ] = {}
+
     def xmlSound(self, mxSound: ET.Element) -> None:
         '''
         Convert a <sound> tag; delegates to
@@ -2666,6 +2674,13 @@ class MeasureParser(XMLParserBase):
                 if methName is not None:
                     meth = getattr(self, methName)
                     meth(mxObj)
+
+        for (_, _), (_, _, stopObj) in self.deferredSpannerStops.items():
+            warnings.warn(
+                f"'{stopObj.tag}' stop without start in m. {self.measureNumber}",
+                MusicXMLWarning,
+                stacklevel=2,
+            )
 
         if self.useVoices:
             for v in self.stream.iter().voices:
@@ -4243,6 +4258,53 @@ class MeasureParser(XMLParserBase):
         self.setPlacement(mxObj, orn)
         return orn
 
+    def _deferSpannerStop(
+        self,
+        className: str,
+        idLocal: str|None,
+        totalOffset: OffsetQL|None,
+        targetLast: note.GeneralNote|None,
+        stopObj: ET.Element,
+    ) -> None:
+        self.deferredSpannerStops[(className, idLocal)] = (totalOffset, targetLast, stopObj)
+
+    def _setLineStopAttributes(self, sp: spanner.Spanner, mxObj: ET.Element) -> None:
+        if mxObj.tag == 'dashes':
+            sp.endTick = 'none'
+            sp.lineType = 'dashed'
+        else:
+            sp.endTick = mxObj.get('line-end')
+            height = mxObj.get('end-length')
+            if height is not None:
+                sp.endHeight = float(height)
+            sp.lineType = mxObj.get('line-type')
+
+    def _applyDeferredSpannerStop(
+        self,
+        sp: spanner.Spanner,
+        className: str,
+        idLocal: str|None,
+        startOffset: OffsetQL|None,
+    ) -> None:
+        # A stop earlier in the measure than this start is a stray stop and
+        # does not belong to this spanner; discard it.
+        key = (className, idLocal)
+        if key not in self.deferredSpannerStops:
+            return
+        stopOffset, targetLast, stopObj = self.deferredSpannerStops.pop(key)
+        if stopOffset is not None and startOffset is not None and stopOffset < startOffset:
+            warnings.warn(
+                f"'{stopObj.tag}' stop without start in m. {self.measureNumber}",
+                MusicXMLWarning,
+                stacklevel=2,
+            )
+            return
+        if className == 'Line':
+            self._setLineStopAttributes(sp, stopObj)
+        sp.completeStatus = True
+        if targetLast is not None:
+            sp.addSpannedElements(targetLast)
+
     def xmlDirectionTypeToSpanners(
         self,
         mxObj: ET.Element,
@@ -4356,6 +4418,8 @@ class MeasureParser(XMLParserBase):
                 sp = self.xmlOneSpanner(mxObj, None, spClass, allowDuplicateIds=True)
                 returnList.append(sp)
                 self.spannerBundle.setPendingSpannedElementAssignment(sp, 'GeneralNote')
+                self._applyDeferredSpannerStop(
+                    sp, 'DynamicWedge', mxObj.get('number'), totalOffset)
             else:
                 idFound = mxObj.get('number')
                 spb = self.spannerBundle.getByClassIdLocalComplete(
@@ -4363,11 +4427,14 @@ class MeasureParser(XMLParserBase):
                 try:
                     sp = spb[0]
                 except IndexError:
-                    raise MusicXMLImportException('Error in getting DynamicWedges')
-                sp.completeStatus = True
-                # will only have a target if this follows the note
-                if targetLast is not None:
-                    sp.addSpannedElements(targetLast)
+                    # no start yet in document order: defer until it arrives
+                    self._deferSpannerStop(
+                        'DynamicWedge', idFound, totalOffset, targetLast, mxObj)
+                else:
+                    sp.completeStatus = True
+                    # will only have a target if this follows the note
+                    if targetLast is not None:
+                        sp.addSpannedElements(targetLast)
 
         if mxObj.tag in ('bracket', 'dashes'):
             mxType = mxObj.get('type')
@@ -4390,6 +4457,7 @@ class MeasureParser(XMLParserBase):
                 # define this spanner as needing component assignment from
                 # the next general note
                 self.spannerBundle.setPendingSpannedElementAssignment(sp, 'GeneralNote')
+                self._applyDeferredSpannerStop(sp, 'Line', idFound, totalOffset)
             elif mxType == 'stop':
                 # need to retrieve an existing spanner
                 # try to get base class of both Crescendo and Decrescendo
@@ -4398,23 +4466,11 @@ class MeasureParser(XMLParserBase):
                         'Line', idFound, False)[0]
                     # get first
                 except IndexError:
-                    warnings.warn(
-                        'Line <' + mxObj.tag + '> stop without start',
-                        MusicXMLWarning,
-                        stacklevel=2,
-                    )
+                    self._deferSpannerStop(
+                        'Line', idFound, totalOffset, targetLast, mxObj)
                     return []
                 sp.completeStatus = True
-
-                if mxObj.tag == 'dashes':
-                    sp.endTick = 'none'
-                    sp.lineType = 'dashed'
-                else:
-                    sp.endTick = mxObj.get('line-end')
-                    height = mxObj.get('end-length')
-                    if height is not None:
-                        sp.endHeight = float(height)
-                    sp.lineType = mxObj.get('line-type')
+                self._setLineStopAttributes(sp, mxObj)
 
                 # will only have a target if this follows the note
                 if targetLast is not None:
@@ -4444,6 +4500,7 @@ class MeasureParser(XMLParserBase):
                 self.spannerBundle.append(sp)
                 returnList.append(sp)
                 self.spannerBundle.setPendingSpannedElementAssignment(sp, 'GeneralNote')
+                self._applyDeferredSpannerStop(sp, 'Ottava', idFound, totalOffset)
             elif mxType in ('continue', 'stop'):
                 spb = self.spannerBundle.getByClassIdLocalComplete(
                     'Ottava', idFound, False  # get first
@@ -4451,6 +4508,10 @@ class MeasureParser(XMLParserBase):
                 try:
                     sp = spb[0]
                 except IndexError:
+                    if mxType == 'stop':
+                        self._deferSpannerStop(
+                            'Ottava', idFound, totalOffset, targetLast, mxObj)
+                        return returnList
                     raise MusicXMLImportException('Error in getting Ottava')
                 if mxType == 'continue':
                     self.spannerBundle.setPendingSpannedElementAssignment(sp, 'GeneralNote')
@@ -4489,6 +4550,7 @@ class MeasureParser(XMLParserBase):
                 self.spannerBundle.append(sp)
                 returnList.append(sp)
                 self.spannerBundle.setPendingSpannedElementAssignment(sp, 'GeneralNote')
+                self._applyDeferredSpannerStop(sp, 'PedalMark', idFound, totalOffset)
             elif mxType in ('continue', 'stop', 'discontinue', 'resume', 'change'):
                 spb = self.spannerBundle.getByClassIdLocalComplete(
                     'PedalMark', idFound, False  # get first
@@ -4496,6 +4558,10 @@ class MeasureParser(XMLParserBase):
                 try:
                     sp = spb[0]
                 except IndexError:
+                    if mxType == 'stop':
+                        self._deferSpannerStop(
+                            'PedalMark', idFound, totalOffset, targetLast, mxObj)
+                        return returnList
                     raise MusicXMLImportException('Error in getting PedalMark')
                 if mxType == 'continue':
                     # pass?  I don't think I need to remember a continue, and if
