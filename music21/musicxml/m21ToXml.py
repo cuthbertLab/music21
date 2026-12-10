@@ -1415,6 +1415,8 @@ class ScoreExporter(XMLExporterBase, PartStaffExporterMixin):
         self.refStreamOrTimeRange = [0.0, self.highestTime]
 
         self.partExporterList: list[PartExporter] = []
+        # divisions per quarter shared by every part in this score
+        self.divisionsPerQuarter: int = defaults.divisionsPerQuarter
 
         self.groupsToJoin: list[layout.StaffGroup] = []
         # key = id(stream) (NB: not stream.id); value = .instrumentStream
@@ -1450,6 +1452,9 @@ class ScoreExporter(XMLExporterBase, PartStaffExporterMixin):
 
         # A copy was already made or elected NOT to be made.
         s.toWrittenPitch(inPlace=True, ottavasToSounding=True)
+
+        # one divisions value for the whole score so parts do not switch units
+        self.divisionsPerQuarter = stream.tools.getDivisionsPerQuarter(s)
 
         self.scorePreliminaries()
 
@@ -2654,6 +2659,8 @@ class PartExporter(XMLExporterBase):
         # keep track of this so that we only put out new attributes when something
         # has changed
         self.lastDivisions = None
+        # divisions per quarter for this part; computed in parse()
+        self.currentDivisions = defaults.divisionsPerQuarter
 
         # The staffGroup to which this part belongs (if it belongs to one)
         self.staffGroup: layout.StaffGroup|None = None
@@ -2691,6 +2698,11 @@ class PartExporter(XMLExporterBase):
         # unless makeNotation=False, but the user
         # should have called toWrittenPitch() first
         # and is explicitly asking for no further copies to be made
+        if self.parent is not None:
+            self.currentDivisions = self.parent.divisionsPerQuarter
+        else:
+            self.currentDivisions = stream.tools.getDivisionsPerQuarter(self.stream)
+
         self.stream.toWrittenPitch(inPlace=True, ottavasToSounding=True)
 
         # Suppose that everything below this is a measure
@@ -3128,7 +3140,8 @@ class MeasureExporter(XMLExporterBase):
 
         self.parent = parent
         self.xmlRoot = Element('measure')
-        self.currentDivisions = defaults.divisionsPerQuarter
+        self.currentDivisions = getattr(parent, 'currentDivisions',
+                                         defaults.divisionsPerQuarter)
 
         # Adding ids to measure in the MusicXML export
         synchronizeIds(self.xmlRoot, self.stream)
@@ -7146,8 +7159,9 @@ class MeasureExporter(XMLExporterBase):
         # TODO: footnote
         # TODO: level
 
-        # TODO: Do something more intelligent with this
-        self.currentDivisions = defaults.divisionsPerQuarter
+        # divisions come from the PartExporter; see stream.tools.getDivisionsPerQuarter
+        self.currentDivisions = getattr(self.parent, 'currentDivisions',
+                                         defaults.divisionsPerQuarter)
 
         if self.parent is None or self.currentDivisions != self.parent.lastDivisions:
             mxDivisions = SubElement(mxAttributes, 'divisions')

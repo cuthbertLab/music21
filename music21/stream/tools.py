@@ -9,9 +9,12 @@
 # ------------------------------------------------------------------------------
 
 from __future__ import annotations
+import fractions
+import math
 import typing as t
 
 from music21 import clef
+from music21 import defaults
 from music21 import environment
 from music21 import key
 from music21 import meter
@@ -24,6 +27,44 @@ environLocal = environment.Environment('stream.tools')
 
 
 # ------------------------------------------------------------------------------
+
+def getDivisionsPerQuarter(thisStream: stream.Stream,
+                            minimum: int = defaults.divisionsPerQuarter,
+                            ) -> int:
+    '''
+    Returns the smallest number of divisions per quarter note that represents
+    every duration in `thisStream` as a whole number of divisions.
+
+    Divisions are the integer time units used by formats such as MusicXML to
+    write note durations as integers.  The result is the least common multiple
+    of `minimum` and the denominators of all note, chord, and rest durations in
+    `thisStream` (searched recursively).
+
+    `minimum` defaults to :data:`music21.defaults.divisionsPerQuarter` (10080),
+    so ordinary streams keep the same divisions music21 has always used, and a
+    previously calculated value can be passed as `minimum` to keep it as a floor.
+
+    >>> s = stream.Stream()
+    >>> s.append(note.Note(quarterLength=1))
+    >>> s.append(note.Note(quarterLength=1/3))
+    >>> stream.tools.getDivisionsPerQuarter(s)
+    10080
+
+    >>> s = stream.Stream()
+    >>> for _ in range(11):
+    ...     s.append(note.Note(quarterLength=1/11))
+    >>> stream.tools.getDivisionsPerQuarter(s)
+    110880
+
+    >>> stream.tools.getDivisionsPerQuarter(s, minimum=32)
+    352
+    '''
+    divisions = minimum
+    for el in thisStream.recurse().notesAndRests:
+        denominator = fractions.Fraction(el.duration.quarterLength).denominator
+        divisions = math.lcm(divisions, denominator)
+    return divisions
+
 
 def removeDuplicates(thisStream: stream.Stream,
                      classesToRemove: tuple = (meter.TimeSignature, key.KeySignature, clef.Clef),
