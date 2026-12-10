@@ -1103,6 +1103,70 @@ class Test(unittest.TestCase):
         self.assertEqual(measureRest.duration.type, 'half')
         self.assertEqual(measureRest.duration.quarterLength, 3.0)
 
+    def testMeasureWithChordAndWholeRestNotStretched(self):
+        # A chord must count as a note: a whole rest after a chord in 3/2
+        # is not a full-measure rest and keeps its own duration (issue #2222).
+        from music21 import converter
+
+        xml = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1">'
+            '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+            '<measure number="1"><attributes><divisions>1</divisions>'
+            '<time><beats>3</beats><beat-type>2</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>2</duration><type>half</type></note>'
+            '<note><chord /><pitch><step>E</step><octave>4</octave></pitch>'
+            '<duration>2</duration><type>half</type></note>'
+            '<note><rest /><duration>4</duration><type>whole</type></note>'
+            '</measure></part></score-partwise>'
+        )
+        s = converter.parse(xml, format='musicxml')
+        m = s.parts.first().measure(1)
+        self.assertIsInstance(m.notesAndRests[0], chord.Chord)
+        self.assertEqual([e.quarterLength for e in m.notesAndRests], [2.0, 4.0])
+        self.assertEqual(m.notesAndRests[1].fullMeasure, 'auto')
+        self.assertEqual(m.duration.quarterLength, 6.0)
+
+    def testFullMeasureRestStretchesOnlyMarkedVoiceRest(self):
+        # A measure='yes' rest in voice 2 must not stretch the whole rest
+        # that happens to be first in another voice (issue #2222).
+        from music21 import converter
+
+        xml = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1">'
+            '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+            '<measure number="1"><attributes><divisions>2</divisions>'
+            '<time><beats>3</beats><beat-type>2</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>1</duration><voice>1</voice><type>eighth</type></note>'
+            '<note><rest /><duration>8</duration><voice>1</voice>'
+            '<type>whole</type></note>'
+            '<note><rest /><duration>3</duration><voice>1</voice>'
+            '<type>quarter</type><dot /></note>'
+            '<backup><duration>12</duration></backup>'
+            '<note><rest measure="yes" /><duration>12</duration>'
+            '<voice>2</voice></note>'
+            '<backup><duration>12</duration></backup>'
+            '<note><rest /><duration>8</duration><voice>3</voice>'
+            '<type>whole</type></note>'
+            '<note><rest /><duration>2</duration><voice>3</voice>'
+            '<type>quarter</type></note>'
+            '<note><pitch><step>E</step><octave>3</octave></pitch>'
+            '<duration>2</duration><voice>3</voice><type>quarter</type></note>'
+            '</measure></part></score-partwise>'
+        )
+        s = converter.parse(xml, format='musicxml')
+        m = s.parts.first().measure(1)
+        voices = {str(v.id): v for v in m.voices}
+        self.assertEqual(
+            [e.quarterLength for e in voices['1'].notesAndRests], [0.5, 4.0, 1.5])
+        self.assertEqual(voices['1'].notesAndRests[1].fullMeasure, 'auto')
+        self.assertEqual([e.quarterLength for e in voices['2'].notesAndRests], [6.0])
+        self.assertIs(voices['2'].notesAndRests[0].fullMeasure, True)
+        self.assertEqual(
+            [e.quarterLength for e in voices['3'].notesAndRests], [4.0, 1.0, 1.0])
+        self.assertEqual(m.duration.quarterLength, 6.0)
+
     def testPickupMeasureRestSchoenberg(self):
         '''
         Staff 2 of piano part 0 of schoenberg opus19.6 has a quarter rest not
