@@ -757,6 +757,52 @@ class Test(unittest.TestCase):
         s = converter.parse(testPrimitive.directions31a)
         self.assertEqual(len(s[dynamics.Crescendo]), 2)
 
+    def testImportWedgeStopBeforeStart(self):
+        import warnings
+        from music21 import converter
+
+        head = ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<score-partwise version="4.0"><part-list>'
+                '<score-part id="P1"><part-name>P</part-name></score-part></part-list>'
+                '<part id="P1">')
+        attrs = ('<attributes><divisions>1</divisions>'
+                 '<time><beats>4</beats><beat-type>4</beat-type></time>'
+                 '<clef><sign>G</sign><line>2</line></clef></attributes>')
+
+        def n(step, octave=4, dur=1, voice=1):
+            kind = {1: 'quarter', 4: 'whole'}[dur]
+            return (f'<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>'
+                    f'<duration>{dur}</duration><voice>{voice}</voice>'
+                    f'<type>{kind}</type></note>')
+
+        def wedge(kind):
+            return (f'<direction><direction-type><wedge type="{kind}" number="1"/>'
+                    '</direction-type></direction>')
+
+        bar1 = ('<measure number="1">' + attrs + n('C') + n('D') + wedge('stop')
+                + n('E') + n('F') + '<backup><duration>4</duration></backup>'
+                + wedge('crescendo') + n('C', 3, 4, voice=2) + '</measure>')
+        bar2 = ('<measure number="2">' + wedge('diminuendo') + n('G') + n('A')
+                + wedge('stop') + n('B') + n('C', 5) + '</measure>')
+        with warnings.catch_warnings(record=True) as wList:
+            warnings.simplefilter('always')
+            s = converter.parseData(head + bar1 + bar2 + '</part></score-partwise>',
+                                    format='musicxml')
+        self.assertFalse([w for w in wList if 'Could not import wedge' in str(w.message)])
+
+        def spans(w):
+            return [(e.nameWithOctave, e.measureNumber, float(e.getOffsetInHierarchy(s)))
+                    for e in w.getSpannedElements()]
+
+        cresc = s[dynamics.Crescendo]
+        dim = s[dynamics.Diminuendo]
+        self.assertEqual(len(cresc), 1)
+        self.assertEqual(len(dim), 1)
+        self.assertEqual(cresc[0].idLocal, '1')
+        self.assertEqual(dim[0].idLocal, '1')
+        self.assertEqual(spans(cresc[0]), [('C3', 1, 0.0), ('D4', 1, 1.0)])
+        self.assertEqual(spans(dim[0]), [('G4', 2, 4.0), ('A4', 2, 5.0)])
+
     def testBracketImportB(self):
         from music21 import converter
         from music21.musicxml import testPrimitive

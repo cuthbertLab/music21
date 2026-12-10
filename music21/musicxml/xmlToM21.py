@@ -2474,6 +2474,10 @@ class MeasureParser(XMLParserBase):
         # key is PedalMark; value is OffsetQL
         self.pedalToStartOffset: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
+        # Wedge stops parsed before their starts (possible across voices):
+        # keyed by wedge number, value is the last note at the stop (or None).
+        self.deferredWedgeStops: dict[str|None, note.GeneralNote|None] = {}
+
     def xmlSound(self, mxSound: ET.Element) -> None:
         '''
         Convert a <sound> tag; delegates to
@@ -2667,6 +2671,9 @@ class MeasureParser(XMLParserBase):
                 if methName is not None:
                     meth = getattr(self, methName)
                     meth(mxObj)
+
+        if self.deferredWedgeStops:
+            warnings.warn('Wedge stop without start', MusicXMLWarning, stacklevel=2)
 
         if self.useVoices:
             for v in self.stream.iter().voices:
@@ -4356,6 +4363,13 @@ class MeasureParser(XMLParserBase):
                 sp = self.xmlOneSpanner(mxObj, None, spClass, allowDuplicateIds=True)
                 returnList.append(sp)
                 self.spannerBundle.setPendingSpannedElementAssignment(sp, 'GeneralNote')
+                # apply a stop that was parsed before this start, if any
+                wedgeNumber = mxObj.get('number')
+                if wedgeNumber in self.deferredWedgeStops:
+                    deferredLast = self.deferredWedgeStops.pop(wedgeNumber)
+                    sp.completeStatus = True
+                    if deferredLast is not None:
+                        sp.addSpannedElements(deferredLast)
             else:
                 idFound = mxObj.get('number')
                 spb = self.spannerBundle.getByClassIdLocalComplete(
@@ -4363,11 +4377,13 @@ class MeasureParser(XMLParserBase):
                 try:
                     sp = spb[0]
                 except IndexError:
-                    raise MusicXMLImportException('Error in getting DynamicWedges')
-                sp.completeStatus = True
-                # will only have a target if this follows the note
-                if targetLast is not None:
-                    sp.addSpannedElements(targetLast)
+                    # no start yet in document order: defer until it arrives
+                    self.deferredWedgeStops[idFound] = targetLast
+                else:
+                    sp.completeStatus = True
+                    # will only have a target if this follows the note
+                    if targetLast is not None:
+                        sp.addSpannedElements(targetLast)
 
         if mxObj.tag in ('bracket', 'dashes'):
             mxType = mxObj.get('type')
