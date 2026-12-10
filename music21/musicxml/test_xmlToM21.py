@@ -599,6 +599,41 @@ class Test(unittest.TestCase):
         self.assertEqual(len(instStream), 7)
         # s.show()
 
+    def testInstrumentTranspositionD(self):
+        # guessed instrument's default must yield to the file's first-measure transpose
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+
+        def mx(name, program, diatonic, chromatic):
+            return ('<?xml version="1.0" encoding="UTF-8"?>'
+                    '<score-partwise version="4.0"><part-list>'
+                    f'<score-part id="P1"><part-name>{name}</part-name>'
+                    f'<score-instrument id="P1-I1"><instrument-name>{name}</instrument-name>'
+                    '</score-instrument>'
+                    f'<midi-instrument id="P1-I1"><midi-channel>1</midi-channel>'
+                    f'<midi-program>{program}</midi-program></midi-instrument>'
+                    '</score-part></part-list><part id="P1"><measure number="1"><attributes>'
+                    '<divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>'
+                    '<clef><sign>G</sign><line>2</line></clef>'
+                    f'<transpose><diatonic>{diatonic}</diatonic>'
+                    f'<chromatic>{chromatic}</chromatic></transpose>'
+                    '</attributes><note><pitch><step>D</step><octave>5</octave></pitch>'
+                    '<duration>4</duration><type>whole</type></note>'
+                    '</measure></part></score-partwise>')
+
+        cases = [('Trumpet in E', 57, 2, 4), ('Clarinet', 72, -2, -3),
+                 ('Horn 1', 61, -5, -8), ('Clarinet', 72, -1, -2)]  # last: matches guessed default
+        for name, program, diatonic, chromatic in cases:
+            with self.subTest(name=name, chromatic=chromatic):
+                s = converter.parse(mx(name, program, diatonic, chromatic), format='musicxml')
+                insts = s.parts[0].getElementsByClass(instrument.Instrument)
+                self.assertEqual(len(insts), 1)
+                self.assertEqual(insts.first().transposition.semitones, chromatic)
+                written = m21ToXml.ScoreExporter(s).parse()
+                self.assertEqual(
+                    [int(e.text) for e in written.iterfind('.//transpose/chromatic')],
+                    [chromatic])
+
     def testHarmonyA(self):
         from music21 import corpus
 
