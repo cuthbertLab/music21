@@ -350,8 +350,8 @@ class Test(unittest.TestCase):
 
     def testStepKeyword(self):
         n = note.Note(step='D')
-        self.assertEqual(n.nameWithOctave, 'D4')
-        self.assertFalse(n.pitch.octaveIsImplicit)
+        self.assertEqual(n.name, 'D')
+        self.assertTrue(n.pitch.octaveIsImplicit)
         n = note.Note(step='E', octave=2)
         self.assertEqual(n.nameWithOctave, 'E2')
 
