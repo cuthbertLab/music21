@@ -12,3 +12,6 @@ Project-shared agent memory for music21. One file per fact; see frontmatter for 
 - [Meter immutability re-apply](meter-immutability-reapply.md) — meter-speed is too stale to merge; re-apply FrozenDuration + immutable MeterTerminal + tuple NumDenom fresh on master
 - [Helpers public by default](helpers-public-by-default.md) — reusable theory helpers go public + documented (search first); inline one-caller helpers that would cost runtime
 - [MuseScore PNG path](musescore-png-path.md) — MuseScore renders notebook/.png/.pdf notation for everyone; users pick their own app for show(); music21 finds MuseScore itself
+- [Issue #2010 accidental always real](issue-2010-accidental-always-real.md) — Pitch.accidental will always be a real Accidental (eager natural); lazy-on-read was rejected
+- [Scale immutability direction](scale-immutability-direction.md) — Node/Edge -> network -> AbstractScale immutable in its own PR; sharing abstract scales for speed was rejected
+- [No octave-only Pitch shortcut](no-octave-only-pitch-shortcut.md) — never Pitch(octave=4) with an implicit step; Pitch(step='C', octave=4) is fine where faster
