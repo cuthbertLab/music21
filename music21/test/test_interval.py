@@ -455,6 +455,12 @@ class Test(unittest.TestCase):
         self.assertEqual(p.nameWithOctave, 'F#5')
         self.assertEqual(p.fundamental.nameWithOctave, 'D3')
 
+    def testTransposePitchInPlaceKeepsImplicitOctave(self):
+        p = pitch.Pitch('C')
+        interval.Interval('M3').transposePitch(p, inPlace=True)
+        self.assertEqual(p.name, 'E')
+        self.assertTrue(p.octaveIsImplicit)
+
 
     def testIntervalWithOneNoteGiven(self):
         noteC = note.Note('C4')

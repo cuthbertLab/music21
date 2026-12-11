@@ -1561,7 +1561,11 @@ class Note(NotRest):
             if nameWithOctave is not None:
                 name = nameWithOctave
             elif not name:
-                name = 'C4'
+                if 'step' not in keywords:
+                    name = 'C4'
+                else:
+                    # the default pitch is C4; step replaces only the C
+                    keywords.setdefault('octave', 4)
             self.pitch = Pitch(name, **keywords)
 
         # noinspection PyProtectedMember
