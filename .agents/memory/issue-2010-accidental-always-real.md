@@ -11,7 +11,7 @@ Unaltered notes get a natural.  The lazy variant (keep `_accidental` None and ma
 natural on first `.accidental` read, like `.microtone`) was proposed on the issue and rejected.
 
 **Why:** the point of #2010 is to make programming against Pitch simpler and less
-error-prone; lazy creation only moves the complicated part onto her plate.
+error-prone; lazy creation only moves the complicated part onto Myke's plate.
 
 **How to apply:** don't propose or build lazy/on-demand accidentals.  The speedups that
 pay for the eager natural landed first (#2065, #2070-#2072, #2075, #2077); flip the

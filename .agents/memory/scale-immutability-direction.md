@@ -10,10 +10,10 @@ work toward immutability bottom-up.  First `intervalNetwork` Node and Edge objec
 immutable (and so reusable), then IntervalNetworks, then AbstractScales.  Concrete scales
 stay mutable.  AbstractScale and IntervalNetwork should probably merge into one idea.
 
-Sharing abstract scales among concrete scales for speed was rejected 2026-10-08; what she
+Sharing abstract scales among concrete scales for speed was rejected 2026-10-08; what Myke
 wanted was fewer `MajorScale(...)`/`Key(...)`/`getScale()` calls.
 
-**Why:** she wants immutability designed in deliberately, not introduced as a side effect
+**Why:** Myke wants immutability designed in deliberately, not introduced as a side effect
 of a speed change.
 
 **How to apply:** don't make Node/Edge/network/abstract-scale objects immutable inside
