@@ -2033,24 +2033,30 @@ class PartParser(XMLParserBase):
         #     because it should happen on a voice level.
         if measureParser.fullMeasureRest is True:
             # recurse is necessary because it could be in voices
-            r1 = m[note.Rest].first()
+            rests = list(m.recurse().getElementsByClass(note.Rest))
 
             if t.TYPE_CHECKING:
                 # fullMeasureRest is True, means Rest will be found
-                assert r1 is not None
+                assert rests
 
             if self.lastTimeSignature is not None:
                 lastTSQl = self.lastTimeSignature.barDuration.quarterLength
             else:
                 lastTSQl = 4.0  # sensible default.
 
-            if (r1.fullMeasure is True  # set by xml measure='yes'
-                or (r1.duration.quarterLength != lastTSQl
-                    and r1.duration.type in ('whole', 'breve')
-                    and r1.duration.dots == 0
-                    and not r1.duration.tuplets)):
-                r1.duration.quarterLength = lastTSQl
-                r1.fullMeasure = True
+            # Prefer rests marked measure='yes' (fullMeasure is True): the first
+            # rest in the measure may belong to another voice.  Without a marked
+            # rest, fullMeasureRest came from the rest/note count, which implies
+            # this is the only rest, so fall back to it.
+            markedRests = [r for r in rests if r.fullMeasure is True]
+            for r1 in markedRests or rests[:1]:
+                if (r1.fullMeasure is True  # set by xml measure='yes'
+                    or (r1.duration.quarterLength != lastTSQl
+                        and r1.duration.type in ('whole', 'breve')
+                        and r1.duration.dots == 0
+                        and not r1.duration.tuplets)):
+                    r1.duration.quarterLength = lastTSQl
+                    r1.fullMeasure = True
 
         # NB: not coreInsert, because barDurationProportion()
         # is called in adjustTimeAttributesFromMeasure()
@@ -2873,6 +2879,9 @@ class MeasureParser(XMLParserBase):
         # note either does not exist or is not a chord, we
         # have a complete chord
         if self.mxNoteList and nextNoteIsChord is False:
+            # count the completed chord as a note, so a measure holding
+            # chords plus a rest is not mistaken for a full-measure rest.
+            self.restAndNoteCount['note'] += 1
             c = self.xmlToChord(self.mxNoteList)
             # add any accumulated lyrics
             self.updateLyricsFromList(c, self.mxLyricList)
