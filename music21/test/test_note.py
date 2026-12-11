@@ -348,6 +348,13 @@ class Test(unittest.TestCase):
         self.assertEqual(n1Copy.volume.velocity, 100)
         self.assertEqual(n1Copy.volume.client, n1Copy)
 
+    def testStepKeyword(self):
+        n = note.Note(step='D')
+        self.assertEqual(n.name, 'D')
+        self.assertTrue(n.pitch.octaveIsImplicit)
+        n = note.Note(step='E', octave=2)
+        self.assertEqual(n.nameWithOctave, 'E2')
+
 
 if __name__ == '__main__':
     import music21
