@@ -1240,6 +1240,8 @@ def writesUnifiedOpusFiles(fmt: str | None) -> bool:
 
     >>> converter.writesUnifiedOpusFiles('lily')
     True
+    >>> converter.writesUnifiedOpusFiles('lily.png')
+    True
     >>> converter.writesUnifiedOpusFiles('musicxml')
     False
 
@@ -1252,8 +1254,11 @@ def writesUnifiedOpusFiles(fmt: str | None) -> bool:
     if fmt is None:
         return False
 
+    regularizedFormat, unused_ext = common.findFormat(fmt)
+    if regularizedFormat is None:
+        raise ConverterException(f'no converter available for format: {fmt}')
     v = Converter()
-    v.setSubConverterFromFormat(fmt)
+    v.setSubConverterFromFormat(regularizedFormat)
 
     if v.subConverter is None:
         return False
