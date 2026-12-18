@@ -49,7 +49,7 @@ class SubConverter:
     All other Converter types should inherit from this and
     have ways of dealing with various data formats.
 
-    Attributes that should be set::
+    Attributes that can be set::
 
         readBinary = True or False (default False)
         registerFormats = tuple of formats that can be handled; eg: ('musicxml',)
@@ -61,6 +61,9 @@ class SubConverter:
         codecWrite = True or False (default False) if encodings need to be used to write
         stringEncoding = string (default 'utf-8'). If codecWrite is True, this specifies what
             encoding to use
+        writesUnifiedOpusFiles = True or False (default False). If True then this subconverter
+            knows how to write Opus streams into a single file (or some other special format).
+            If False then Opus streams will be written to multiple files.
     '''
     readBinary: bool = False
     canBePickled: bool = True
@@ -70,6 +73,9 @@ class SubConverter:
     registerOutputExtensions: tuple[str, ...] = ()  # if converter supports output
     registerOutputSubformatExtensions: dict[str, str] = {}
     launchKey: str|pathlib.Path|None = None
+
+    # can this subconverter write an Opus to one file
+    writesUnifiedOpusFiles: bool = False
 
     codecWrite: bool = False
     stringEncoding: str = 'utf-8'

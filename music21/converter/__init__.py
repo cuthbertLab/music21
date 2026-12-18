@@ -1238,11 +1238,16 @@ def writesUnifiedOpusFiles(fmt: str | None) -> bool:
     write an Opus (i.e. multiple Scores) into a single file. Currently, this
     is only supported by the Lilypond writer.
 
-        >>> converter.writesUnifiedOpusFiles('lily')
-        True
-        >>> converter.writesUnifiedOpusFiles('musicxml')
-        False
+    >>> converter.writesUnifiedOpusFiles('lily')
+    True
+    >>> converter.writesUnifiedOpusFiles('musicxml')
+    False
 
+    An unknown format raises an exception:
+
+    >>> converter.writesUnifiedOpusFiles('jpeg')
+    Traceback (most recent call last):
+    music21.converter.ConverterException: no converter available for format: jpeg
     '''
     if fmt is None:
         return False
@@ -1251,8 +1256,6 @@ def writesUnifiedOpusFiles(fmt: str | None) -> bool:
     v.setSubConverterFromFormat(fmt)
 
     if v.subConverter is None:
-        return False
-    if not hasattr(v.subConverter, 'writesUnifiedOpusFiles'):
         return False
     return v.subConverter.writesUnifiedOpusFiles
 

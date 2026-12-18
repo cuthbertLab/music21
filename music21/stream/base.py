@@ -45,7 +45,7 @@ from music21.common.types import (
 )
 from music21 import clef
 from music21 import chord
-from music21 import converter
+from music21 import converter  # for checking if Opus file writing is possible.
 from music21 import defaults
 from music21 import derivation
 from music21 import duration
