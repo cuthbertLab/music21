@@ -18,10 +18,9 @@ from unittest import mock
 
 from music21 import common
 from music21 import duration
-from music21.exceptions21 import MeterException
+from music21.exceptions21 import MeterException, TimeSignatureException
 from music21 import note
 from music21 import stream
-from music21.exceptions21 import TimeSignatureException
 from music21.meter.base import TimeSignature
 from music21.meter.core import (
     MeterSequence, MeterTerminal, getMeterSequence, getMeterTerminal,
