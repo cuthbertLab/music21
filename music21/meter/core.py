@@ -2308,27 +2308,61 @@ def _getAtPath(root: MeterSequence, path: tuple[int, ...]) -> MeterNode:
 
 
 def _replaceAtPaths(
+    root: MeterSequence,
+    replacements: dict[tuple[int, ...], MeterNode],
+) -> MeterSequence:
+    '''
+    Return a new `root` with the node at each path in `replacements` (see
+    :func:`_getAtPath`) swapped for its value.  No path may lie inside another.
+
+    >>> ms = meter.MeterSequence('2/4', 2).subdividedPartitionsEqual(2)
+    >>> ms
+    <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
+    >>> sixteenths = meter.MeterSequence('1/8').withWeight(0.25).subdivide(2)
+    >>> sixteenths
+    <music21.meter.core.MeterSequence {1/16+1/16}>
+    >>> meter.core._replaceAtPaths(ms, {(0, 1): sixteenths, (1, 0): sixteenths})
+    <music21.meter.core.MeterSequence {{1/8+{1/16+1/16}}+{{1/16+1/16}+1/8}}>
+    '''
+    ancestors: set[tuple[int, ...]] = set()
+    for path in replacements:
+        for depth in range(len(path)):
+            ancestors.add(path[:depth])
+    return t.cast(
+        'MeterSequence',
+        _rebuildWithReplacements(root, replacements, ancestors, ()),
+    )
+
+
+def _rebuildWithReplacements(
     node: MeterNode,
     replacements: dict[tuple[int, ...], MeterNode],
     ancestors: set[tuple[int, ...]],
-    path: tuple[int, ...] = (),
+    currentPath: tuple[int, ...],
 ) -> MeterNode:
     '''
-    Return `node` with each node at a path in `replacements` replaced, rebuilding
-    only the sequences in `ancestors`, the paths above a replacement.
+    Recursive step of :func:`_replaceAtPaths`: return `node`, which sits at
+    `currentPath`, replaced if it is a target, rebuilt if it is in `ancestors`
+    (holds a target), otherwise unchanged.
 
     >>> ms = meter.MeterSequence('2/4', 2).subdividedPartitionsEqual(2)
-    >>> sixteenths = ms[1][0].subdivide(2)
-    >>> meter.core._replaceAtPaths(ms, {(1, 0): sixteenths}, {(), (1,)})
-    <music21.meter.core.MeterSequence {{1/8+1/8}+{{1/16+1/16}+1/8}}>
+    >>> sixteenths = meter.MeterSequence('1/8').withWeight(0.25).subdivide(2)
+    >>> sixteenths
+    <music21.meter.core.MeterSequence {1/16+1/16}>
+    >>> meter.core._rebuildWithReplacements(ms[1], {(1, 0): sixteenths}, {(1,)}, (1,))
+    <music21.meter.core.MeterSequence {{1/16+1/16}+1/8}>
+    >>> meter.core._rebuildWithReplacements(ms[0], {(1, 0): sixteenths}, {(1,)}, (0,))
+    <music21.meter.core.MeterSequence {1/8+1/8}>
     '''
-    if path in replacements:
-        return replacements[path]
-    if path not in ancestors:
+    if currentPath in replacements:
+        return replacements[currentPath]
+    if currentPath not in ancestors:
         return node
     sequence = t.cast('MeterSequence', node)
-    newPartition = [_replaceAtPaths(child, replacements, ancestors, path + (i,))
-                    for i, child in enumerate(sequence)]
+    newPartition = [
+        _rebuildWithReplacements(child, replacements, ancestors, currentPath + (i,))
+        for i, child in enumerate(sequence)
+    ]
     return sequence._rebuild(newPartition)
 
 
@@ -2356,9 +2390,7 @@ def _subdivideNestedByPaths(
         replacements[p] = newNode
         for j in range(len(newNode)):
             newPaths.append(p + (j,))
-    ancestors = {p[:k] for p in paths for k in range(len(p))}
-    newRoot = t.cast('MeterSequence', _replaceAtPaths(root, replacements, ancestors))
-    return newRoot, newPaths
+    return _replaceAtPaths(root, replacements), newPaths
 
 
 if __name__ == '__main__':
