@@ -1560,7 +1560,7 @@ class Note(NotRest):
         else:  # supply a default pitch
             if nameWithOctave is not None:
                 name = nameWithOctave
-            elif not name:
+            elif not name and 'step' not in keywords:
                 name = 'C4'
             self.pitch = Pitch(name, **keywords)
 

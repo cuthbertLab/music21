@@ -4,7 +4,7 @@
 #
 # Authors:      Christopher Ariza
 #
-# Copyright:    Copyright © 2011 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -3432,7 +3432,7 @@ class WoodwindsFractionFeature(InstrumentFractionFeature):
 class OrchestralStringsFractionFeature(InstrumentFractionFeature):
     '''
     Fraction of all Note Ons belonging to orchestral strings patches
-    (General MIDI patches 41 or 47).
+    (General MIDI patches 41 to 47).
 
     >>> s1 = stream.Stream()
     >>> s1.append(instrument.Violoncello())
@@ -3447,8 +3447,8 @@ class OrchestralStringsFractionFeature(InstrumentFractionFeature):
     id = 'I18'
     name = 'Orchestral Strings Fraction'
     description = ('Fraction of all Note Ons belonging to orchestral strings patches '
-                   '(General MIDI patches 41 or 47).')
-    _targetPrograms = list(range(41, 46))
+                   '(General MIDI patches 41 to 47).')
+    _targetPrograms = list(range(40, 47))
 
 
 class StringEnsembleFractionFeature(InstrumentFractionFeature):
@@ -4314,6 +4314,21 @@ class Test(unittest.TestCase):
         fe = features.jSymbolic.NoteDensityFeature(s)
         f = fe.extract()
         self.assertAlmostEqual(f.vector[0], 4.0)
+
+    def testOrchestralStringsFraction(self):
+        from music21 import instrument
+        from music21 import note
+        from music21 import stream
+        # General MIDI patches 41 (violin) to 47 (harp) all count
+        for inst in (instrument.Violin(), instrument.Viola(), instrument.Harp()):
+            s = stream.Part([inst, note.Note('A4')])
+            fe = OrchestralStringsFractionFeature(s)
+            self.assertEqual(fe.extract().vector, [1.0], inst.instrumentName)
+
+        # but not patch 49, string ensemble 1
+        s = stream.Part([instrument.StringInstrument(), note.Note('A4')])
+        fe = OrchestralStringsFractionFeature(s)
+        self.assertEqual(fe.extract().vector, [0.0])
 
     def testFeatureCount(self):
         from music21 import features
