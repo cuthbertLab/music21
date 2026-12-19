@@ -4,12 +4,14 @@
 #
 # Authors:      Christopher Ariza
 #
-# Copyright:    Copyright © 2011 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 The features implemented here are based on those found in jSymbolic and
 defined in Cory McKay's MA Thesis, "Automatic Genre Classification of MIDI Recordings".
+The names, IDs, and descriptions here refer to the features on the original jSymbolic
+and not jSymbolic2.
 
 Type annotations in this module were added with AI assistance (Claude).
 '''
@@ -514,7 +516,7 @@ class MelodicOctavesFeature(featuresModule.FeatureExtractor):
         if not total:
             raise JSymbolicFeatureException('input lacks notes')
         # intervals to look for
-        targets = [12, 24, 48, 60, 72, 84, 96, 108, 120]
+        targets = [12, 24, 36, 48, 60, 72, 84, 96, 108, 120]
         count = 0
         for t in targets:
             count += histo[t]
@@ -3384,9 +3386,9 @@ class SaxophoneFractionFeature(InstrumentFractionFeature):
 class BrassFractionFeature(InstrumentFractionFeature):
     '''
     A feature extractor that extracts the fraction of all Note Ons
-    belonging to brass patches (General MIDI patches 57 through 68).
+    belonging to brass patches (General MIDI patches 57 through 64).
 
-    TODO: Conflict in source: only does 57-62?
+    Unlike jSymbolic, saxophones (patches 65 through 68) are not counted as brass.
 
     >>> s1 = stream.Stream()
     >>> s1.append(instrument.SopranoSaxophone())
@@ -3396,13 +3398,15 @@ class BrassFractionFeature(InstrumentFractionFeature):
     >>> fe = features.jSymbolic.BrassFractionFeature(s1)
     >>> print(fe.extract().vector[0])
     0.4
+
+    * Changed in v11: synth brass (patches 63 and 64) counts as brass.
     '''
 
     id = 'I16'
     name = 'Brass Fraction'
     description = ('Fraction of all Note Ons belonging to brass patches '
-                   '(General MIDI patches 57 through 68).')  # note: incorrect
-    _targetPrograms = list(range(56, 62))
+                   '(General MIDI patches 57 through 64).')
+    _targetPrograms = list(range(56, 64))
 
 
 class WoodwindsFractionFeature(InstrumentFractionFeature):
@@ -3432,7 +3436,7 @@ class WoodwindsFractionFeature(InstrumentFractionFeature):
 class OrchestralStringsFractionFeature(InstrumentFractionFeature):
     '''
     Fraction of all Note Ons belonging to orchestral strings patches
-    (General MIDI patches 41 or 47).
+    (General MIDI patches 41 to 47).
 
     >>> s1 = stream.Stream()
     >>> s1.append(instrument.Violoncello())
@@ -3447,8 +3451,8 @@ class OrchestralStringsFractionFeature(InstrumentFractionFeature):
     id = 'I18'
     name = 'Orchestral Strings Fraction'
     description = ('Fraction of all Note Ons belonging to orchestral strings patches '
-                   '(General MIDI patches 41 or 47).')
-    _targetPrograms = list(range(41, 46))
+                   '(General MIDI patches 41 to 47).')
+    _targetPrograms = list(range(40, 47))
 
 
 class StringEnsembleFractionFeature(InstrumentFractionFeature):
@@ -4314,6 +4318,42 @@ class Test(unittest.TestCase):
         fe = features.jSymbolic.NoteDensityFeature(s)
         f = fe.extract()
         self.assertAlmostEqual(f.vector[0], 4.0)
+
+    def testMelodicOctavesThreeOctaves(self):
+        from music21 import note
+        from music21 import stream
+        s = stream.Part([note.Note('C2'), note.Note('C5')])
+        fe = MelodicOctavesFeature(s)
+        self.assertEqual(fe.extract().vector, [1.0])
+
+    def testBrassFractionSynthBrass(self):
+        from music21 import instrument
+        from music21 import note
+        from music21 import stream
+        synthBrass = instrument.Instrument()
+        synthBrass.midiProgram = 62
+        s = stream.Part([synthBrass, note.Note('C4')])
+        fe = BrassFractionFeature(s)
+        self.assertEqual(fe.extract().vector, [1.0])
+
+        s = stream.Part([instrument.AltoSaxophone(), note.Note('C4')])
+        fe = BrassFractionFeature(s)
+        self.assertEqual(fe.extract().vector, [0.0])
+
+    def testOrchestralStringsFraction(self):
+        from music21 import instrument
+        from music21 import note
+        from music21 import stream
+        # General MIDI patches 41 (violin) to 47 (harp) all count
+        for inst in (instrument.Violin(), instrument.Viola(), instrument.Harp()):
+            s = stream.Part([inst, note.Note('A4')])
+            fe = OrchestralStringsFractionFeature(s)
+            self.assertEqual(fe.extract().vector, [1.0], inst.instrumentName)
+
+        # but not patch 49, string ensemble 1
+        s = stream.Part([instrument.StringInstrument(), note.Note('A4')])
+        fe = OrchestralStringsFractionFeature(s)
+        self.assertEqual(fe.extract().vector, [0.0])
 
     def testFeatureCount(self):
         from music21 import features
