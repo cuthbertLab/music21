@@ -2153,9 +2153,14 @@ class ABCHandler:
         >>> ah.startsMetadata('A', ':', '|')
         False
 
+        >>> ah.startsMetadata('A', ':', ':')
+        False
+
         >>> ah.startsMetadata('A', ':', None)
         False
         '''
+        # TODO: metadata should also be required to be at start of line
+        #     (whitespace is okay)
         if cNext != ':':
             return False
         elif cNextNext is None:
