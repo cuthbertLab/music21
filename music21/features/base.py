@@ -1045,6 +1045,8 @@ class DataSet:
         '''
         Get processed data as a list of lists, merging any sub-lists
         in multidimensional features.
+
+        * Changed in v11: always a list of rows, even with no class label or id.
         '''
         post: list = []
         for i, row in enumerate(self.features):
