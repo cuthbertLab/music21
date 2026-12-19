@@ -122,6 +122,9 @@
 
 # PRs and Issues
 
+- Agents never push to `master` (or any other protected branch), even from an account that
+  can bypass branch protection. Every change, however small, goes on a branch and through a
+  reviewed PR. "Commit and push" means push the branch.
 - GitHub runs PR checks against your branch **merged with the latest `master`**, not the
   branch alone. So before opening a PR (or pushing updates to one), merge the latest commits
   from `master` into the branch — unless told otherwise, or when updating an older version
