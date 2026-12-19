@@ -44,6 +44,9 @@
 - A method past ~30 lines, or deeply nested, should probably be several methods.
 - `i`, `j`, `junk`, `counter` are exempt from unused-variable warnings; otherwise prefix with `unused_`.
 - Don't restyle code you aren't otherwise changing.
+- Don't replace an existing `if` loop with a generator expression or comprehension unless
+  doing so shows a significant speedup. Avoid comprehensions that nest loops, filter with
+  `if`, and build tuples; write the loop.
 - Unless something requires great speed, prioritize legibility: no nested or overly complex generator
       expressions.  Write if statements so the most common cases come first, etc.
 - Text handling must survive non-ASCII input (ß, é, 中国). Comments should mostly remain ASCII; docs may use UTF-8 freely.
