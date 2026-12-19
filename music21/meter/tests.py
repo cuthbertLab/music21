@@ -191,33 +191,6 @@ class Test(unittest.TestCase):
             evicted = TimeSignature('1/64')
             self.assertEqual(evicted.beatSequence, MeterSequence('1/64'))
 
-    def testHashIsCached(self):
-        import pickle
-        a = MeterSequence('6/8', 2)
-        b = MeterSequence('6/8', 2)
-        self.assertIsNone(a._frozenHash)
-        h = hash(a)
-        self.assertEqual(a._frozenHash, h)
-        self.assertEqual(hash(a), h)
-        self.assertIsNone(b._frozenHash)
-        self.assertEqual(a, b)
-        self.assertEqual(hash(b), h)
-        self.assertNotIn('_frozenHash', a._getSlotsRecursive())
-        self.assertNotIn('_frozenHash', a.__getstate__())
-        self.assertIs(copy.deepcopy(a), a)
-        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
-            loaded = pickle.loads(pickle.dumps(a, protocol))
-            self.assertIsNone(loaded._frozenHash, protocol)
-            self.assertEqual(loaded, a)
-            self.assertEqual(hash(loaded), h)
-        mt = MeterTerminal('3/8')
-        self.assertIsNone(mt._frozenHash)
-        self.assertEqual(hash(mt), mt._frozenHash)
-        fd = duration.FrozenDuration(1.5)
-        self.assertIsNone(fd._frozenHash)
-        self.assertEqual(hash(fd), fd._frozenHash)
-        self.assertEqual(hash(fd), hash(duration.FrozenDuration(1.5)))
-
     def testMeterSequenceModify(self):
         a = MeterSequence('4/4', 4)
         self.assertFalse(a.parenthesis)

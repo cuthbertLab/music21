@@ -279,7 +279,6 @@ class MeterTerminal(prebase.ProtoM21Object, MeterNode, FrozenObject):
 
     __slots__ = (
         '_denominator',
-        '_frozenHash',
         '_numerator',
         '_weight',
     )
@@ -542,7 +541,6 @@ class MeterSequence(prebase.ProtoM21Object, MeterNode, FrozenObject):
 
     __slots__ = (
         '_denominator',
-        '_frozenHash',
         '_numerator',
         '_partition',
         'parenthesis',
