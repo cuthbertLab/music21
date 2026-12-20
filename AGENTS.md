@@ -44,6 +44,9 @@
 - A method past ~30 lines, or deeply nested, should probably be several methods.
 - `i`, `j`, `junk`, `counter` are exempt from unused-variable warnings; otherwise prefix with `unused_`.
 - Don't restyle code you aren't otherwise changing.
+- Don't replace an existing `if` loop with a generator expression or comprehension unless
+  doing so shows a significant speedup. Avoid comprehensions that nest loops, filter with
+  `if`, and build tuples; write the loop.
 - Unless something requires great speed, prioritize legibility: no nested or overly complex generator
       expressions.  Write if statements so the most common cases come first, etc.
 - Text handling must survive non-ASCII input (ß, é, 中国). Comments should mostly remain ASCII; docs may use UTF-8 freely.
@@ -119,6 +122,9 @@
 
 # PRs and Issues
 
+- Agents never push to `master` (or any other protected branch), even from an account that
+  can bypass branch protection. Every change, however small, goes on a branch and through a
+  reviewed PR. "Commit and push" means push the branch.
 - GitHub runs PR checks against your branch **merged with the latest `master`**, not the
   branch alone. So before opening a PR (or pushing updates to one), merge the latest commits
   from `master` into the branch — unless told otherwise, or when updating an older version
