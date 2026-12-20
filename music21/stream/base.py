@@ -45,6 +45,7 @@ from music21.common.types import (
 )
 from music21 import clef
 from music21 import chord
+from music21 import converter  # for checking if Opus file writing is possible.
 from music21 import defaults
 from music21 import derivation
 from music21 import duration
@@ -3248,8 +3249,6 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         * Changed in v7: all but quarterLength are keyword only
         '''
-        keySignatures: list[key.KeySignature] = []
-
         quarterLength = opFrac(quarterLength)
         if retainOrigin:
             sLeft = self
@@ -3265,17 +3264,25 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                 returnDefault=False,
             )
             if timeSignatures:
-                sRight.keySignature = copy.deepcopy(timeSignatures[0])
-            if searchContext:
-                ksContext = sLeft.getContextByClass(key.KeySignature)
-                if ksContext is not None:
-                    keySignatures = [ksContext]
-            else:
-                keySignatures = list(sLeft.getElementsByClass(key.KeySignature))
+                sRight.timeSignature = copy.deepcopy(timeSignatures[0])
 
-            if keySignatures:
-                sRight.keySignature = copy.deepcopy(keySignatures[0])
-            endClef = sLeft.getContextByClass(clef.Clef)
+            def inForceAtSplit(klass):
+                '''
+                The last one of sLeft's own before the split, else the
+                one in force before sLeft when searchContext is True.
+                '''
+                own = [e for e in sLeft.getElementsByClass(klass)
+                       if sLeft.elementOffset(e) < quarterLength]
+                if own:
+                    return own[-1]
+                if searchContext:
+                    return sLeft.getContextByClass(klass)
+                return None
+
+            keySignature = inForceAtSplit(key.KeySignature)
+            if keySignature is not None:
+                sRight.keySignature = copy.deepcopy(keySignature)
+            endClef = inForceAtSplit(clef.Clef)
             if endClef is not None:
                 sRight.clef = copy.deepcopy(endClef)
 
@@ -9736,17 +9743,18 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         uniqueQuarterLengths = set()
         for e in returnObj.notesAndRests:
-            if e.quarterLength not in uniqueQuarterLengths:
+            if e.quarterLength and e.quarterLength not in uniqueQuarterLengths:
                 uniqueQuarterLengths.add(e.quarterLength)
 
         # environLocal.printDebug(['unique quarter lengths', uniqueQuarterLengths])
 
-        # will raise an exception if no gcd can be found
-        divisor = common.approximateGCD(uniqueQuarterLengths)
+        if uniqueQuarterLengths:
+            # will raise an exception if no gcd can be found
+            divisor = common.approximateGCD(uniqueQuarterLengths)
 
-        # process in place b/c a copy, if necessary, has already been made
-        returnObj.sliceByQuarterLengths(quarterLengthList=[divisor],
-                                        target=None, addTies=addTies, inPlace=True)
+            # process in place b/c a copy, if necessary, has already been made
+            returnObj.sliceByQuarterLengths(quarterLengthList=[divisor],
+                                            target=None, addTies=addTies, inPlace=True)
 
         if not inPlace:
             return returnObj
@@ -13398,10 +13406,10 @@ class Measure(Stream):
         >>> m = stream.Measure()
         >>> m.timeSignature = meter.TimeSignature('3/4')
         >>> m.barDuration
-        <music21.duration.Duration 3.0>
+        <music21.duration.FrozenDuration 3.0>
         >>> m.repeatAppend(note.Note(type='quarter'), 5)
         >>> m.barDuration
-        <music21.duration.Duration 3.0>
+        <music21.duration.FrozenDuration 3.0>
         >>> m.duration
         <music21.duration.Duration 5.0>
 
@@ -14158,9 +14166,11 @@ class Score(Stream):
                 # collect all unique quarter lengths
                 for e in m_or_p.notesAndRests:
                     # environLocal.printDebug(['examining e', i, e, e.quarterLength])
-                    if e.quarterLength not in uniqueQuarterLengths:
+                    if e.quarterLength and e.quarterLength not in uniqueQuarterLengths:
                         uniqueQuarterLengths.append(e.quarterLength)
 
+            if not uniqueQuarterLengths:
+                continue
             # after ql for all parts, find divisor
             divisor = common.approximateGCD(uniqueQuarterLengths)
             # environLocal.printDebug(['Score.sliceByGreatestDivisor:
@@ -14518,7 +14528,7 @@ class Opus(Stream):
         if not self.scores:
             return None
 
-        if fmt is not None and 'lily' in fmt:
+        if converter.writesUnifiedOpusFiles(fmt):
             return Stream.write(self, fmt, fp, **keywords)
         elif common.runningInNotebook():
             return Stream.write(self, fmt, fp, **keywords)
