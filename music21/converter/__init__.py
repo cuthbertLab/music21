@@ -1232,6 +1232,38 @@ class Converter:
 # ------------------------------------------------------------------------------
 # module level convenience methods
 
+def writesUnifiedOpusFiles(fmt: str | None) -> bool:
+    '''
+    Given a format string, returns whether or not the associated writer can
+    write an Opus (i.e. multiple Scores) into a single file. Currently, this
+    is only supported by the Lilypond writer.
+
+    >>> converter.writesUnifiedOpusFiles('lily')
+    True
+    >>> converter.writesUnifiedOpusFiles('lily.png')
+    True
+    >>> converter.writesUnifiedOpusFiles('musicxml')
+    False
+
+    An unknown format raises an exception:
+
+    >>> converter.writesUnifiedOpusFiles('jpeg')
+    Traceback (most recent call last):
+    music21.converter.ConverterException: no converter available for format: jpeg
+    '''
+    if fmt is None:
+        return False
+
+    regularizedFormat, unused_ext = common.findFormat(fmt)
+    if regularizedFormat is None:
+        raise ConverterException(f'no converter available for format: {fmt}')
+    v = Converter()
+    v.setSubConverterFromFormat(regularizedFormat)
+
+    if v.subConverter is None:
+        return False
+    return v.subConverter.writesUnifiedOpusFiles
+
 # pylint: disable=redefined-builtin
 # noinspection PyShadowingBuiltins
 def parseFile(fp,
@@ -1501,6 +1533,8 @@ def thaw(fp, zipType='zlib'):
     '''
     Given a file path of a serialized Stream, defrost the file into a Stream.
 
+    .. warning:: Thawing can run any code stored in the file.  Only thaw files you trust.
+
     This function is based on the :class:`~music21.converter.StreamFreezer` object.
 
     See the documentation for :meth:`~music21.converter.freeze` for demos.
@@ -1549,6 +1583,8 @@ def freezeStr(streamObj, fmt=None):
 def thawStr(strData):
     '''
     Given a serialization string, defrost into a Stream.
+
+    .. warning:: Thawing can run any code stored in the data.  Only thaw data you trust.
 
     This function is based on the :class:`~music21.converter.StreamFreezer` object.
     '''

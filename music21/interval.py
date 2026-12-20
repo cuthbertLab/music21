@@ -3541,7 +3541,8 @@ class Interval(IntervalBase):
             return pitch2
         else:
             pitch1.name = pitch2.name
-            pitch1.octave = pitch2.octave
+            if not useImplicitOctave:
+                pitch1.octave = pitch2.octave
             return pitch1  # do not return on inPlace for public methods
 
     def reverse(self):
