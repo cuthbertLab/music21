@@ -517,11 +517,11 @@ class NoteworthyTranslator:
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentMeasure = stream.Measure()
         >>> nwt.translateRestChord({'Dur': 'Half', 'Dur2': '4th', 'Pos2': '-1,1'})
-        >>> nwt.currentMeasure.show('text')
-        {0.0} <music21.stream.Voice 0>
-            {0.0} <music21.chord.Chord A4 C5>
-        {0.0} <music21.stream.Voice 1>
-            {0.0} <music21.note.Rest half>
+        >>> nwt.currentMeasure.show('text', addEndTimes=True)
+        {0.0 - 2.0} <music21.stream.Voice 0>
+            {0.0 - 2.0} <music21.note.Rest half>
+        {0.0 - 1.0} <music21.stream.Voice 1>
+            {0.0 - 1.0} <music21.chord.Chord A4 C5>
 
         * New in v11.
         '''
@@ -529,7 +529,7 @@ class NoteworthyTranslator:
         r = note.Rest()
         self.setDurationForObject(r, attributes['Dur'])
         self.addCurrentLyric(c)
-        self.appendSimultaneous([(c, attributes['Dur2']), (r, attributes['Dur'])])
+        self.appendSimultaneous([(r, attributes['Dur']), (c, attributes['Dur2'])])
 
     def createChord(self, durationInfo: str, pitchInfo: str) -> chord.Chord:
         '''
@@ -556,7 +556,7 @@ class NoteworthyTranslator:
         if self.lyrics and self.lyricPosition < len(self.lyrics):
             generalNote.addLyric(self.lyrics[self.lyricPosition])
 
-    def appendSimultaneous(self, generalNotes: list[tuple[note.GeneralNote, str]]) -> None:
+    def appendSimultaneous(self, notesAndDurInfo: list[tuple[note.GeneralNote, str]]) -> None:
         '''
         Places notes, chords or rests, each with its Dur info, at the current
         position in the measure, and moves the position on by the shortest of
@@ -576,45 +576,7 @@ class NoteworthyTranslator:
             {0.0} <music21.note.Note A>
             {1.0} <music21.note.Note B>
 
-        * New in v11.
-        '''
-        measure = self.currentMeasure
-        offset = self.currentPosition()
-
-        voices = list(measure.voices)
-        if not voices and len(generalNotes) > 1:
-            firstVoice = stream.Voice(id=0)
-            notes = [(n.offset, n) for n in measure.getElementsByClass(note.GeneralNote)]
-            measure.remove([n for unused, n in notes])
-            for noteOffset, n in notes:
-                firstVoice.insert(noteOffset, n)
-            measure.insert(0, firstVoice)
-            voices.append(firstVoice)
-        freeVoices = sorted((v for v in voices if v.highestTime <= offset),
-                            key=lambda v: -v.highestTime)
-        for gn, unused_durationInfo in generalNotes:
-            if not voices:
-                measure.insert(offset, gn)
-            else:
-                if freeVoices:
-                    voice = freeVoices.pop(0)
-                else:
-                    voice = stream.Voice(id=len(voices))
-                    measure.insert(0, voice)
-                    voices.append(voice)
-                voice.insert(offset, gn)
-        self.setSlurs([(gn, 'Slur' in durationInfo.split(','))
-                       for gn, durationInfo in generalNotes])
-        self.measurePosition = opFrac(offset + min(gn.quarterLength for gn, unused in generalNotes))
-
-    def setSlurs(self, generalNotes: list[tuple[note.GeneralNote, bool]]) -> None:
-        '''
-        Starts, continues or ends slurs at notes, chords or rests just placed
-        together at the current position, each with whether it is slurred.  A
-        slurred note is slurred to the next note that starts once it has
-        ended: the one in the same place in its group of notes placed
-        together if there is one, otherwise the first slurred one, otherwise
-        the first one.  Slurred notes in a row make one slur.
+        When a slur starts, it continues until the first non-slurred note.
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentMeasure = stream.Measure()
@@ -627,13 +589,79 @@ class NoteworthyTranslator:
 
         * New in v11.
         '''
+        measure = self.currentMeasure
+        offset = self.currentPosition()
+
+        voices = list(measure.voices)
+        if not voices and len(notesAndDurInfo) > 1:
+            firstVoice = stream.Voice(id=0)
+            notes = [(n.offset, n) for n in measure.getElementsByClass(note.GeneralNote)]
+            measure.remove([n for unused, n in notes])
+            for noteOffset, n in notes:
+                firstVoice.insert(noteOffset, n)
+            measure.insert(0, firstVoice)
+            voices.append(firstVoice)
+        freeVoices = sorted((v for v in voices if v.highestTime <= offset),
+                            key=lambda v: -v.highestTime)
+        for gn, unused_durationInfo in notesAndDurInfo:
+            if not voices:
+                measure.insert(offset, gn)
+            else:
+                if freeVoices:
+                    voice = freeVoices.pop(0)
+                else:
+                    voice = stream.Voice(id=len(voices))
+                    measure.insert(0, voice)
+                    voices.append(voice)
+                voice.insert(offset, gn)
+        self.setSlurs([(gn, 'Slur' in durationInfo.split(','))
+                       for gn, durationInfo in notesAndDurInfo])
+        self.measurePosition = opFrac(
+            offset + min(gn.quarterLength for gn, unused in notesAndDurInfo)
+        )
+
+    def setSlurs(self, notesAndIsSlurred: list[tuple[note.GeneralNote, bool]]) -> None:
+        '''
+        Starts, continues or ends slurs at the notes, chords or rests just
+        placed together at the current position.  Each comes paired with True
+        if its Dur info has Slur, otherwise False.
+
+        A slurred note is slurred to the next note that starts once it has
+        ended, in any voice.  When a chord has two groups (Dur and Dur2), a
+        slur from the first group goes to the first group of the next chord,
+        and a slur from the second group goes to its second group.  If the
+        next notes have no such group, or it is a rest, the slur goes to the
+        first slurred note, or else to the first note that is not a rest.
+        Multiple slurred notes in a row will be placed in a single slur.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> nwt.setSlurs([(note.Note('C5'), True), (note.Note('E5'), True)])
+        >>> nwt.measurePosition = 1.0
+        >>> nwt.setSlurs([(note.Note('D5'), False), (note.Note('F5'), False)])
+        >>> for sl in nwt.currentMeasure.getElementsByClass(spanner.Slur):
+        ...     sl
+        <music21.spanner.Slur <music21.note.Note C><music21.note.Note D>>
+        <music21.spanner.Slur <music21.note.Note E><music21.note.Note F>>
+
+        * New in v11.
+        '''
         offset = self.currentPosition()
         ended = [openSlur for openSlur in self.openSlurs
                  if openSlur[1] is not self.currentMeasure or openSlur[2] <= offset]
-        firstSlurred = min(range(len(generalNotes)), key=lambda i: not generalNotes[i][1])
-        for i, (gn, slurred) in enumerate(generalNotes):
-            arriving = [openSlur for openSlur in ended
-                        if (openSlur[3] if openSlur[3] < len(generalNotes) else firstSlurred) == i]
+        fallback = min(range(len(notesAndIsSlurred)),
+                       key=lambda i: (not notesAndIsSlurred[i][1], notesAndIsSlurred[i][0].isRest))
+
+        def landing(group: int) -> int:
+            '''
+            Returns the index of the note where a slur from this group ends.
+            '''
+            if group < len(notesAndIsSlurred) and not notesAndIsSlurred[group][0].isRest:
+                return group
+            return fallback
+
+        for i, (gn, slurred) in enumerate(notesAndIsSlurred):
+            arriving = [openSlur for openSlur in ended if landing(openSlur[3]) == i]
             end = opFrac(offset + gn.quarterLength)
             if slurred and arriving:
                 start = arriving.pop(0)[0]
@@ -1284,26 +1312,41 @@ class Test(unittest.TestCase):
             return [[repr(e) for e in sl.getSpannedElements()]
                     for sl in self.parseTreble(lines).recurse().getElementsByClass(spanner.Slur)]
 
+        # each slurred group ends on the same group of the next chord
         self.assertCountEqual(slurs([
             '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
             '|Chord|Dur:4th|Pos:2|Dur2:4th|Pos2:4',
         ]), [['<music21.chord.Chord C5>', '<music21.chord.Chord D5>'],
              ['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
+        # slurred groups in a row continue their own slurs
         self.assertCountEqual(slurs([
             '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
             '|Chord|Dur:4th,Slur|Pos:2|Dur2:4th,Slur|Pos2:4',
             '|Chord|Dur:4th|Pos:3|Dur2:4th|Pos2:5',
         ]), [['<music21.chord.Chord C5>', '<music21.chord.Chord E5>'],
              ['<music21.chord.Chord E5>', '<music21.chord.Chord G5>']])
+        # only the second group is slurred
         self.assertCountEqual(slurs([
             '|Chord|Dur:4th|Pos:1|Dur2:4th,Slur|Pos2:3',
             '|Chord|Dur:4th|Pos:2|Dur2:4th|Pos2:4',
         ]), [['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
+        # both groups end on a single note
         self.assertCountEqual(slurs([
             '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
             '|Note|Dur:4th|Pos:2',
         ]), [['<music21.chord.Chord C5>', '<music21.note.Note D>'],
              ['<music21.chord.Chord E5>', '<music21.note.Note D>']])
+        # a slur skips the rest of a rest chord
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|RestChord|Dur:4th|Dur2:4th|Pos2:4',
+        ]), [['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
+        # both groups end on the chord of a rest chord
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|RestChord|Dur:4th|Dur2:4th|Pos2:4',
+        ]), [['<music21.chord.Chord C5>', '<music21.chord.Chord F5>'],
+             ['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
 
     def testDirectionsGoAtThePosition(self):
         for line, className in (
