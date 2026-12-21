@@ -323,6 +323,10 @@ figuredBass, features, tree
   ``Feature`` and ``FeatureExtractor``, ``name`` and ``description`` default
   to ``''``, ``isSequential`` and ``discrete`` to True, and ``dimensions`` to 1;
   test ``if not fe.name:``, not ``is None``.
+  ``DataSet.getFeaturesAsList(includeClassLabel=False, includeId=False)``
+  returns a list of rows like every other call, not just the first row:
+  ``ds.getFeaturesAsList(False, False)`` becomes
+  ``ds.getFeaturesAsList(False, False)[0]``.
 * tree: ``ElementTimespan`` and ``PitchedTimespan`` take their arguments in
   the same order as ``Timespan``; ``offset``, ``endTime`` and ``element`` are
   required.

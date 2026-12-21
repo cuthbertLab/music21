@@ -523,6 +523,31 @@ class Test(unittest.TestCase):
             ['F', 'G'],
         )
 
+    def testJoinThenImmediateResplit(self):
+        '''
+        A spine joined (`*v`) and split again (`*^`) on the next line, with
+        no data line in between, keeps the second split's notes in place:
+        the following single-spine notes are not shifted early.
+        '''
+        from music21 import converter
+        kern = '\n'.join([
+            '**kern', '*M2/4', '=1', '*^', '4c\t4e', '*v\t*v', '*^', '4d\t4f',
+            '*v\t*v', '=2', '4g', '4a', '=3', '4b', '4cc', '==', '*-',
+        ])
+        s = converter.parseData(kern, format='humdrum')
+        found = sorted(
+            (n.measureNumber, float(n.getOffsetInHierarchy(s)),
+             p.nameWithOctave)
+            for n in s.recurse().notes
+            for p in n.pitches
+        )
+        self.assertEqual(found, [
+            (1, 0.0, 'C4'), (1, 0.0, 'E4'),
+            (1, 1.0, 'D4'), (1, 1.0, 'F4'),
+            (2, 2.0, 'G4'), (2, 3.0, 'A4'),
+            (3, 4.0, 'B4'), (3, 5.0, 'C5'),
+        ])
+
     def testNestedSplit(self):
         krn = re.sub(r'\s\s\s\s+', '\t', r'''
 **kern
