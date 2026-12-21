@@ -111,9 +111,6 @@ class MeterNode:
         '''
         return self._durationFromNumeratorDenominator(self.numerator, self.denominator)
 
-    def _reprInternal(self):
-        return str(self)
-
     def ratioEqual(self, other) -> bool:
         '''
         Compare the numerator and denominator of another object.
@@ -444,15 +441,13 @@ class MeterTerminal(prebase.ProtoM21Object, MeterNode, FrozenObject):
 
 # -----------------------------------------------------------------------------
 
-_meterTerminalCache: dict[tuple[int, int, float], MeterTerminal] = {}
-
-
+@lru_cache(1024)
 def getMeterTerminal(numerator: int, denominator: int,
                      weight: float = 1.0) -> MeterTerminal:
     '''
     Return a :class:`MeterTerminal` with these values, reusing the one from an
     earlier call if there is one.  MeterTerminals cannot change, so every plain
-    1/4 can safely be the same object.
+    1/4 can safely be the same object.  The 1024 most recently used are kept.
 
     >>> quarter = meter.core.getMeterTerminal(1, 4)
     >>> quarter
@@ -465,12 +460,7 @@ def getMeterTerminal(numerator: int, denominator: int,
     >>> meter.core.getMeterTerminal(1, 4, weight=0.5) is quarter
     False
     '''
-    key = (numerator, denominator, weight)
-    cached = _meterTerminalCache.get(key)
-    if cached is None:
-        cached = MeterTerminal(numerator=numerator, denominator=denominator, weight=weight)
-        _meterTerminalCache[key] = cached
-    return cached
+    return MeterTerminal(numerator=numerator, denominator=denominator, weight=weight)
 
 
 # -----------------------------------------------------------------------------
@@ -2097,11 +2087,7 @@ class MeterSequence(prebase.ProtoM21Object, MeterNode, FrozenObject):
 # -----------------------------------------------------------------------------
 # functions that build MeterSequences
 
-_meterSequenceCache: dict[
-    tuple[int, int, tuple, bool, bool], MeterSequence
-] = {}
-
-
+@lru_cache(4096)
 def makeSequence(
     numerator: int,
     denominator: int,
@@ -2112,25 +2098,21 @@ def makeSequence(
 ) -> MeterSequence:
     '''
     Return a MeterSequence from parts already worked out, reusing the one from an
-    earlier call if there is one.  Nothing checks that `partition` adds up to
-    `numerator` over `denominator`, so this is faster than :func:`getMeterSequence`:
+    earlier call if there is one.  The 4096 most recently used are kept.  Nothing
+    checks that `partition` adds up to `numerator` over `denominator`, so this is
+    faster than :func:`getMeterSequence`:
 
     >>> quarter = meter.core.getMeterTerminal(1, 4)
     >>> fourBeats = meter.core.makeSequence(4, 4, (quarter, quarter, quarter, quarter))
     >>> fourBeats
     <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
     '''
-    key = (numerator, denominator, partition, parenthesis, summedNumerator)
-    cached = _meterSequenceCache.get(key)
-    if cached is not None:
-        return cached
     ms = MeterSequence.__new__(MeterSequence)
     object.__setattr__(ms, '_numerator', numerator)
     object.__setattr__(ms, '_denominator', denominator)
     object.__setattr__(ms, '_partition', partition)
     object.__setattr__(ms, 'parenthesis', parenthesis)
     object.__setattr__(ms, 'summedNumerator', summedNumerator)
-    _meterSequenceCache[key] = ms
     return ms
 
 
@@ -2310,21 +2292,92 @@ def _getAtPath(root: MeterSequence, path: tuple[int, ...]) -> MeterNode:
     return node
 
 
-def _replaceAtPath(root: MeterSequence, path: tuple[int, ...], newNode) -> MeterSequence:
+def _replaceAtPaths(
+    root: MeterSequence,
+    replacements: dict[tuple[int, ...], MeterNode],
+) -> MeterSequence:
     '''
-    Return a new `root` with whatever is at `path` replaced by `newNode`.
+    Return a new `root` with the node at each path in `replacements` (see
+    :func:`_getAtPath`) swapped for its value.  No path may lie inside another.
 
     >>> ms = meter.MeterSequence('2/4', 2).subdividedPartitionsEqual(2)
-    >>> sixteenths = ms[1][0].subdivide(2)
-    >>> meter.core._replaceAtPath(ms, (1, 0), sixteenths)
-    <music21.meter.core.MeterSequence {{1/8+1/8}+{{1/16+1/16}+1/8}}>
+    >>> ms
+    <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
+    >>> sixteenths = meter.MeterSequence('1/8').withWeight(0.25).subdivide(2)
+    >>> sixteenths
+    <music21.meter.core.MeterSequence {1/16+1/16}>
+    >>> meter.core._replaceAtPaths(ms, {(0, 1): sixteenths, (1, 0): sixteenths})
+    <music21.meter.core.MeterSequence {{1/8+{1/16+1/16}}+{{1/16+1/16}+1/8}}>
+
+    This is a private function because it does not check that the replacements
+    are in the original MeterSequence or that they are equivalent durations
+    as the original subsequence they will replace.
     '''
-    idx = path[0]
-    if len(path) == 1:
-        return root.setIndex(idx, newNode)
-    child = t.cast('MeterSequence', root[idx])
-    newChild = _replaceAtPath(child, path[1:], newNode)
-    return root.setIndex(idx, newChild)
+    ancestors: set[tuple[int, ...]] = set()
+    for path in replacements:
+        for depth in range(len(path)):
+            ancestors.add(path[:depth])
+    return t.cast(
+        'MeterSequence',
+        _rebuildWithReplacements(root, replacements, ancestors, ()),
+    )
+
+
+def _rebuildWithReplacements(
+    node: MeterNode,
+    replacements: dict[tuple[int, ...], MeterNode],
+    ancestors: set[tuple[int, ...]],
+    currentPath: tuple[int, ...],
+) -> MeterNode:
+    '''
+    Recursive step of :func:`_replaceAtPaths`: return `node`, which sits at
+    `currentPath`, replaced if it is a target, rebuilt if it is in `ancestors`
+    (holds a target), otherwise unchanged.
+
+    >>> ms = meter.MeterSequence('2/4', 2).subdividedPartitionsEqual(2)
+    >>> ms
+    <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
+
+    >>> sixteenths = meter.MeterSequence('1/8').withWeight(0.25).subdivide(2)
+    >>> sixteenths
+    <music21.meter.core.MeterSequence {1/16+1/16}>
+
+    We will replace the first 1/8 of the second quarter with 1/16+1/16. The
+    path to that eighth note is `(1, 0)`.
+
+    The left half of `ms`, path `(0,)` is not an ancestor of `(1, 0)` (i.e., `(1,)`),
+    so the original `ms[0]` is returned and no further searches take place:
+
+    >>> left = meter.core._rebuildWithReplacements(ms[0], {(1, 0): sixteenths}, {(1,)}, (0,))
+    >>> left
+    <music21.meter.core.MeterSequence {1/8+1/8}>
+    >>> left is ms[0]
+    True
+
+    The right half or second part of `ms`, `{1/8+1/8}`, is in `ancestors` as `(1,)`
+    and once it is the currentPath will be searched lower down to `(1, 0)` and
+    replaced in a new MeterSequence:
+
+    >>> meter.core._rebuildWithReplacements(ms[1], {(1, 0): sixteenths}, {(1,)}, (1,))
+    <music21.meter.core.MeterSequence {{1/16+1/16}+1/8}>
+
+    Note that this routine requires both the inner MeterNode/MeterSequence and the
+    path to it to be passed in; hence why it's a private function. There are no
+    checks to ensure that the path is correct or that the new Sequence has the
+    same implied duration as the original.
+    '''
+    if currentPath in replacements:
+        return replacements[currentPath]
+    if currentPath not in ancestors:
+        return node
+    # at this point, if the ancestors set has been built properly
+    # then node is definitely a MeterSequence
+    sequence = t.cast('MeterSequence', node)
+    newPartition = [
+        _rebuildWithReplacements(child, replacements, ancestors, currentPath + (i,))
+        for i, child in enumerate(sequence)
+    ]
+    return sequence._rebuild(newPartition)
 
 
 def _subdivideNestedByPaths(
@@ -2335,7 +2388,7 @@ def _subdivideNestedByPaths(
     '''
     Call :meth:`MeterSequence.subdividedPartitionsEqual` on each MeterSequence at
     `paths`.  Returns the new root and the paths to what is now inside them, ready
-    to pass back in to go one level deeper.
+    to pass back in to go one level deeper.  No path may lie inside another.
 
     >>> root = meter.MeterSequence('4/4').partitioned(1).subdividedPartitionsEqual(2)
     >>> root
@@ -2343,14 +2396,15 @@ def _subdivideNestedByPaths(
     >>> meter.core._subdivideNestedByPaths(root, [(0,)], 2)
     (<music21.meter.core.MeterSequence {{{1/4+1/4}+{1/4+1/4}}}>, [(0, 0), (0, 1)])
     '''
+    replacements: dict[tuple[int, ...], MeterNode] = {}
     newPaths: list[tuple[int, ...]] = []
     for p in paths:
         node = t.cast('MeterSequence', _getAtPath(root, p))
         newNode = node.subdividedPartitionsEqual(divisions)
-        root = _replaceAtPath(root, p, newNode)
+        replacements[p] = newNode
         for j in range(len(newNode)):
             newPaths.append(p + (j,))
-    return root, newPaths
+    return _replaceAtPaths(root, replacements), newPaths
 
 
 if __name__ == '__main__':

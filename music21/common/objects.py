@@ -295,6 +295,10 @@ class EqualSlottedObjectMixin(SlottedObjectMixin):
 # my own version which Ned Batchelder (as usual) already anticipated:
 # https://stackoverflow.com/questions/4828080/how-to-make-an-immutable-object-in-python
 class FrozenObject(EqualSlottedObjectMixin):
+    '''
+    An object whose attributes cannot (or at least should not) be changed after
+    instantiation. Hashable by the values of its slots.
+    '''
     __slots__: tuple[str, ...] = ()
 
     def _check_init(self, key: str|None = None) -> bool:
