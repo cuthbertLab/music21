@@ -610,7 +610,7 @@ class Test(unittest.TestCase):
                     f'<score-part id="P1"><part-name>{name}</part-name>'
                     f'<score-instrument id="P1-I1"><instrument-name>{name}</instrument-name>'
                     '</score-instrument>'
-                    f'<midi-instrument id="P1-I1"><midi-channel>1</midi-channel>'
+                    '<midi-instrument id="P1-I1"><midi-channel>1</midi-channel>'
                     f'<midi-program>{program}</midi-program></midi-instrument>'
                     '</score-part></part-list><part id="P1"><measure number="1"><attributes>'
                     '<divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>'
