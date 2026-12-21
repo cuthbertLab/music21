@@ -1277,6 +1277,9 @@ class Test(unittest.TestCase):
         ]), [])
 
     def testSlursRunToTheSameGroup(self):
+        '''
+        AI-assisted (Claude).
+        '''
         def slurs(lines):
             return [[repr(e) for e in sl.getSpannedElements()]
                     for sl in self.parseTreble(lines).recurse().getElementsByClass(spanner.Slur)]
