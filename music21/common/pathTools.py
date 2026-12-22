@@ -5,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2015 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 from __future__ import annotations
@@ -181,8 +181,8 @@ def cleanpath(path: str|pathlib.Path, *,
     v5 -- returnPathlib -- None (default) does not convert. False, returns a string,
     True, returns a pathlib.Path.
 
-    A '..' is collapsed only if the folders before it exist, as the operating system
-    requires, so text such as 'tinyNotation: /../../x.xml' does not become a real path.
+    A '..' is collapsed only if the folders before it exist, so text such as
+    'tinyNotation: /../../x.xml' does not become a real path.
 
     * Changed in v11: '..' after a missing folder is no longer collapsed.
     '''
@@ -193,19 +193,21 @@ def cleanpath(path: str|pathlib.Path, *,
     elif returnPathlib is None:
         returnPathlib = False
     path = os.path.expanduser(path)
-    parts = pathlib.PurePath(path).parts
+    if not os.path.isabs(path):
+        path = os.path.join(os.getcwd(), path)
     canNormalize = True
-    if '..' in parts:
-        lastDotdotIndex = max(i for i, part in enumerate(parts) if part == '..')
-        throughLastDotdot = parts[:lastDotdotIndex + 1]
-        canNormalize = os.path.isdir(os.path.join(*throughLastDotdot))
+    folders: list[str] = []
+    for part in pathlib.PurePath(path).parts:
+        if part != '..':
+            folders.append(part)
+        elif not os.path.isdir(os.path.join(*folders)):
+            canNormalize = False
+            break
+        elif len(folders) > 1:
+            folders.pop()
 
     if canNormalize:
         path = os.path.normpath(path)
-        if not os.path.isabs(path):
-            path = os.path.abspath(path)
-    else:
-        path = os.path.join(os.getcwd(), path)
 
     path = os.path.expandvars(path)
     if not returnPathlib:
@@ -219,7 +221,6 @@ class Test(unittest.TestCase):
         fp = getSourceFilePath()
         self.assertIsInstance(fp, pathlib.Path)
 
-    @unittest.skipIf(os.name == 'nt', "Windows collapses '..' before checking the disk")
     def testCleanpathParentDirs(self) -> None:
         fp = getSourceFilePath()
         missingThenUp = str(fp / 'noSuchFolder' / '..' / 'corpus')

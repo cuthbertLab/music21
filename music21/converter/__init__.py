@@ -1601,7 +1601,12 @@ def _osCanLoad(fp: str) -> bool:
     os.path.exists raises ValueError for paths over 260 chars
     on all versions of Windows lacking the `LongPathsEnabled` setting,
     which is absent below Windows 10.1607 and opt-in on higher versions.
+
+    Also return False if a '..' in `fp` follows a folder that does not exist,
+    including on Windows, where the operating system collapses such a '..' itself.
     '''
+    if '..' in pathlib.PurePath(common.cleanpath(fp)).parts:
+        return False
     try:
         return os.path.exists(fp)
     except ValueError:  # pragma: no cover
@@ -2297,6 +2302,11 @@ class Test(unittest.TestCase):
             self.assertNotIn('F#', [n.name for n in s.recurse().notes])
             with self.assertRaises(FileNotFoundError):
                 parse('c4 ' + toRoot + str(fp), format='tinyNotation')
+            with self.assertRaises(FileNotFoundError):
+                parse('c4 ' + toRoot + fp.as_posix()[len(fp.drive):], format='tinyNotation')
+            with common.cd(tempDir):
+                with self.assertRaises(FileNotFoundError):
+                    parse('c4 d e f/../other.tntxt', format='tinyNotation')
 
             s = parse(str(fp), storePickle=False)
             self.assertEqual(s.recurse().notes.first().name, 'F#')
