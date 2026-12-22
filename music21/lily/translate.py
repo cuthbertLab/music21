@@ -2472,7 +2472,7 @@ class LilypondConverter:
 
         platform: str = common.getPlatform()
         if platform == 'win':
-            os.startfile(lF)  # type: ignore[attr-defined]
+            os.startfile(lF)  # type: ignore[attr-defined]  # pylint: disable=no-member
         elif platform == 'darwin':
             subprocess.run(['open', str(lF)], check=False)
 
