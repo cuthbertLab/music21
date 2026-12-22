@@ -181,8 +181,9 @@ def cleanpath(path: str|pathlib.Path, *,
     v5 -- returnPathlib -- None (default) does not convert. False, returns a string,
     True, returns a pathlib.Path.
 
-    A '..' is collapsed only if the folders before it exist, so text such as
-    'tinyNotation: /../../x.xml' does not become a real path.
+    A '..' is collapsed only if the folders before it exist, so text such as this
+    TinyNotation excerpt, when fed to converter.parse(), would not become a real path:
+    "4/4 c4 /../../../../x.tntxt"
     '''
     if isinstance(path, pathlib.Path):
         path = str(path)
