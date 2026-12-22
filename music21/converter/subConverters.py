@@ -176,7 +176,7 @@ class SubConverter:
         platform: str = common.getPlatform()
         if app is None and platform == 'win':
             try:
-                os.startfile(filePath)  # type: ignore[attr-defined]
+                os.startfile(filePath)  # type: ignore[attr-defined]  # pylint: disable=no-member
             except OSError as e:
                 raise SubConverterException(
                     f'Windows could not open {filePath}; is an application set for this file type?'
