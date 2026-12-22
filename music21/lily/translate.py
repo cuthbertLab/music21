@@ -2533,13 +2533,10 @@ class LilypondConverter:
         if not lF.exists():  # pragma: no cover
             raise RuntimeError('Something went wrong with PDF Creation')
 
-        if os.name == 'nt':
-            command = f'start /wait {str(lF)} && del /f {str(lF)}'
+        if sys.platform == 'win32':
+            os.startfile(lF)
         elif sys.platform == 'darwin':
-            command = f'open {str(lF)}'
-        else:
-            command = ''
-        os.system(command)
+            subprocess.run(['open', str(lF)], check=False)
 
     def createPNG(self, fileName: str|pathlib.Path|None = None) -> pathlib.Path:
         r'''
@@ -2725,6 +2722,33 @@ class Test(unittest.TestCase):
                     lpc.runThroughLily(format='pdf', backend='ps', fileName=fp)
             mockSystem.assert_not_called()
             self.assertIn(str(fp), mockRun.call_args.args[0])
+
+    def testShowPDFWithoutShell(self):
+        import tempfile
+        from unittest import mock
+
+        lpc = LilypondConverter()
+        with tempfile.TemporaryDirectory() as tempDir:
+            fp = pathlib.Path(tempDir, 'a&b.pdf')
+            fp.write_bytes(b'')
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch('sys.platform', 'win32'),
+                  mock.patch('os.startfile', create=True) as mockStartfile,
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockRun):
+                lpc.showPDF()
+            mockStartfile.assert_called_once_with(fp)
+            mockSystem.assert_not_called()
+            mockRun.assert_not_called()
+
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch('sys.platform', 'darwin'),
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockRun):
+                lpc.showPDF()
+            mockSystem.assert_not_called()
+            self.assertEqual(mockRun.call_args.args[0], ['open', str(fp)])
+            self.assertFalse(mockRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True

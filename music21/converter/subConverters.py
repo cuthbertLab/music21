@@ -5,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2015 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -24,6 +24,7 @@ from io import IOBase
 import os
 import pathlib
 import subprocess
+import sys
 import typing as t
 import unittest
 
@@ -173,17 +174,19 @@ class SubConverter:
                 app = environLocal.formatToApp(fmt)
             # app may still be None
 
+        if app is None and sys.platform == 'win32':
+            try:
+                os.startfile(filePath)
+            except OSError as e:
+                raise SubConverterException(
+                    f'Windows could not open {filePath}; is an application set for this file type?'
+                ) from e
+            return
+
         platform: str = common.getPlatform()
-        shell: bool = False
         cmd: tuple[str, ...]
         if app is None:
-            if platform == 'win':
-                # no need to specify application here:
-                # windows starts the program based on the file extension
-                # Q: should options be here?
-                cmd = ('start', str(filePath))
-                shell = True
-            elif platform == 'darwin':
+            if platform == 'darwin':
                 if options:
                     cmd = ('open', options, str(filePath))
                 else:
@@ -207,7 +210,7 @@ class SubConverter:
         else:
             raise SubConverterException(f'Cannot launch files on {platform}')
         try:
-            subprocess.run(cmd, check=False, shell=shell)
+            subprocess.run(cmd, check=False)
         except FileNotFoundError as e:
             # musicXML path misconfigured
             raise SubConverterException(
@@ -1575,6 +1578,39 @@ class Test(unittest.TestCase):
             ctConverter.parseFile(fp)
             figures = [rn.figure for rn in ctConverter.stream[roman.RomanNumeral]]
             self.assertEqual(figures, ['I', 'IV', 'V', 'I'])
+
+    def testLaunchWithoutShell(self):
+        from unittest import mock
+
+        fp = pathlib.Path('dir', 'a&b c.txt')
+        conv = ConverterText()
+        with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+              mock.patch('sys.platform', 'win32'),
+              mock.patch('os.startfile', create=True) as mockStartfile,
+              mock.patch('subprocess.run') as mockRun):
+            conv.launch(fp, fmt='text')
+        mockStartfile.assert_called_once_with(fp)
+        mockRun.assert_not_called()
+
+        with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+              mock.patch('sys.platform', 'win32'),
+              mock.patch('os.startfile', create=True, side_effect=OSError)):
+            with self.assertRaises(SubConverterException):
+                conv.launch(fp, fmt='text')
+
+        for sysPlatform, platform, app, expected in (
+            ('win32', 'win', 'viewer.exe', ('viewer.exe', str(fp))),
+            ('linux', 'nix', 'viewer', ('viewer', str(fp))),
+            ('darwin', 'darwin', None, ('open', str(fp))),
+            ('darwin', 'darwin', 'Viewer', ('open', '-a', 'Viewer', str(fp))),
+        ):
+            with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+                  mock.patch('sys.platform', sysPlatform),
+                  mock.patch.object(common, 'getPlatform', return_value=platform),
+                  mock.patch('subprocess.run') as mockRun):
+                conv.launch(fp, fmt='text', app=app)
+            self.assertEqual(tuple(mockRun.call_args.args[0]), expected)
+            self.assertFalse(mockRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True
