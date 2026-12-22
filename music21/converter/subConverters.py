@@ -24,7 +24,6 @@ from io import IOBase
 import os
 import pathlib
 import subprocess
-import sys
 import typing as t
 import unittest
 
@@ -168,16 +167,16 @@ class SubConverter:
                 app = environLocal.formatToApp(fmt)
             # app may still be None
 
-        if app is None and sys.platform == 'win32':
+        platform: str = common.getPlatform()
+        if app is None and platform == 'win':
             try:
-                os.startfile(filePath)
+                os.startfile(filePath)  # type: ignore[attr-defined]
             except OSError as e:
                 raise SubConverterException(
                     f'Windows could not open {filePath}; is an application set for this file type?'
                 ) from e
             return
 
-        platform: str = common.getPlatform()
         cmd: tuple[str, ...]
         if app is None:
             if platform == 'darwin':
@@ -1598,32 +1597,31 @@ class Test(unittest.TestCase):
         fp = pathlib.Path('dir', 'a&b c.txt')
         conv = ConverterText()
         with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
-              mock.patch('sys.platform', 'win32'),
+              mock.patch.object(common, 'getPlatform', return_value='win'),
               mock.patch('os.startfile', create=True) as mockStartfile,
-              mock.patch('subprocess.run') as mockRun):
+              mock.patch('subprocess.run') as mockSubprocessRun):
             conv.launch(fp, fmt='text')
         mockStartfile.assert_called_once_with(fp)
-        mockRun.assert_not_called()
+        mockSubprocessRun.assert_not_called()
 
         with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
-              mock.patch('sys.platform', 'win32'),
+              mock.patch.object(common, 'getPlatform', return_value='win'),
               mock.patch('os.startfile', create=True, side_effect=OSError)):
             with self.assertRaises(SubConverterException):
                 conv.launch(fp, fmt='text')
 
-        for sysPlatform, platform, app, expected in (
-            ('win32', 'win', 'viewer.exe', ('viewer.exe', str(fp))),
-            ('linux', 'nix', 'viewer', ('viewer', str(fp))),
-            ('darwin', 'darwin', None, ('open', str(fp))),
-            ('darwin', 'darwin', 'Viewer', ('open', '-a', 'Viewer', str(fp))),
+        for platform, app, expected in (
+            ('win', 'viewer.exe', ('viewer.exe', str(fp))),
+            ('nix', 'viewer', ('viewer', str(fp))),
+            ('darwin', None, ('open', str(fp))),
+            ('darwin', 'Viewer', ('open', '-a', 'Viewer', str(fp))),
         ):
             with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
-                  mock.patch('sys.platform', sysPlatform),
                   mock.patch.object(common, 'getPlatform', return_value=platform),
-                  mock.patch('subprocess.run') as mockRun):
+                  mock.patch('subprocess.run') as mockSubprocessRun):
                 conv.launch(fp, fmt='text', app=app)
-            self.assertEqual(tuple(mockRun.call_args.args[0]), expected)
-            self.assertFalse(mockRun.call_args.kwargs.get('shell', False))
+            self.assertEqual(tuple(mockSubprocessRun.call_args.args[0]), expected)
+            self.assertFalse(mockSubprocessRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True
