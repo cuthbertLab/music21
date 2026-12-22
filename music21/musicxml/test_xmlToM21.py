@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from music21 import articulations
 from music21 import bar
 from music21 import chord
+from music21 import clef
 from music21 import common
 from music21 import defaults
 from music21 import duration
@@ -598,6 +599,41 @@ class Test(unittest.TestCase):
         self.assertEqual(len(instStream), 7)
         # s.show()
 
+    def testInstrumentTranspositionD(self):
+        # guessed instrument's default must yield to the file's first-measure transpose
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+
+        def mx(name, program, diatonic, chromatic):
+            return ('<?xml version="1.0" encoding="UTF-8"?>'
+                    '<score-partwise version="4.0"><part-list>'
+                    f'<score-part id="P1"><part-name>{name}</part-name>'
+                    f'<score-instrument id="P1-I1"><instrument-name>{name}</instrument-name>'
+                    '</score-instrument>'
+                    '<midi-instrument id="P1-I1"><midi-channel>1</midi-channel>'
+                    f'<midi-program>{program}</midi-program></midi-instrument>'
+                    '</score-part></part-list><part id="P1"><measure number="1"><attributes>'
+                    '<divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>'
+                    '<clef><sign>G</sign><line>2</line></clef>'
+                    f'<transpose><diatonic>{diatonic}</diatonic>'
+                    f'<chromatic>{chromatic}</chromatic></transpose>'
+                    '</attributes><note><pitch><step>D</step><octave>5</octave></pitch>'
+                    '<duration>4</duration><type>whole</type></note>'
+                    '</measure></part></score-partwise>')
+
+        cases = [('Trumpet in E', 57, 2, 4), ('Clarinet', 72, -2, -3),
+                 ('Horn 1', 61, -5, -8), ('Clarinet', 72, -1, -2)]  # last: matches guessed default
+        for name, program, diatonic, chromatic in cases:
+            with self.subTest(name=name, chromatic=chromatic):
+                s = converter.parse(mx(name, program, diatonic, chromatic), format='musicxml')
+                insts = s.parts[0].getElementsByClass(instrument.Instrument)
+                self.assertEqual(len(insts), 1)
+                self.assertEqual(insts.first().transposition.semitones, chromatic)
+                written = m21ToXml.ScoreExporter(s).parse()
+                self.assertEqual(
+                    [int(e.text) for e in written.iterfind('.//transpose/chromatic')],
+                    [chromatic])
+
     def testHarmonyA(self):
         from music21 import corpus
 
@@ -871,6 +907,27 @@ class Test(unittest.TestCase):
             if s.staffSize is not None:
                 sizes.append(s.staffSize)
         self.assertEqual(sizes, [80.0, 120.0, 80.0])
+
+    def testStaffDetailsAfterEmptyStaffLayout(self):
+        # https://github.com/cuthbertLab/music21/issues/2233
+        # music21 writes a measure-1 StaffLayout this way
+        from music21 import converter
+        xml = '''<score-partwise version="4.0">
+            <part-list><score-part id="P1"><part-name>Triangle</part-name></score-part></part-list>
+            <part id="P1"><measure number="1">
+              <print><staff-layout/></print>
+              <attributes>
+                <divisions>1</divisions>
+                <clef><sign>percussion</sign></clef>
+                <staff-details><staff-lines>1</staff-lines></staff-details>
+              </attributes>
+              <note><unpitched><display-step>B</display-step><display-octave>4</display-octave>
+                </unpitched><duration>4</duration><type>whole</type></note>
+            </measure></part>
+        </score-partwise>'''
+        s = converter.parse(xml, format='musicxml')
+        staffLines = [sl.staffLines for sl in s[layout.StaffLayout]]
+        self.assertEqual(staffLines, [1])
 
     def testCountDynamics(self):
         '''
@@ -1508,6 +1565,24 @@ class Test(unittest.TestCase):
         self.assertEqual(len(lh_last.voices), 0)
         self.assertEqual([r.style.hideObjectOnPrint for r in lh_last[note.Rest]], [False] * 3)
 
+    def testFinaleZeroForward(self):
+        '''
+        A Finale <forward> of no duration makes no hidden rest.
+        '''
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+        from music21.musicxml import testPrimitive
+
+        forward = '<forward>\n        <duration>2</duration>'
+        zeroForward = '<forward><duration>0</duration><voice>1</voice></forward>'
+        self.assertIn(forward, testPrimitive.hiddenRestsFinale)
+        xmlText = testPrimitive.hiddenRestsFinale.replace(forward, zeroForward + forward, 1)
+        s = converter.parse(xmlText, format='musicxml')
+        v1 = s.recurse().voices.first()
+        self.assertEqual([r.quarterLength for r in v1.getElementsByClass(note.Rest)], [1.0])
+        GEX = m21ToXml.GeneralObjectExporter(s)
+        GEX.parse()
+
     def testHiddenRestImpliedVoice(self):
         '''
         MuseScore expects readers to infer the voice context surrounding
@@ -1867,6 +1942,20 @@ class Test(unittest.TestCase):
         codas = s.parts.first().measure(2)[repeat.Coda]
         self.assertEqual(len(codas), 1)
         self.assertEqual(codas.first().offset, 0.0)
+
+    def testRestOnMiddleLineOfOctaveClef(self):
+        MP = MeasureParser()
+        for clefObj, displayStep, displayOctave in (
+            (clef.Treble8vbClef(), 'B', 3),
+            (clef.Treble8vaClef(), 'B', 5),
+            (clef.Bass8vbClef(), 'D', 2),
+            (clef.Bass8vaClef(), 'D', 4),
+        ):
+            MP.lastClefs[1] = clefObj
+            mxRest = self.EL(f'<note><rest><display-step>{displayStep}</display-step>'
+                             f'<display-octave>{displayOctave}</display-octave></rest>'
+                             '<duration>5</duration><type>eighth</type></note>')
+            self.assertEqual(MP.xmlToRest(mxRest).stepShift, 0)
 
 
 if __name__ == '__main__':

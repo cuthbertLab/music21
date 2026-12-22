@@ -1930,7 +1930,7 @@ class SpineCollection(prebase.ProtoM21Object):
             for el in thisSpine.stream:
                 lineNumber = self.humdrumLineNumbers.get(el)
                 if lineNumber is not None:
-                    for i in insertPoints:
+                    for i in list(insertPoints):
                         if lastLineNumber > i or lineNumber < i:
                             continue
                         # insert a sub-spine into this Stream at the current location

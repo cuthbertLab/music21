@@ -6,7 +6,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2011-2012 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 r'''
@@ -229,13 +229,13 @@ class StreamFreezer(StreamFreezeThawBase):
         >>> s.append(n)
         >>> sf = freezeThaw.StreamFreezer(s)
         >>> pprint(sf.packStream())
-        {'m21Version': (...), 'stream': <music21.stream.Stream 0x1289212>}
+        {'m21Version': '...', 'stream': <music21.stream.Stream 0x1289212>}
         '''
         # do all things necessary to set up the stream
         if streamObj is None:
             streamObj = self.stream
         self.setupSerializationScaffold(streamObj)
-        storage = {'stream': streamObj, 'm21Version': base.VERSION}
+        storage = {'stream': streamObj, 'm21Version': base.__version__}
         return storage
 
     def setupSerializationScaffold(self, streamObj=None):
@@ -709,6 +709,8 @@ class StreamThawer(StreamFreezeThawBase):
     In general use :func:`~music21.converter.parse` to read from a
     serialized file.
 
+    .. warning:: Thawing can run any code stored in the data.  Only thaw data you trust.
+
     >>> s = stream.Stream()
     >>> s.repeatAppend(note.Note('C4'), 8)
     >>> temp = [s[n].transpose(n, inPlace=True) for n in range(len(s))]
@@ -871,7 +873,7 @@ class StreamThawer(StreamFreezeThawBase):
         Convert from storage dictionary to Stream.
         '''
         version = storage['m21Version']
-        if version != base.VERSION:  # pragma: no cover
+        if version != base.__version__:  # pragma: no cover
             environLocal.warn('this pickled file is out of date and may not function properly.')
         streamObj = storage['stream']
 

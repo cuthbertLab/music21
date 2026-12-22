@@ -20,7 +20,6 @@ import os
 import pathlib
 import re
 import subprocess
-import sys
 import typing as t
 import unittest
 
@@ -1613,7 +1612,10 @@ class LilypondConverter:
         '''
         dictTranslate = OrderedDict([
             ('Treble8vbClef', 'treble_8'),
+            ('Treble8vaClef', 'treble^8'),
             ('TrebleClef', 'treble'),
+            ('Bass8vbClef', 'bass_8'),
+            ('Bass8vaClef', 'bass^8'),
             ('BassClef', 'bass'),
             ('AltoClef', 'alto'),
             ('TenorClef', 'tenor'),
@@ -2530,13 +2532,11 @@ class LilypondConverter:
         if not lF.exists():  # pragma: no cover
             raise RuntimeError('Something went wrong with PDF Creation')
 
-        if os.name == 'nt':
-            command = f'start /wait {str(lF)} && del /f {str(lF)}'
-        elif sys.platform == 'darwin':
-            command = f'open {str(lF)}'
-        else:
-            command = ''
-        os.system(command)
+        platform: str = common.getPlatform()
+        if platform == 'win':
+            os.startfile(lF)  # type: ignore[attr-defined]  # pylint: disable=no-member
+        elif platform == 'darwin':
+            subprocess.run(['open', str(lF)], check=False)
 
     def createPNG(self, fileName: str|pathlib.Path|None = None) -> pathlib.Path:
         r'''
@@ -2697,6 +2697,16 @@ class Test(unittest.TestCase):
         lpLyric = LilypondConverter().lyLyricElementFromM21Lyric(note.Lyric(schemeCall))
         self.assertEqual(str(lpLyric).strip(), escaped)
 
+    def testOctaveClefs(self):
+        lpc = LilypondConverter()
+        for clefClass, lilyName in (
+            (clef.Treble8vbClef, '"treble_8"'),
+            (clef.Treble8vaClef, '"treble^8"'),
+            (clef.Bass8vbClef, '"bass_8"'),
+            (clef.Bass8vaClef, '"bass^8"'),
+        ):
+            self.assertIn(lilyName, str(lpc.lyEmbeddedScmFromClef(clefClass())))
+
     def testRunThroughLilyNoShell(self):
         import tempfile
         from unittest import mock
@@ -2707,11 +2717,38 @@ class Test(unittest.TestCase):
             fp = pathlib.Path(tempDir, 'x;touch y;#.ly')
             with (mock.patch.object(lpc, 'findLilyExec', return_value='lilypond'),
                   mock.patch('os.system') as mockSystem,
-                  mock.patch('subprocess.run') as mockRun):
+                  mock.patch('subprocess.run') as mockSubprocessRun):
                 with self.assertRaises(LilyTranslateException):  # no output was made
                     lpc.runThroughLily(format='pdf', backend='ps', fileName=fp)
             mockSystem.assert_not_called()
-            self.assertIn(str(fp), mockRun.call_args.args[0])
+            self.assertIn(str(fp), mockSubprocessRun.call_args.args[0])
+
+    def testShowPDFWithoutShell(self):
+        import tempfile
+        from unittest import mock
+
+        lpc = LilypondConverter()
+        with tempfile.TemporaryDirectory() as tempDir:
+            fp = pathlib.Path(tempDir, 'a&b.pdf')
+            fp.write_bytes(b'')
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch.object(common, 'getPlatform', return_value='win'),
+                  mock.patch('os.startfile', create=True) as mockStartfile,
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                lpc.showPDF()
+            mockStartfile.assert_called_once_with(fp)
+            mockSystem.assert_not_called()
+            mockSubprocessRun.assert_not_called()
+
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch.object(common, 'getPlatform', return_value='darwin'),
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                lpc.showPDF()
+            mockSystem.assert_not_called()
+            self.assertEqual(mockSubprocessRun.call_args.args[0], ['open', str(fp)])
+            self.assertFalse(mockSubprocessRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True

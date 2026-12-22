@@ -5,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2015 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -49,7 +49,7 @@ class SubConverter:
     All other Converter types should inherit from this and
     have ways of dealing with various data formats.
 
-    Attributes that should be set::
+    Attributes that can be set::
 
         readBinary = True or False (default False)
         registerFormats = tuple of formats that can be handled; eg: ('musicxml',)
@@ -61,6 +61,9 @@ class SubConverter:
         codecWrite = True or False (default False) if encodings need to be used to write
         stringEncoding = string (default 'utf-8'). If codecWrite is True, this specifies what
             encoding to use
+        writesUnifiedOpusFiles = True or False (default False). If True then this subconverter
+            knows how to write Opus streams into a single file (or some other special format).
+            If False then Opus streams will be written to multiple files.
     '''
     readBinary: bool = False
     canBePickled: bool = True
@@ -70,6 +73,9 @@ class SubConverter:
     registerOutputExtensions: tuple[str, ...] = ()  # if converter supports output
     registerOutputSubformatExtensions: dict[str, str] = {}
     launchKey: str|pathlib.Path|None = None
+
+    # can this subconverter write an Opus to one file
+    writesUnifiedOpusFiles: bool = False
 
     codecWrite: bool = False
     stringEncoding: str = 'utf-8'
@@ -168,16 +174,18 @@ class SubConverter:
             # app may still be None
 
         platform: str = common.getPlatform()
-        shell: bool = False
+        if app is None and platform == 'win':
+            try:
+                os.startfile(filePath)  # type: ignore[attr-defined]  # pylint: disable=no-member
+            except OSError as e:
+                raise SubConverterException(
+                    f'Windows could not open {filePath}; is an application set for this file type?'
+                ) from e
+            return
+
         cmd: tuple[str, ...]
         if app is None:
-            if platform == 'win':
-                # no need to specify application here:
-                # windows starts the program based on the file extension
-                # Q: should options be here?
-                cmd = ('start', str(filePath))
-                shell = True
-            elif platform == 'darwin':
+            if platform == 'darwin':
                 if options:
                     cmd = ('open', options, str(filePath))
                 else:
@@ -201,7 +209,7 @@ class SubConverter:
         else:
             raise SubConverterException(f'Cannot launch files on {platform}')
         try:
-            subprocess.run(cmd, check=False, shell=shell)
+            subprocess.run(cmd, check=False)
         except FileNotFoundError as e:
             # musicXML path misconfigured
             raise SubConverterException(
@@ -409,6 +417,8 @@ class ConverterLilypond(SubConverter):
     registerOutputSubformatExtensions = {'png': 'png',
                                          'pdf': 'pdf',
                                          'svg': ''}  # sic! (Why?)
+    writesUnifiedOpusFiles = True
+
     codecWrite = True
 
     def write(self,
@@ -1567,6 +1577,38 @@ class Test(unittest.TestCase):
             ctConverter.parseFile(fp)
             figures = [rn.figure for rn in ctConverter.stream[roman.RomanNumeral]]
             self.assertEqual(figures, ['I', 'IV', 'V', 'I'])
+
+    def testLaunchWithoutShell(self):
+        from unittest import mock
+
+        fp = pathlib.Path('dir', 'a&b c.txt')
+        conv = ConverterText()
+        with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+              mock.patch.object(common, 'getPlatform', return_value='win'),
+              mock.patch('os.startfile', create=True) as mockStartfile,
+              mock.patch('subprocess.run') as mockSubprocessRun):
+            conv.launch(fp, fmt='text')
+        mockStartfile.assert_called_once_with(fp)
+        mockSubprocessRun.assert_not_called()
+
+        with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+              mock.patch.object(common, 'getPlatform', return_value='win'),
+              mock.patch('os.startfile', create=True, side_effect=OSError)):
+            with self.assertRaises(SubConverterException):
+                conv.launch(fp, fmt='text')
+
+        for platform, app, expected in (
+            ('win', 'viewer.exe', ('viewer.exe', str(fp))),
+            ('nix', 'viewer', ('viewer', str(fp))),
+            ('darwin', None, ('open', str(fp))),
+            ('darwin', 'Viewer', ('open', '-a', 'Viewer', str(fp))),
+        ):
+            with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+                  mock.patch.object(common, 'getPlatform', return_value=platform),
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                conv.launch(fp, fmt='text', app=app)
+            self.assertEqual(tuple(mockSubprocessRun.call_args.args[0]), expected)
+            self.assertFalse(mockSubprocessRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True

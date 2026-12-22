@@ -44,6 +44,11 @@
 - A method past ~30 lines, or deeply nested, should probably be several methods.
 - `i`, `j`, `junk`, `counter` are exempt from unused-variable warnings; otherwise prefix with `unused_`.
 - Don't restyle code you aren't otherwise changing.
+- Don't replace an existing `if` loop with a generator expression or comprehension unless
+  doing so shows a significant speedup. Avoid comprehensions that nest loops, filter with
+  `if`, and build tuples; write the loop.
+- Unless something requires great speed, prioritize legibility: no nested or overly complex generator
+      expressions.  Write if statements so the most common cases come first, etc.
 - Text handling must survive non-ASCII input (ß, é, 中国). Comments should mostly remain ASCII; docs may use UTF-8 freely.
 - Never commit anything under copyright without a free (not GNU) license — code, scores, or someone else's encodings.
 
@@ -64,6 +69,8 @@
 - When making major changes, check the User's Guide to to make sure that docs still work there too.
 - Run `uv run ruff check music21` before making PRs or pushes to open PRs.
 - Run `uv run mypy music21` before making PRs or pushes to open PRs.
+- It is very unlikely that there were any preexisting failures. If you changed something and
+  now it appears master has also a preexisting failure, you should clear the music21 temp cache.
 - **Regression cases go in the module's `Test(unittest.TestCase)` class — never in a
   docstring.** Docstrings should not include one-liners showing that some
   bad input now raises. A doctest sits in the most-read documentation the project has,
@@ -98,6 +105,11 @@
 # Versions
 
 - Mark changes in public interface with `* Changed in v[X]: One-line explanation.` Or new features with "New" instead of "Changed".
+- A change that can break working code from the previous major version (removed or renamed
+  names, changed signatures, defaults, return types or class hierarchy, new deprecations) also
+  goes in `documentation/source/about/migratingToV[MAJOR].rst`, in the same PR: tersely, old
+  code and the new code that does the same job. Agents upgrade users' apps from this file.
+  Bug fixes, including new errors on input that was always wrong, stay out.
 - Changes to parsing formats (esp. musicxml) need to update the patch version of the version file.
 - That is the only reason an agent should bump version: to prevent incompatible pickles in
   caches. A plain bug fix or a new feature elsewhere does not bump — the commit
@@ -110,6 +122,9 @@
 
 # PRs and Issues
 
+- Agents never push to `master` (or any other protected branch), even from an account that
+  can bypass branch protection. Every change, however small, goes on a branch and through a
+  reviewed PR. "Commit and push" means push the branch.
 - GitHub runs PR checks against your branch **merged with the latest `master`**, not the
   branch alone. So before opening a PR (or pushing updates to one), merge the latest commits
   from `master` into the branch — unless told otherwise, or when updating an older version

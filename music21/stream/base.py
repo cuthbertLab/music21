@@ -7,7 +7,7 @@
 #               Joséphine Wolf Oberholtzer
 #               Evan Lynch
 #
-# Copyright:    Copyright © 2008-2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2008-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -45,6 +45,7 @@ from music21.common.types import (
 )
 from music21 import clef
 from music21 import chord
+from music21 import converter  # for checking if Opus file writing is possible.
 from music21 import defaults
 from music21 import derivation
 from music21 import duration
@@ -3248,8 +3249,6 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         * Changed in v7: all but quarterLength are keyword only
         '''
-        keySignatures: list[key.KeySignature] = []
-
         quarterLength = opFrac(quarterLength)
         if retainOrigin:
             sLeft = self
@@ -3265,17 +3264,25 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                 returnDefault=False,
             )
             if timeSignatures:
-                sRight.keySignature = copy.deepcopy(timeSignatures[0])
-            if searchContext:
-                ksContext = sLeft.getContextByClass(key.KeySignature)
-                if ksContext is not None:
-                    keySignatures = [ksContext]
-            else:
-                keySignatures = list(sLeft.getElementsByClass(key.KeySignature))
+                sRight.timeSignature = copy.deepcopy(timeSignatures[0])
 
-            if keySignatures:
-                sRight.keySignature = copy.deepcopy(keySignatures[0])
-            endClef = sLeft.getContextByClass(clef.Clef)
+            def inForceAtSplit(klass):
+                '''
+                The last one of sLeft's own before the split, else the
+                one in force before sLeft when searchContext is True.
+                '''
+                own = [e for e in sLeft.getElementsByClass(klass)
+                       if sLeft.elementOffset(e) < quarterLength]
+                if own:
+                    return own[-1]
+                if searchContext:
+                    return sLeft.getContextByClass(klass)
+                return None
+
+            keySignature = inForceAtSplit(key.KeySignature)
+            if keySignature is not None:
+                sRight.keySignature = copy.deepcopy(keySignature)
+            endClef = inForceAtSplit(clef.Clef)
             if endClef is not None:
                 sRight.clef = copy.deepcopy(endClef)
 
@@ -4653,7 +4660,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             # placing missing objects in outer container, not Measure
             found = startMeasure.getContextByClass(className)
             if found is not None:
-                if startMeasure is not None:
+                if found.priority >= startMeasure.priority:
                     found.priority = startMeasure.priority - 1
                     # TODO: This should not change global priority on found, but
                     #   instead priority, like offset, should be a per-site attribute
@@ -9736,17 +9743,18 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         uniqueQuarterLengths = set()
         for e in returnObj.notesAndRests:
-            if e.quarterLength not in uniqueQuarterLengths:
+            if e.quarterLength and e.quarterLength not in uniqueQuarterLengths:
                 uniqueQuarterLengths.add(e.quarterLength)
 
         # environLocal.printDebug(['unique quarter lengths', uniqueQuarterLengths])
 
-        # will raise an exception if no gcd can be found
-        divisor = common.approximateGCD(uniqueQuarterLengths)
+        if uniqueQuarterLengths:
+            # will raise an exception if no gcd can be found
+            divisor = common.approximateGCD(uniqueQuarterLengths)
 
-        # process in place b/c a copy, if necessary, has already been made
-        returnObj.sliceByQuarterLengths(quarterLengthList=[divisor],
-                                        target=None, addTies=addTies, inPlace=True)
+            # process in place b/c a copy, if necessary, has already been made
+            returnObj.sliceByQuarterLengths(quarterLengthList=[divisor],
+                                            target=None, addTies=addTies, inPlace=True)
 
         if not inPlace:
             return returnObj
@@ -10339,6 +10347,9 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
           x.findConsecutiveNotes() - x.findConsecutiveNotes(skipUnisons=True)
           will give you the number of P1s in the piece, because there could be
           d2's in there as well.
+        * A Chord counts as a unison of the Chord before it if both have the
+          same pitches, in any order.  A skipped unison still lasts until its
+          own end, so the next note follows it without a `None` between.
 
         See test.TestStream.testFindConsecutiveNotes() for usage details.
 
@@ -10367,9 +10378,6 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         * Changed in v8: all parameters are keyword only.
 
         OMIT_FROM_DOCS
-
-        N.B. for chords, currently, only the first pitch is tested for unison.
-        this is a bug TODO: FIX
 
         (\*\*keywords is there so that other methods that pass along dicts to
         findConsecutiveNotes don't have to remove
@@ -10419,6 +10427,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                             or e.pitch.pitchClass != lastPitches[0].pitchClass
                             or (not skipOctaves
                                 and e.pitch.ps != lastPitches[0].ps)):
+                        lastEnd = max(lastEnd, opFrac(e.offset + e.duration.quarterLength))
                         continue
                     if not getOverlaps and e.offset < lastEnd:
                         continue
@@ -10440,11 +10449,12 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                             lastWasNone = True
                             lastPitches = ()
                     # if we have a chord
-                    elif (not (skipUnisons
-                               and len(lastPitches) == len(e.pitches)
-                               and (p.ps for p in e.pitches) == (p.ps for p in lastPitches)
-                               )
-                          and (getOverlaps or e.offset >= lastEnd)):
+                    elif (skipUnisons
+                          and len(lastPitches) == len(e.pitches)
+                          and (sorted(p.ps for p in e.pitches)
+                               == sorted(p.ps for p in lastPitches))):
+                        lastEnd = max(lastEnd, opFrac(e.offset + e.duration.quarterLength))
+                    elif getOverlaps or e.offset >= lastEnd:
                         returnList.append(e)
                         if e.offset < lastEnd:  # is an overlap
                             continue
@@ -10477,6 +10487,8 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         the second note, but if skipRests is set to True or there is a gap
         in the Stream, then these two numbers
         will be different).
+        Offsets are measured from the start of this Stream, so the intervals
+        of a Part with Measures stand at their offsets in the Part.
 
         See :meth:`~music21.stream.Stream.findConsecutiveNotes` in this class for
         a discussion of what is meant by default for "consecutive notes", and
@@ -10524,6 +10536,11 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             return self.cloneEmpty(derivationMethod='melodicIntervals')
 
         returnStream = self.cloneEmpty(derivationMethod='melodicIntervals')
+        containerOffsets = {id(self): 0.0}
+        for container in self.recurse(streamsOnly=True):
+            containerOffsets[id(container)] = opFrac(
+                containerOffsets[id(container.activeSite)] + container.offset)
+
         for thisNote, nextNote in zip(returnList, returnList[1:]):
             # returnList could contain None to represent a rest
             if thisNote is None or nextNote is None:
@@ -10541,9 +10558,11 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                 noteEnd = nextNote
             # Prefer Note objects over Pitch objects so that noteStart is set correctly
             returnInterval = interval.Interval(noteStart, noteEnd)
-            returnInterval.offset = opFrac(thisNote.offset + thisNote.quarterLength)
+            thisOffset = containerOffsets[id(thisNote.activeSite)] + thisNote.offset
+            nextOffset = containerOffsets[id(nextNote.activeSite)] + nextNote.offset
+            returnInterval.offset = opFrac(thisOffset + thisNote.quarterLength)
             returnInterval.duration = duration.Duration(opFrac(
-                nextNote.offset - returnInterval.offset))
+                nextOffset - returnInterval.offset))
             returnStream.insert(returnInterval)
 
         return returnStream
@@ -13387,10 +13406,10 @@ class Measure(Stream):
         >>> m = stream.Measure()
         >>> m.timeSignature = meter.TimeSignature('3/4')
         >>> m.barDuration
-        <music21.duration.Duration 3.0>
+        <music21.duration.FrozenDuration 3.0>
         >>> m.repeatAppend(note.Note(type='quarter'), 5)
         >>> m.barDuration
-        <music21.duration.Duration 3.0>
+        <music21.duration.FrozenDuration 3.0>
         >>> m.duration
         <music21.duration.Duration 5.0>
 
@@ -14147,9 +14166,11 @@ class Score(Stream):
                 # collect all unique quarter lengths
                 for e in m_or_p.notesAndRests:
                     # environLocal.printDebug(['examining e', i, e, e.quarterLength])
-                    if e.quarterLength not in uniqueQuarterLengths:
+                    if e.quarterLength and e.quarterLength not in uniqueQuarterLengths:
                         uniqueQuarterLengths.append(e.quarterLength)
 
+            if not uniqueQuarterLengths:
+                continue
             # after ql for all parts, find divisor
             divisor = common.approximateGCD(uniqueQuarterLengths)
             # environLocal.printDebug(['Score.sliceByGreatestDivisor:
@@ -14507,7 +14528,7 @@ class Opus(Stream):
         if not self.scores:
             return None
 
-        if fmt is not None and 'lily' in fmt:
+        if converter.writesUnifiedOpusFiles(fmt):
             return Stream.write(self, fmt, fp, **keywords)
         elif common.runningInNotebook():
             return Stream.write(self, fmt, fp, **keywords)

@@ -4,7 +4,7 @@
 #
 # Authors:      Joséphine Wolf Oberholtzer
 #
-# Copyright:    Copyright © 2009-2012, 2014 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2012, 2014, 2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 from __future__ import annotations
@@ -772,7 +772,8 @@ class LocalCorpus(Corpus):
         if localName == 'local':
             localName = ''
         else:
-            localName = '-' + self.name
+            # a slash in the name must not lead out of the temp directory
+            localName = '-' + self.name.replace('/', '%2F').replace('\\', '%5C')
         filePath = environLocal.getRootTempDir() / ('local' + localName + '.p.gz')
         return filePath
 
