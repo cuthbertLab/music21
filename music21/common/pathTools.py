@@ -183,8 +183,6 @@ def cleanpath(path: str|pathlib.Path, *,
 
     A '..' is collapsed only if the folders before it exist, so text such as
     'tinyNotation: /../../x.xml' does not become a real path.
-
-    * Changed in v11: '..' after a missing folder is no longer collapsed.
     '''
     if isinstance(path, pathlib.Path):
         path = str(path)
@@ -201,6 +199,7 @@ def cleanpath(path: str|pathlib.Path, *,
         if part != '..':
             folders.append(part)
         elif not os.path.isdir(os.path.join(*folders)):
+            # do not treat .. as directory up if the parent dir does not exist
             canNormalize = False
             break
         elif len(folders) > 1:
@@ -223,6 +222,7 @@ class Test(unittest.TestCase):
 
     def testCleanpathParentDirs(self) -> None:
         fp = getSourceFilePath()
+        self.assertFalse((fp / 'noSuchFolder').exists())
         missingThenUp = str(fp / 'noSuchFolder' / '..' / 'corpus')
         self.assertEqual(cleanpath(missingThenUp), missingThenUp)
         self.assertEqual(cleanpath(str(fp / 'common' / '..' / 'corpus')), str(fp / 'corpus'))
