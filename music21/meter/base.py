@@ -1511,7 +1511,9 @@ class TimeSignature(TimeSignatureBase):
             # environLocal.printDebug(['at level, got archetype span', depth,
             #                         archetypeSpan])
 
-            if beamNext is None:  # last note or before a non-beamable note (half, whole, etc.)
+            # last note, before a non-beamable note (half, whole, etc.),
+            # or ending the bar while overlapping a later note
+            if beamNext is None or startNext >= archetype.duration.quarterLength:
                 archetypeSpanNextStart = 0.0
             else:
                 archetypeSpanNextStart = archetype.offsetToSpan(startNext)[0]
