@@ -256,7 +256,7 @@ def abcToStreamPart(
 def matchChordTies(p: stream.Part) -> None:
     '''
     A tie in ABC joins notes of the same pitch, so a tie into or out of a chord
-    holds only the notes whose letter and octave its neighbor shares.  Keep the
+    is applied only to the notes whose letter and octave its neighbor shares.  Keep the
     tie on those notes and drop it from the rest.
 
     AI-assisted (Claude).
@@ -272,17 +272,17 @@ def matchChordTies(p: stream.Part) -> None:
             continue
         leftNotes = left.notes if isinstance(left, chord.Chord) else (left,)
         rightNotes = right.notes if isinstance(right, chord.Chord) else (right,)
-        leftSteps = {n.pitch.diatonicNoteNum for n in leftNotes}
-        rightSteps = {n.pitch.diatonicNoteNum for n in rightNotes}
+        leftDNNs = {n.pitch.diatonicNoteNum for n in leftNotes}
+        rightDNNs = {n.pitch.diatonicNoteNum for n in rightNotes}
         for n in leftNotes:
-            if n.tie is None or n.pitch.diatonicNoteNum in rightSteps:
+            if n.tie is None or n.pitch.diatonicNoteNum in rightDNNs:
                 continue
             if n.tie.type == 'start':
                 n.tie = None
             elif n.tie.type == 'continue':
                 n.tie = tie.Tie('stop')
         for n in rightNotes:
-            if n.tie is None or n.pitch.diatonicNoteNum in leftSteps:
+            if n.tie is None or n.pitch.diatonicNoteNum in leftDNNs:
                 continue
             if n.tie.type == 'stop':
                 n.tie = None
