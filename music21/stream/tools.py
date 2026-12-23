@@ -9,7 +9,6 @@
 # ------------------------------------------------------------------------------
 
 from __future__ import annotations
-import fractions
 import math
 import typing as t
 
@@ -59,11 +58,13 @@ def getDivisionsPerQuarter(thisStream: stream.Stream,
     >>> stream.tools.getDivisionsPerQuarter(s, minimum=32)
     352
     '''
-    divisions = minimum
-    for el in thisStream.recurse().notesAndRests:
-        denominator = fractions.Fraction(el.duration.quarterLength).denominator
-        divisions = math.lcm(divisions, denominator)
-    return divisions
+    denominators: set[int] = {minimum}
+    for el in thisStream.elements:
+        if el.isStream:
+            denominators.add(getDivisionsPerQuarter(el, minimum=1))
+        elif 'GeneralNote' in el.classSet:
+            denominators.add(el.duration.quarterLength.as_integer_ratio()[1])
+    return math.lcm(*denominators)
 
 
 def removeDuplicates(thisStream: stream.Stream,
