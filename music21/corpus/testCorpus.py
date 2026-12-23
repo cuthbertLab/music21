@@ -149,6 +149,22 @@ class Test(unittest.TestCase):
         searchResults = corpus.search(ks, field='keySignature')
         self.assertEqual(len(searchResults) >= 32, True, len(searchResults))
 
+    def testLocalCorpusCacheFileStaysInTempDir(self):
+        from music21 import environment
+        rootTempDir = environment.Environment().getRootTempDir()
+        cacheNames = set()
+        for name in ('Bach/Chorales', 'Bach\\Chorales', 'x/../../funk', 'x\\..\\funk'):
+            lc = corpus.corpora.LocalCorpus(name)
+            self.assertEqual(lc.name, name)
+            self.assertEqual(lc.cacheFilePath.parent, rootTempDir)
+            self.assertNotIn('\\', lc.cacheFilePath.name)
+            cacheNames.add(lc.cacheFilePath.name)
+        self.assertEqual(len(cacheNames), 4)
+
+        for name in ('funk', 'a new corpus', 'Vol..2', 'Prés'):
+            lc = corpus.corpora.LocalCorpus(name)
+            self.assertEqual(lc.cacheFilePath, rootTempDir / f'local-{name}.p.gz')
+
     # def testSearch12(self):
     #     # searching virtual entries
     #     searchResults = corpus.search('coltrane', field='composer')

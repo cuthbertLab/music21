@@ -1232,6 +1232,38 @@ class Converter:
 # ------------------------------------------------------------------------------
 # module level convenience methods
 
+def writesUnifiedOpusFiles(fmt: str | None) -> bool:
+    '''
+    Given a format string, returns whether or not the associated writer can
+    write an Opus (i.e. multiple Scores) into a single file. Currently, this
+    is only supported by the Lilypond writer.
+
+    >>> converter.writesUnifiedOpusFiles('lily')
+    True
+    >>> converter.writesUnifiedOpusFiles('lily.png')
+    True
+    >>> converter.writesUnifiedOpusFiles('musicxml')
+    False
+
+    An unknown format raises an exception:
+
+    >>> converter.writesUnifiedOpusFiles('jpeg')
+    Traceback (most recent call last):
+    music21.converter.ConverterException: no converter available for format: jpeg
+    '''
+    if fmt is None:
+        return False
+
+    regularizedFormat, unused_ext = common.findFormat(fmt)
+    if regularizedFormat is None:
+        raise ConverterException(f'no converter available for format: {fmt}')
+    v = Converter()
+    v.setSubConverterFromFormat(regularizedFormat)
+
+    if v.subConverter is None:
+        return False
+    return v.subConverter.writesUnifiedOpusFiles
+
 # pylint: disable=redefined-builtin
 # noinspection PyShadowingBuiltins
 def parseFile(fp,
@@ -1569,7 +1601,12 @@ def _osCanLoad(fp: str) -> bool:
     os.path.exists raises ValueError for paths over 260 chars
     on all versions of Windows lacking the `LongPathsEnabled` setting,
     which is absent below Windows 10.1607 and opt-in on higher versions.
+
+    Also return False if a '..' in `fp` follows a folder that does not exist,
+    including on Windows, where the operating system collapses such a '..' itself.
     '''
+    if '..' in pathlib.PurePath(common.cleanpath(fp)).parts:
+        return False
     try:
         return os.path.exists(fp)
     except ValueError:  # pragma: no cover
@@ -2265,6 +2302,11 @@ class Test(unittest.TestCase):
             self.assertNotIn('F#', [n.name for n in s.recurse().notes])
             with self.assertRaises(FileNotFoundError):
                 parse('c4 ' + toRoot + str(fp), format='tinyNotation')
+            with self.assertRaises(FileNotFoundError):
+                parse('c4 ' + toRoot + fp.as_posix()[len(fp.drive):], format='tinyNotation')
+            with common.cd(tempDir):
+                with self.assertRaises(FileNotFoundError):
+                    parse('c4 d e f/../other.tntxt', format='tinyNotation')
 
             s = parse(str(fp), storePickle=False)
             self.assertEqual(s.recurse().notes.first().name, 'F#')

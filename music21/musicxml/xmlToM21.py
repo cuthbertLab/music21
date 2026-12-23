@@ -719,8 +719,10 @@ class XMLParserBase:
             staffLayout.staffNumber = staffNumber
 
         if hasattr(self, 'staffLayoutObjects') and hasattr(self, 'offsetMeasureNote'):
-            staffLayoutKey = ((staffNumber or 1), self.offsetMeasureNote)
-            self.staffLayoutObjects[staffLayoutKey] = staffLayout
+            # only numbered layouts are inserted (xmlPrint), so only they take <staff-details>
+            if staffNumber is not None:
+                staffLayoutKey = (staffNumber, self.offsetMeasureNote)
+                self.staffLayoutObjects[staffLayoutKey] = staffLayout
 
         if inputM21 is None:
             return staffLayout
@@ -2075,11 +2077,8 @@ class PartParser(XMLParserBase):
         # requires creating a new instrument.
 
         if self.activeInstrument is not None:
-            if (self.activeInstrument.transposition is None
-                    and self.firstMeasureParsed is False):
-                # We already created an instrument (activeInstrument) from the
-                # PartInfo. We haven't done anything with it yet, so
-                # no need for a change of instrument
+            if self.firstMeasureParsed is False:
+                # Guessed from PartInfo and unused yet; STEP 2 overwrites its default.
                 pass
                 # warnings.warn('Put trans on active instrument', MusicXMLWarning)
             elif self.activeInstrument.transposition != newTransposition:
@@ -2717,7 +2716,8 @@ class MeasureParser(XMLParserBase):
         if durationText := strippedText(mxDuration):
             change = opFrac(float(durationText) / self.divisions)
 
-            if (self.parent
+            if (change
+                    and self.parent
                     and self.parent.parent
                     and self.parent.parent.applyFinaleWorkarounds):
                 # If the ScoreParser senses the Score was written by Finale

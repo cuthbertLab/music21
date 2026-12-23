@@ -6,7 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Dylan J. Nagler
 #
-# Copyright:    Copyright © 2010-22 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2010-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -1208,7 +1208,7 @@ class ABCSlurStart(ABCToken):
 class ABCParenStop(ABCToken):
     '''
     A general parenthesis stop;
-    comes at the end of a tuplet, slur, or dynamic marking.
+    comes at the end of a slur, crescendo, or diminuendo.
     '''
     __slots__ = ()
 
@@ -2143,24 +2143,29 @@ class ABCHandler:
         >>> ah.startsMetadata('A', ' ', 's')
         False
 
-        Pipe after colon indicates not metadata (bar info).
+        Pipe or colon after colon indicates not metadata (bar info).
         For example, we need to avoid misinterpreting repeat bars as metadata,
         e.g. `dAG FED:|2 dAG FGA|`
 
         This is incorrect, but we can avoid it by
-        looking for a leading pipe and returning False.
+        looking for a leading pipe or colon and returning False.
 
         >>> ah.startsMetadata('A', ':', '|')
+        False
+
+        >>> ah.startsMetadata('A', ':', ':')
         False
 
         >>> ah.startsMetadata('A', ':', None)
         False
         '''
+        # TODO: metadata should also be required to be at start of line
+        #     (whitespace is okay)
         if cNext != ':':
             return False
         elif cNextNext is None:
             return False
-        elif cNextNext == '|':
+        elif cNextNext in ('|', ':'):
             return False
         elif c == 'w':
             return True  # special case, w:...
@@ -2635,7 +2640,6 @@ class ABCHandler:
                 # token
                 token.updateNoteCount()
                 lastTupletToken = token
-                self.activeParens.append('Tuplet')
 
             # notes within slur marks need to be added to the spanner
             if isinstance(token, ABCSlurStart):
@@ -2646,10 +2650,16 @@ class ABCHandler:
                 self.activeSpanners.append(slurObj)
                 self.activeParens.append('Slur')
             elif isinstance(token, ABCParenStop):
-                if self.activeParens:
-                    p = self.activeParens.pop()
-                    if p in ('Slur', 'Crescendo', 'Diminuendo'):
-                        self.activeSpanners.pop()
+                # slurs and hairpins may overlap, so each stop ends the latest of its own kind
+                if token.src == ')':
+                    closes: tuple[str, ...] = ('Slur',)
+                else:
+                    closes = ('Crescendo', 'Diminuendo')
+                for parenIndex in range(len(self.activeParens) - 1, -1, -1):
+                    if self.activeParens[parenIndex] in closes:
+                        del self.activeParens[parenIndex]
+                        del self.activeSpanners[parenIndex]
+                        break
 
             if isinstance(token, ABCTie):
                 # tPrev is usually an ABCNote but may be a GraceStop.
@@ -3881,6 +3891,39 @@ class Test(unittest.TestCase):
         ah.process(testFiles.slurTest)
         self.assertEqual(len(ah), 70)  # number of tokens
 
+    def testSlurAroundTuplet(self):
+        '''
+        https://github.com/cuthbertLab/music21/issues/1798
+
+        AI-assisted (Claude).
+        '''
+        def spannerNames(abcBody):
+            ah = ABCHandler()
+            ah.process('X:1\nM:4/4\nL:1/8\nK:C\n' + abcBody + '\n')
+            out = []
+            for token in ah.tokens:
+                if isinstance(token, ABCNote):
+                    names = [type(sp).__name__ for sp in token.applicableSpanners]
+                    out.append((token.src.strip(), names))
+            return out
+
+        # a tuplet has no closing parenthesis, so ')' ends the slur
+        self.assertEqual(spannerNames('(a(3bcd e) f|'), [
+            ('a', ['Slur']), ('b', ['Slur']), ('c', ['Slur']), ('d', ['Slur']),
+            ('e', ['Slur']), ('f', []),
+        ])
+        self.assertEqual(spannerNames('!crescendo(! (3abc d !crescendo)! e|'), [
+            ('a', ['Crescendo']), ('b', ['Crescendo']), ('c', ['Crescendo']),
+            ('d', ['Crescendo']), ('e', []),
+        ])
+        # a slur and a crescendo can overlap without nesting
+        self.assertEqual(spannerNames('(a !crescendo(! b) c !crescendo)! d|'), [
+            ('a', ['Slur']), ('b', ['Slur', 'Crescendo']), ('c', ['Crescendo']), ('d', []),
+        ])
+        self.assertEqual(spannerNames('!diminuendo(! a (b !diminuendo)! c) d|'), [
+            ('a', ['Diminuendo']), ('b', ['Diminuendo', 'Slur']), ('c', ['Slur']), ('d', []),
+        ])
+
     def testTies(self):
         from music21.abcFormat import testFiles
         ah = ABCHandler()
@@ -4049,6 +4092,18 @@ class Test(unittest.TestCase):
         ah = ABCHandler()
         ah.process(testFiles.graceTest)
         self.assertEqual(len(ah), 85)
+
+    def testDoubleRepeatAfterNote(self):
+        # https://github.com/cuthbertLab/music21/issues/202
+        # 'A::' must not be read as a metadata field like 'A:...'
+        for src in ('E F G A::B c', 'E F G A :: B c'):
+            ah = ABCHandler()
+            ah.tokenize(src)
+            self.assertEqual(
+                [t.src for t in ah.tokens],
+                ['E', 'F', 'G', 'A', ':|', '|:', 'B', 'c'],
+                src,
+            )
 
     def testGuineaPig(self):
         from music21.abcFormat import testFiles
