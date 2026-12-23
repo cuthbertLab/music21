@@ -83,22 +83,22 @@ uv run python music21/test/multiprocessTest.py
 ```
 
 That gap is the whole story when someone is waiting on the answer. Reach for
-`testSingleCoreAll` only for what `multiprocessTest` cannot tell you: it is what
+`singleCoreAll` only for what `multiprocessTest` cannot tell you: it is what
 GitHub Actions runs, so it is the one to check before a release, when chasing a
 CI failure that will not reproduce, or on a single-core machine.
 
 ```bash
-uv run python -c 'from music21.test.testSingleCoreAll import ciMain as ci; ci()'
+uv run python -c 'from music21.test.singleCoreAll import ciMain as ci; ci()'
 ```
 
 The two runners see slightly different sets of modules -- `multiprocessTest`
 walks the package tree for modules reachable from `import music21`, while
-`testSingleCoreAll` gathers module files from disk.
+`singleCoreAll` gathers module files from disk.
 
 Module **order** differs between the two runners and again from pytest.
 `multiprocessTest` goes in reverse-alphabetical order (with the known-slow
 modules hoisted to the front on machines with more than 4 cores);
-`testSingleCoreAll` re-sorts through `common.misc.sortModules`, by file mtime,
+`singleCoreAll` re-sorts through `common.misc.sortModules`, by file mtime,
 most recently modified first, falling back to reverse-alphabetical when mtimes
 tie as they do on a fresh clone; pytest walks alphabetically. So a test that
 depends on module order can pass in one runner and fail in another -- and

@@ -1,11 +1,11 @@
 # ------------------------------------------------------------------------------
-# Name:         test.py
+# Name:         singleCoreAll.py
 # Purpose:      Controller for all module tests in music21.
 #
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2012 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -27,7 +27,7 @@ from music21 import environment
 from music21.test import commonTest
 from music21.test import testRunner
 
-environLocal = environment.Environment('test.testSingleCoreAll')
+environLocal = environment.Environment('test.singleCoreAll')
 
 
 def main(testGroup: Sequence[str] = ('test',),
