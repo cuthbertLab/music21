@@ -9098,6 +9098,22 @@ class Test(unittest.TestCase):
         self.assertIs(n.activeSite, s2)
         self.assertTrue(s1.notes)
         self.assertIs(n.activeSite, s2)
+
+    def testGetDivisionsPerQuarter(self):
+        getDivisions = music21.stream.tools.getDivisionsPerQuarter
+        self.assertEqual(getDivisions(Stream()), defaults.divisionsPerQuarter)
+
+        s = Stream()
+        s.append(note.Note(quarterLength=1 / 3))
+        s.append(chord.Chord('C4 E4 G4', quarterLength=1 / 4))
+        s.append(note.Rest(quarterLength=1 / 7))
+        self.assertEqual(getDivisions(s), defaults.divisionsPerQuarter)
+
+        s = Stream()
+        s.append(note.Note(quarterLength=1 / 11))
+        s.append(note.Note(quarterLength=1 / 13))
+        self.assertEqual(getDivisions(s), defaults.divisionsPerQuarter * 11 * 13)
+        self.assertEqual(getDivisions(s, minimum=32), 32 * 11 * 13)
 # -----------------------------------------------------------------------------
 
 
