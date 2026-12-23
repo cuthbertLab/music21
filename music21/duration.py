@@ -1853,6 +1853,8 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             self.components = tuple(qlc.components)
             if qlc.tuplet is not None:
                 self.tuplets = (copy.deepcopy(qlc.tuplet),)
+            else:
+                self._tuplets = ()
         self._componentsNeedUpdating = False
 
     # PUBLIC METHODS #
@@ -4328,6 +4330,20 @@ class Test(unittest.TestCase):
         self.assertEqual(c0.dots, 1)
         self.assertTrue(o.tuplet)
         self.assertEqual(o.tuplet.tupletMultiplier(), fractions.Fraction(2, 3))
+
+    def testQuarterLengthWithoutTupletDropsTuplets(self):
+        from music21 import note
+        n = note.Note(quarterLength=0.25)
+        n.duration.appendTuplet(Tuplet(5, 4))
+        n.quarterLength = 1.5
+        self.assertEqual(n.duration.tuplets, ())
+        self.assertEqual(n.duration.type, 'quarter')
+        self.assertEqual(n.duration.dots, 1)
+        self.assertEqual(n.quarterLength, 1.5)
+
+        n.quarterLength = 1/3
+        self.assertEqual(len(n.duration.tuplets), 1)
+        self.assertEqual(n.duration.tuplets[0].tupletMultiplier(), fractions.Fraction(2, 3))
 
 
 # -------------------------------------------------------------------------------
