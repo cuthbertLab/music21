@@ -158,13 +158,15 @@
   after addressing the problem.  (A blind close or close with "not accepted" etc. generally means that the issue/PR
   has too many problems to easily solve and has become a burden for the maintainer).
 - Do not include a "Tests run" section unless the testing procedure was unusual (like it affects part of the system without standard tests, like the testing system itself.)
-- Once a PR has been opened and a review or comment has been made on it, commits should not be amended or force-pushed (this makes it impossible to review "changes since the review").  Put changes in response to reviews/comments in new commits. If asked to fold a fix into the commit it changes, amend, force-push with `--force-with-lease` against an explicit SHA, and say so.
+- Once a PR has a review or comment, or someone is reviewing a pushed branch, do not amend
+  pushed commits or force-push: it makes "changes since the review" impossible to see, the
+  reviewer may have pulled the branch, the reviewer does not want to read the same approved
+  code again, and a reviewer who asked for something to be removed may be looking for its
+  removal in the diff. Put changes in new commits.
 - While someone is reviewing a PR or a pushed branch, "do X" is not "commit and push X":
   make the change and leave it unstaged. When the list looks finished (or you hear "done!"
   or "push it"), offer to commit, or to commit and push. Batch a round's small fixes into
-  one commit; no micro-commit trains. Prefer new commits to amend + force-push, since the
-  reviewer may have pulled the branch; if asked to fold a fix into the commit it changes,
-  amend, force-push with `--force-with-lease` against an explicit SHA, and say so.
+  one commit; no micro-commit trains: commits that have not been pushed can be amended.
 
 # Writing style
 
