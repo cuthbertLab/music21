@@ -11,7 +11,7 @@
 # ------------------------------------------------------------------------------
 from __future__ import annotations
 
-from music21.test import testSingleCoreAll as test
+from music21.test import singleCoreAll as test
 
 # ------------------------------------------------------------------------------
 if __name__ == '__main__':

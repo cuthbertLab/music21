@@ -188,7 +188,7 @@ class ModuleGather:
         self.modulePaths = []
 
         self.moduleSkip = [
-            'testSingleCoreAll.py',
+            'singleCoreAll.py',
             'testExternal.py',
             'testDefault.py',
             'testInstallation.py',

@@ -61,7 +61,7 @@
 
 # Testing
 
-- pytest works but to run the whole suite run music21/test/multiprocessTest.py (or testSingleCoreAll.py 
+- pytest works but to run the whole suite run music21/test/multiprocessTest.py (or singleCoreAll.py 
   if on a single core machine.)
 - Every function, method, and class needs documentation and at least one passing test.
 - Keep tests fast: aim for about 3 seconds per module, never more than 15. See the
