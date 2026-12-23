@@ -1230,7 +1230,7 @@ class ConverterClercqTemperley(SubConverter):
                   number=None,
                   **keywords):
         from music21.romanText import clercqTemperley
-        ctSong = clercqTemperley.CTSong(filePath)
+        ctSong = clercqTemperley.CTSong(pathlib.Path(filePath))
         self.stream = ctSong.toPart()
 
 
@@ -1577,6 +1577,12 @@ class Test(unittest.TestCase):
             ctConverter.parseFile(fp)
             figures = [rn.figure for rn in ctConverter.stream[roman.RomanNumeral]]
             self.assertEqual(figures, ['I', 'IV', 'V', 'I'])
+
+    def testClercqTemperleyFilePathNotParsedAsData(self):
+        from music21.romanText import clercqTemperley
+
+        with self.assertRaises(clercqTemperley.CTSongException):
+            ConverterClercqTemperley().parseFile('S: [C] I | IV | V | I |')
 
     def testLaunchWithoutShell(self):
         from unittest import mock
