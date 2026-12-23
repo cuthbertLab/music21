@@ -2694,18 +2694,18 @@ class PartExporter(XMLExporterBase):
         music21.musicxml.xmlObjects.MusicXMLExportException:
         Cannot export with makeNotation=False if there are no measures
         '''
-        # A copy has already been made
-        # unless makeNotation=False, but the user
-        # should have called toWrittenPitch() first
-        # and is explicitly asking for no further copies to be made
         if self.parent is not None:
             self.currentDivisions = self.parent.divisionsPerQuarter
         else:
             self.currentDivisions = stream.tools.getDivisionsPerQuarter(self.stream)
 
+        # A copy has already been made
+        # unless makeNotation=False (they should know what they're doing),
+        # but the user should have called toWrittenPitch() first
+        # and is explicitly asking for no further copies to be made
         self.stream.toWrittenPitch(inPlace=True, ottavasToSounding=True)
 
-        # Suppose that everything below this is a measure
+        # Suppose that everything below self.stream is a measure
         if self.makeNotation:
             self.stream = self.stream.splitAtDurations(recurse=True)[0]
 
