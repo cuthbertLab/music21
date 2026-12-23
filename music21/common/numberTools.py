@@ -539,14 +539,14 @@ def nearestMultiple(n: float, unit: float) -> tuple[float, float, float]:
     >>> print(common.nearestMultiple(0.25, 0.25))
     (0.25, 0.0, 0.0)
     >>> print(common.nearestMultiple(0.35, 0.25))
-    (0.25, 0.1..., 0.1...)
+    (0.25, 0.1, 0.1)
     >>> print(common.nearestMultiple(0.20, 0.25))
-    (0.25, 0.05..., -0.05...)
+    (0.25, 0.05, -0.05)
 
     Note that this one also has an error of 0.1, but it's a positive error off of 0.5
 
     >>> print(common.nearestMultiple(0.4, 0.25))
-    (0.5, 0.1..., -0.1...)
+    (0.5, 0.1, -0.1)
 
     >>> common.nearestMultiple(0.4, 0.25)[0]
     0.5

@@ -636,12 +636,12 @@ class LilypondConverter:
                 cis'' 8 [
                 \set stemLeftBeamCount = #1
                 \once \override Stem.direction = #DOWN
-                b... 8 ]
+                b' 8 ]
                 \bar "|"  %{ end measure 0 %}
                 \once \override Stem.direction = #UP
                 a' 4
                 \once \override Stem.direction = #DOWN
-                b... 4
+                b' 4
                 \once \override Stem.direction = #DOWN
                 cis'' 4  \fermata
                 \once \override Stem.direction = #DOWN
@@ -1957,10 +1957,10 @@ class LilypondConverter:
                }
         <BLANKLINE>
           {\startStaff \clef "treble"
-            b... 4
-            b... 4
-            b... 4
-            b... 4
+            b' 4
+            b' 4
+            b' 4
+            b' 4
             | %{ end measure 1 %}
              \stopStaff}
         <BLANKLINE>
@@ -2128,10 +2128,10 @@ class LilypondConverter:
         >>> replacedElements = v.replacedElements()
         >>> lpPrefixCompositeMusicVariant = lpc.lyPrefixCompositeMusicFromVariant(v,
         ...                                                            replacedElements)
-        >>> print(lpPrefixCompositeMusicVariant)  # ellipses are for non-byte fix-ups
+        >>> print(lpPrefixCompositeMusicVariant)
         \new Staff  = londonpx { {\startStaff \clef "treble"
             a' 4.
-            b...
+            b' 8
             c' 4
             d' 4
             | %{ end measure 1 %}
