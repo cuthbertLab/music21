@@ -746,7 +746,7 @@ class ConverterNoteworthy(SubConverter):
     registerInputExtensions = ('nwctxt',)
 
     # --------------------------------------------------------------------------
-    def parseData(self, nwcData):
+    def parseData(self, nwcData, number=None):
         # noinspection PyShadowingNames
         r'''
         Open Noteworthy data from a string or list
@@ -797,7 +797,7 @@ class ConverterNoteworthyBinary(SubConverter):
     registerInputExtensions = ('nwc', )
 
     # --------------------------------------------------------------------------
-    def parseData(self, nwcData):  # pragma: no cover
+    def parseData(self, nwcData, number=None):  # pragma: no cover
         from music21.noteworthy import binaryTranslate as noteworthyBinary
         self.stream = noteworthyBinary.NWCConverter().parseString(nwcData)
 
@@ -1577,6 +1577,19 @@ class Test(unittest.TestCase):
             ctConverter.parseFile(fp)
             figures = [rn.figure for rn in ctConverter.stream[roman.RomanNumeral]]
             self.assertEqual(figures, ['I', 'IV', 'V', 'I'])
+
+    def testNoteworthyFromData(self):
+        from music21 import converter
+        nwcText = ('!NoteWorthyComposer(2.0)\n|AddStaff|\n|Clef|Type:Treble\n'
+                   '|Note|Dur:4th|Pos:0\n')
+        s = converter.parse(nwcText, format='noteworthytext')
+        self.assertEqual([p.nameWithOctave for p in s.pitches], ['B4'])
+
+    def testNoteworthyBinaryFromData(self):
+        from music21 import converter
+        fp = common.getSourceFilePath() / 'noteworthy' / 'cuthbert_test1.nwc'
+        s = converter.parse(fp.read_bytes(), format='noteworthy')
+        self.assertEqual(len(s.parts), 4)
 
     def testClercqTemperleyFilePathNotParsedAsData(self):
         from music21.romanText import clercqTemperley
