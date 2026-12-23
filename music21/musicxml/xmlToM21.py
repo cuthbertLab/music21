@@ -2031,28 +2031,27 @@ class PartParser(XMLParserBase):
 
         m = measureParser.stream
         self.setLastMeasureInfo(m)
-        # TODO: move this into the measure parsing,
-        #     because it should happen on a voice level.
-        if measureParser.fullMeasureRest is True:
-            # recurse is necessary because it could be in voices
-            r1 = m[note.Rest].first()
+        if self.lastTimeSignature is not None:
+            lastTSQl = self.lastTimeSignature.barDuration.quarterLength
+        else:
+            lastTSQl = 4.0  # sensible default.
 
-            if t.TYPE_CHECKING:
-                # fullMeasureRest is True, means Rest will be found
-                assert r1 is not None
-
-            if self.lastTimeSignature is not None:
-                lastTSQl = self.lastTimeSignature.barDuration.quarterLength
-            else:
-                lastTSQl = 4.0  # sensible default.
-
-            if (r1.fullMeasure is True  # set by xml measure='yes'
-                or (r1.duration.quarterLength != lastTSQl
-                    and r1.duration.type in ('whole', 'breve')
-                    and r1.duration.dots == 0
-                    and not r1.duration.tuplets)):
-                r1.duration.quarterLength = lastTSQl
-                r1.fullMeasure = True
+        for voiceOrMeasure in list(m.voices) or [m]:
+            # skip zero-length GeneralNotes such as grace notes and some chord symbols
+            timedElements = [n for n in voiceOrMeasure.notesAndRests if n.quarterLength]
+            for r in voiceOrMeasure.getElementsByClass(note.Rest):
+                restIsAloneInStream = len(timedElements) == 1 and r.offset == 0
+                # Many exporters write a full measure rest as a whole or breve in any meter
+                # so we set its quarterLength to that of the last TimeSignature.
+                # (We trust/skip fullMeasure rests with any other type since they often represent
+                # full measure rests in pickups and transitions)
+                if ((r.fullMeasure is True or restIsAloneInStream)
+                        and r.duration.quarterLength != lastTSQl
+                        and r.duration.type in ('whole', 'breve')
+                        and r.duration.dots == 0
+                        and not r.duration.tuplets):
+                    r.duration.quarterLength = lastTSQl
+                    r.fullMeasure = True
 
         # NB: not coreInsert, because barDurationProportion()
         # is called in adjustTimeAttributesFromMeasure()
@@ -2677,7 +2676,6 @@ class MeasureParser(XMLParserBase):
 
         if (self.restAndNoteCount['rest'] == 1
                 and self.restAndNoteCount['note'] == 0):
-            # TODO: do this on a per-voice basis.
             self.fullMeasureRest = True
             # it might already be True because a rest had a "measure='yes'" attribute
 
@@ -2873,6 +2871,9 @@ class MeasureParser(XMLParserBase):
         # note either does not exist or is not a chord, we
         # have a complete chord
         if self.mxNoteList and nextNoteIsChord is False:
+            # count the completed chord as a note, so a measure holding
+            # chords plus a rest is not mistaken for a full-measure rest.
+            self.restAndNoteCount['note'] += 1
             c = self.xmlToChord(self.mxNoteList)
             # add any accumulated lyrics
             self.updateLyricsFromList(c, self.mxLyricList)
