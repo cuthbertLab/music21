@@ -256,8 +256,8 @@ def abcToStreamPart(
 def matchChordTies(p: stream.Part) -> None:
     '''
     A tie in ABC joins notes of the same pitch, so a tie into or out of a chord
-    holds only the pitches its neighbor shares.  Keep the tie on those notes
-    and drop it from the rest.
+    holds only the notes whose letter and octave its neighbor shares.  Keep the
+    tie on those notes and drop it from the rest.
 
     AI-assisted (Claude).
 
@@ -272,17 +272,17 @@ def matchChordTies(p: stream.Part) -> None:
             continue
         leftNotes = left.notes if isinstance(left, chord.Chord) else (left,)
         rightNotes = right.notes if isinstance(right, chord.Chord) else (right,)
-        leftPitches = {n.pitch.ps for n in leftNotes}
-        rightPitches = {n.pitch.ps for n in rightNotes}
+        leftSteps = {n.pitch.diatonicNoteNum for n in leftNotes}
+        rightSteps = {n.pitch.diatonicNoteNum for n in rightNotes}
         for n in leftNotes:
-            if n.tie is None or n.pitch.ps in rightPitches:
+            if n.tie is None or n.pitch.diatonicNoteNum in rightSteps:
                 continue
             if n.tie.type == 'start':
                 n.tie = None
             elif n.tie.type == 'continue':
                 n.tie = tie.Tie('stop')
         for n in rightNotes:
-            if n.tie is None or n.pitch.ps in leftPitches:
+            if n.tie is None or n.pitch.diatonicNoteNum in leftSteps:
                 continue
             if n.tie.type == 'stop':
                 n.tie = None
@@ -1285,6 +1285,21 @@ w:first second third
         self.assertEqual(ties(chords[2]), ['start', 'start', None])
         self.assertEqual(ties(chords[3]), ['continue', 'continue', 'start'])
         self.assertEqual(ties(chords[4]), ['stop', 'stop', 'stop'])
+
+    def testChordTiesMatchSpelling(self):
+        from music21 import converter
+        s = converter.parse('L:1/4\n[^CE]-[_DE] [^CE]-|[CE]', format='abc')
+        chords = list(s[chord.Chord])
+
+        def ties(c: chord.Chord) -> list[str|None]:
+            return [n.tie.type if n.tie else None for n in c.notes]
+
+        # enharmonic C# and D- are not tied
+        self.assertEqual(ties(chords[0]), [None, 'start'])
+        self.assertEqual(ties(chords[1]), [None, 'stop'])
+        # same letter and octave across a barline: both tied
+        self.assertEqual(ties(chords[2]), ['start', 'start'])
+        self.assertEqual(ties(chords[3]), ['stop', 'stop'])
 
     def testReBarKeepsOverflowWithNoBestTimeSignature(self):
         from music21 import converter

@@ -15,6 +15,7 @@ as well as component objects for defining nested metrical structures,
 '''
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Sequence
 import copy
 import fractions
@@ -27,6 +28,7 @@ from music21 import beam
 from music21 import common
 from music21.common.enums import MeterDivision
 from music21.common.numberTools import opFrac
+from music21 import defaults
 from music21 import duration
 from music21 import environment
 from music21.exceptions21 import MeterException, TimeSignatureException
@@ -34,7 +36,7 @@ from music21 import style
 
 from music21.meter.tools import slashToTuple, proportionToFraction
 from music21.meter.core import (
-    MeterSequence, getMeterSequence, getMeterTerminal, makeSequence,
+    MeterSequence, getMeterSequence, getMeterTerminal,
 )
 
 environLocal = environment.Environment('meter')
@@ -42,10 +44,11 @@ environLocal = environment.Environment('meter')
 # The sequences TimeSignature.load() made for each (value, divisions), in the order
 # (displaySequence, beamSequence, beatSequence, accentSequence).  Sequences cannot
 # change, so every later TimeSignature('4/4') can use the same ones and skip building them.
-_defaultSequenceCache: dict[
+_defaultSequenceCache: OrderedDict[
     tuple[str, t.Any],
     tuple[MeterSequence, MeterSequence, MeterSequence, MeterSequence],
-] = {}
+] = OrderedDict()
+_DEFAULT_SEQUENCE_CACHE_SIZE = 512
 
 if t.TYPE_CHECKING:
     from music21.common.types import OffsetQL, OffsetQLIn
@@ -588,6 +591,9 @@ class TimeSignature(TimeSignatureBase):
         6
 
         Loading destroys all preexisting internal representations
+
+        The numerator, summed if the value has several parts, can be at most
+        `defaults.maxMeterNumerator` (10,000).  A larger one raises a TimeSignatureException.
         '''
         # create parallel MeterSequence objects to provide all data
         # these all refer to the same .numerator/.denominator
@@ -614,11 +620,18 @@ class TimeSignature(TimeSignatureBase):
         except TypeError:
             cacheable = False  # rare: cannot be a dictionary key, so skip the cache
         if cached is not None:
+            _defaultSequenceCache.move_to_end(cacheKey)
             (self.displaySequence, self.beamSequence,
              self.beatSequence, self.accentSequence) = cached
             return
 
-        self.displaySequence = getMeterSequence(value)
+        displaySequence = getMeterSequence(value)
+        if displaySequence.numerator > defaults.maxMeterNumerator:
+            raise TimeSignatureException(
+                'cannot make a TimeSignature with a numerator above '
+                f'{defaults.maxMeterNumerator}: {value}'
+            )
+        self.displaySequence = displaySequence
 
         # get simple representation; presently, only slashToTuple
         # supports the fast/slow indication
@@ -654,6 +667,8 @@ class TimeSignature(TimeSignatureBase):
             _defaultSequenceCache[cacheKey] = (
                 self.displaySequence, self.beamSequence,
                 self.beatSequence, self.accentSequence)
+            while len(_defaultSequenceCache) > _DEFAULT_SEQUENCE_CACHE_SIZE:
+                _defaultSequenceCache.popitem(last=False)
 
     @property
     def ratioString(self):
@@ -1178,11 +1193,7 @@ class TimeSignature(TimeSignatureBase):
 
     @summedNumerator.setter
     def summedNumerator(self, value: bool):
-        # displaySequence is immutable; swap in a copy with the new flag
-        ds = self.displaySequence
-        self.displaySequence = makeSequence(
-            ds.numerator, ds.denominator, ds._partition,
-            parenthesis=ds.parenthesis, summedNumerator=value)
+        self.displaySequence = self.displaySequence.modify(summedNumerator=value)
 
     # --------------------------------------------------------------------------
     # private methods -- most to be put into the various sequences.
@@ -1326,11 +1337,17 @@ class TimeSignature(TimeSignatureBase):
 
         # provide a partition for each flattened division
         accentCount = len(ms.flatten())
-        divStep = self.barDuration.quarterLength / accentCount
+        msDepth = ms.depth
+        levelStarts = []
+        for level in range(msDepth):
+            levelStarts.append({start for start, unused_end in ms.getLevelSpan(level)})
+        lowestSpans = ms.getLevelSpan(msDepth - 1)
         weightInts = [0] * accentCount  # weights as integer/depth counts
         for i in range(accentCount):
-            ql = opFrac(i * divStep)
-            weightInts[i] = ms.offsetToDepth(ql, align='quantize', index=i)
+            lowestStart = lowestSpans[i][0]
+            for starts in levelStarts:
+                if lowestStart in starts:
+                    weightInts[i] += 1
 
         maxInt = max(weightInts)
         weightValues = {}  # reference dictionary
@@ -1342,14 +1359,13 @@ class TimeSignature(TimeSignatureBase):
             weightValues[x + 1] = weightValueMin * pow(2, x)
 
         # set weights on accent partitions
-        self.accentSequence = self.accentSequence.partitioned([1] * accentCount)
-        for i in range(accentCount):
-            # get values from weightValues dictionary; terminals cannot
-            # change, so replace each with one of the new weight
-            mt = self.accentSequence[i]
-            self.accentSequence = self.accentSequence.setIndex(
-                i, getMeterTerminal(
-                    mt.numerator, mt.denominator, weight=weightValues[weightInts[i]]))
+        accentSequence = self.accentSequence.partitioned([1] * accentCount)
+        weighted = []
+        for i, mt in enumerate(accentSequence):
+            # get values from weightValues dictionary
+            weighted.append(getMeterTerminal(
+                mt.numerator, mt.denominator, weight=weightValues[weightInts[i]]))
+        self.accentSequence = accentSequence.modify(partition=weighted)
 
     # --------------------------------------------------------------------------
     # access data for other processing
@@ -1495,7 +1511,9 @@ class TimeSignature(TimeSignatureBase):
             # environLocal.printDebug(['at level, got archetype span', depth,
             #                         archetypeSpan])
 
-            if beamNext is None:  # last note or before a non-beamable note (half, whole, etc.)
+            # last note, before a non-beamable note (half, whole, etc.),
+            # or ending the bar while overlapping a later note
+            if beamNext is None or startNext >= archetype.duration.quarterLength:
                 archetypeSpanNextStart = 0.0
             else:
                 archetypeSpanNextStart = archetype.offsetToSpan(startNext)[0]

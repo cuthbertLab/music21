@@ -599,6 +599,41 @@ class Test(unittest.TestCase):
         self.assertEqual(len(instStream), 7)
         # s.show()
 
+    def testInstrumentTranspositionD(self):
+        # guessed instrument's default must yield to the file's first-measure transpose
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+
+        def mx(name, program, diatonic, chromatic):
+            return ('<?xml version="1.0" encoding="UTF-8"?>'
+                    '<score-partwise version="4.0"><part-list>'
+                    f'<score-part id="P1"><part-name>{name}</part-name>'
+                    f'<score-instrument id="P1-I1"><instrument-name>{name}</instrument-name>'
+                    '</score-instrument>'
+                    '<midi-instrument id="P1-I1"><midi-channel>1</midi-channel>'
+                    f'<midi-program>{program}</midi-program></midi-instrument>'
+                    '</score-part></part-list><part id="P1"><measure number="1"><attributes>'
+                    '<divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>'
+                    '<clef><sign>G</sign><line>2</line></clef>'
+                    f'<transpose><diatonic>{diatonic}</diatonic>'
+                    f'<chromatic>{chromatic}</chromatic></transpose>'
+                    '</attributes><note><pitch><step>D</step><octave>5</octave></pitch>'
+                    '<duration>4</duration><type>whole</type></note>'
+                    '</measure></part></score-partwise>')
+
+        cases = [('Trumpet in E', 57, 2, 4), ('Clarinet', 72, -2, -3),
+                 ('Horn 1', 61, -5, -8), ('Clarinet', 72, -1, -2)]  # last: matches guessed default
+        for name, program, diatonic, chromatic in cases:
+            with self.subTest(name=name, chromatic=chromatic):
+                s = converter.parse(mx(name, program, diatonic, chromatic), format='musicxml')
+                insts = s.parts[0].getElementsByClass(instrument.Instrument)
+                self.assertEqual(len(insts), 1)
+                self.assertEqual(insts.first().transposition.semitones, chromatic)
+                written = m21ToXml.ScoreExporter(s).parse()
+                self.assertEqual(
+                    [int(e.text) for e in written.iterfind('.//transpose/chromatic')],
+                    [chromatic])
+
     def testHarmonyA(self):
         from music21 import corpus
 
@@ -873,6 +908,27 @@ class Test(unittest.TestCase):
                 sizes.append(s.staffSize)
         self.assertEqual(sizes, [80.0, 120.0, 80.0])
 
+    def testStaffDetailsAfterEmptyStaffLayout(self):
+        # https://github.com/cuthbertLab/music21/issues/2233
+        # music21 writes a measure-1 StaffLayout this way
+        from music21 import converter
+        xml = '''<score-partwise version="4.0">
+            <part-list><score-part id="P1"><part-name>Triangle</part-name></score-part></part-list>
+            <part id="P1"><measure number="1">
+              <print><staff-layout/></print>
+              <attributes>
+                <divisions>1</divisions>
+                <clef><sign>percussion</sign></clef>
+                <staff-details><staff-lines>1</staff-lines></staff-details>
+              </attributes>
+              <note><unpitched><display-step>B</display-step><display-octave>4</display-octave>
+                </unpitched><duration>4</duration><type>whole</type></note>
+            </measure></part>
+        </score-partwise>'''
+        s = converter.parse(xml, format='musicxml')
+        staffLines = [sl.staffLines for sl in s[layout.StaffLayout]]
+        self.assertEqual(staffLines, [1])
+
     def testCountDynamics(self):
         '''
         good test of both dynamics and a PartStaff.
@@ -1102,6 +1158,115 @@ class Test(unittest.TestCase):
         measureRest = m.notesAndRests[0]
         self.assertEqual(measureRest.duration.type, 'half')
         self.assertEqual(measureRest.duration.quarterLength, 3.0)
+
+    def testMeasureWithChordAndWholeRestNotStretched(self):
+        # A chord must count as a note: a whole rest after a chord in 3/2
+        # is not a full-measure rest and keeps its own duration (issue #2222).
+        from music21 import converter
+
+        xml = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1">'
+            '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+            '<measure number="1"><attributes><divisions>1</divisions>'
+            '<time><beats>3</beats><beat-type>2</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>2</duration><type>half</type></note>'
+            '<note><chord /><pitch><step>E</step><octave>4</octave></pitch>'
+            '<duration>2</duration><type>half</type></note>'
+            '<note><rest /><duration>4</duration><type>whole</type></note>'
+            '</measure></part></score-partwise>'
+        )
+        s = converter.parse(xml, format='musicxml')
+        m = s.parts.first().measure(1)
+        self.assertIsInstance(m.notesAndRests[0], chord.Chord)
+        self.assertEqual([e.quarterLength for e in m.notesAndRests], [2.0, 4.0])
+        self.assertEqual(m.notesAndRests[1].fullMeasure, 'auto')
+        self.assertEqual(m.duration.quarterLength, 6.0)
+
+    def testFullMeasureRestStretchesOnlyMarkedVoiceRest(self):
+        # A measure='yes' rest in voice 2 must not stretch the whole rest
+        # that happens to be first in another voice (issue #2222).
+        from music21 import converter
+
+        xml = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1">'
+            '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+            '<measure number="1"><attributes><divisions>2</divisions>'
+            '<time><beats>3</beats><beat-type>2</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>1</duration><voice>1</voice><type>eighth</type></note>'
+            '<note><rest /><duration>8</duration><voice>1</voice>'
+            '<type>whole</type></note>'
+            '<note><rest /><duration>3</duration><voice>1</voice>'
+            '<type>quarter</type><dot /></note>'
+            '<backup><duration>12</duration></backup>'
+            '<note><rest measure="yes" /><duration>12</duration>'
+            '<voice>2</voice></note>'
+            '<backup><duration>12</duration></backup>'
+            '<note><rest /><duration>8</duration><voice>3</voice>'
+            '<type>whole</type></note>'
+            '<note><rest /><duration>2</duration><voice>3</voice>'
+            '<type>quarter</type></note>'
+            '<note><pitch><step>E</step><octave>3</octave></pitch>'
+            '<duration>2</duration><voice>3</voice><type>quarter</type></note>'
+            '</measure></part></score-partwise>'
+        )
+        s = converter.parse(xml, format='musicxml')
+        m = s.parts.first().measure(1)
+        voices = {str(v.id): v for v in m.voices}
+        self.assertEqual(
+            [e.quarterLength for e in voices['1'].notesAndRests], [0.5, 4.0, 1.5])
+        self.assertEqual(voices['1'].notesAndRests[1].fullMeasure, 'auto')
+        self.assertEqual([e.quarterLength for e in voices['2'].notesAndRests], [6.0])
+        self.assertIs(voices['2'].notesAndRests[0].fullMeasure, True)
+        self.assertEqual(
+            [e.quarterLength for e in voices['3'].notesAndRests], [4.0, 1.0, 1.0])
+        self.assertEqual(m.duration.quarterLength, 6.0)
+
+    def testFullMeasureRestsByVoice(self):
+        from music21 import converter
+
+        def getMeasure(beats, *notes):
+            xml = (
+                '<score-partwise version="4.0"><part-list><score-part id="P1">'
+                '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+                '<measure number="1"><attributes><divisions>1</divisions>'
+                f'<time><beats>{beats}</beats><beat-type>4</beat-type></time></attributes>'
+                + ''.join(notes)
+                + '</measure></part></score-partwise>'
+            )
+            return converter.parse(xml, format='musicxml').parts.first().measure(1)
+
+        def lengths(m):
+            return [[n.quarterLength for n in v.notesAndRests] for v in m.voices]
+
+        c4 = '<pitch><step>C</step><octave>4</octave></pitch>'
+        e4 = '<pitch><step>E</step><octave>4</octave></pitch>'
+        quarterNote = f'<note>{c4}<duration>1</duration><voice>1</voice></note>'
+        quarterRest = '<note><rest/><duration>1</duration><voice>1</voice></note>'
+
+        with self.subTest('marked rest in a pickup keeps its written length'):
+            m = getMeasure(
+                4, quarterRest, quarterNote, '<backup><duration>2</duration></backup>',
+                '<note><rest measure="yes"/><duration>2</duration><voice>2</voice></note>')
+            self.assertEqual(lengths(m), [[1.0, 1.0], [2.0]])
+            self.assertIs(m.voices[1].notesAndRests[0].fullMeasure, True)
+
+        with self.subTest('all voices marked in a pickup'):
+            m = getMeasure(
+                4, '<note><rest measure="yes"/><duration>1</duration><voice>1</voice></note>',
+                '<backup><duration>1</duration></backup>',
+                '<note><rest measure="yes"/><duration>1</duration><voice>2</voice></note>')
+            self.assertEqual(lengths(m), [[1.0], [1.0]])
+
+        with self.subTest('unmarked whole rest alone in its voice fits the bar'):
+            m = getMeasure(
+                3, f'<note>{c4}<duration>3</duration><voice>1</voice></note>',
+                f'<note><chord/>{e4}<duration>3</duration><voice>1</voice></note>',
+                '<backup><duration>3</duration></backup>',
+                '<note><rest/><duration>4</duration><voice>2</voice><type>whole</type></note>')
+            self.assertEqual(lengths(m), [[3.0], [3.0]])
+            self.assertEqual(m.duration.quarterLength, 3.0)
 
     def testPickupMeasureRestSchoenberg(self):
         '''
@@ -1508,6 +1673,24 @@ class Test(unittest.TestCase):
 
         self.assertEqual(len(lh_last.voices), 0)
         self.assertEqual([r.style.hideObjectOnPrint for r in lh_last[note.Rest]], [False] * 3)
+
+    def testFinaleZeroForward(self):
+        '''
+        A Finale <forward> of no duration makes no hidden rest.
+        '''
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+        from music21.musicxml import testPrimitive
+
+        forward = '<forward>\n        <duration>2</duration>'
+        zeroForward = '<forward><duration>0</duration><voice>1</voice></forward>'
+        self.assertIn(forward, testPrimitive.hiddenRestsFinale)
+        xmlText = testPrimitive.hiddenRestsFinale.replace(forward, zeroForward + forward, 1)
+        s = converter.parse(xmlText, format='musicxml')
+        v1 = s.recurse().voices.first()
+        self.assertEqual([r.quarterLength for r in v1.getElementsByClass(note.Rest)], [1.0])
+        GEX = m21ToXml.GeneralObjectExporter(s)
+        GEX.parse()
 
     def testHiddenRestImpliedVoice(self):
         '''
