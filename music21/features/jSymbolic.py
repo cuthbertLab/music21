@@ -3018,8 +3018,8 @@ class NotePrevalenceOfPitchedInstrumentsFeature(
     >>> fe = features.jSymbolic.NotePrevalenceOfPitchedInstrumentsFeature(s1)
     >>> fe.extract().vector
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-     0.8..., 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2...,
+     0.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2,
      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -3288,7 +3288,7 @@ class StringKeyboardFractionFeature(InstrumentFractionFeature):
     >>> s1.append(note.Note())
     >>> fe = features.jSymbolic.StringKeyboardFractionFeature(s1)
     >>> fe.extract().vector
-    [0.9...]
+    [0.9]
     '''
 
     id = 'I11'
@@ -3351,7 +3351,7 @@ class ViolinFractionFeature(InstrumentFractionFeature):
     >>> s1.repeatAppend(note.Note(), 8)
     >>> fe = features.jSymbolic.ViolinFractionFeature(s1)
     >>> fe.extract().vector
-    [0.2...]
+    [0.2]
     '''
 
     id = 'I14'
