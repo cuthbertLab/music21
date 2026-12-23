@@ -1167,6 +1167,51 @@ class Test(unittest.TestCase):
             [e.quarterLength for e in voices['3'].notesAndRests], [4.0, 1.0, 1.0])
         self.assertEqual(m.duration.quarterLength, 6.0)
 
+    def testFullMeasureRestsByVoice(self):
+        from music21 import converter
+
+        def getMeasure(beats, *notes):
+            xml = (
+                '<score-partwise version="4.0"><part-list><score-part id="P1">'
+                '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+                '<measure number="1"><attributes><divisions>1</divisions>'
+                f'<time><beats>{beats}</beats><beat-type>4</beat-type></time></attributes>'
+                + ''.join(notes)
+                + '</measure></part></score-partwise>'
+            )
+            return converter.parse(xml, format='musicxml').parts.first().measure(1)
+
+        def lengths(m):
+            return [[n.quarterLength for n in v.notesAndRests] for v in m.voices]
+
+        c4 = '<pitch><step>C</step><octave>4</octave></pitch>'
+        e4 = '<pitch><step>E</step><octave>4</octave></pitch>'
+        quarterNote = f'<note>{c4}<duration>1</duration><voice>1</voice></note>'
+        quarterRest = '<note><rest/><duration>1</duration><voice>1</voice></note>'
+
+        with self.subTest('marked rest in a pickup keeps its written length'):
+            m = getMeasure(
+                4, quarterRest, quarterNote, '<backup><duration>2</duration></backup>',
+                '<note><rest measure="yes"/><duration>2</duration><voice>2</voice></note>')
+            self.assertEqual(lengths(m), [[1.0, 1.0], [2.0]])
+            self.assertIs(m.voices[1].notesAndRests[0].fullMeasure, True)
+
+        with self.subTest('all voices marked in a pickup'):
+            m = getMeasure(
+                4, '<note><rest measure="yes"/><duration>1</duration><voice>1</voice></note>',
+                '<backup><duration>1</duration></backup>',
+                '<note><rest measure="yes"/><duration>1</duration><voice>2</voice></note>')
+            self.assertEqual(lengths(m), [[1.0], [1.0]])
+
+        with self.subTest('unmarked whole rest alone in its voice fits the bar'):
+            m = getMeasure(
+                3, f'<note>{c4}<duration>3</duration><voice>1</voice></note>',
+                f'<note><chord/>{e4}<duration>3</duration><voice>1</voice></note>',
+                '<backup><duration>3</duration></backup>',
+                '<note><rest/><duration>4</duration><voice>2</voice><type>whole</type></note>')
+            self.assertEqual(lengths(m), [[3.0], [3.0]])
+            self.assertEqual(m.duration.quarterLength, 3.0)
+
     def testPickupMeasureRestSchoenberg(self):
         '''
         Staff 2 of piano part 0 of schoenberg opus19.6 has a quarter rest not
