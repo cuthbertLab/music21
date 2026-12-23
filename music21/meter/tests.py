@@ -861,6 +861,20 @@ class Test(unittest.TestCase):
         self.assertEqual(ts.ratioString, '3/4')
         self.assertEqual(len(ts.beatSequence), 3)
 
+    def testGetBeamsNoteEndingTheBarBeforeAnother(self):
+        from music21.musicxml.m21ToXml import GeneralObjectExporter
+        ts = TimeSignature('3/4')
+        m = stream.Measure()
+        m.insert(2.5, note.Note('C4', type='eighth'))
+        m.insert(2.75, note.Note('D4', type='16th'))
+        self.assertEqual(ts.getBeams(m), [None, None])
+
+        p = stream.Part()
+        p.insert(0, TimeSignature('3/4'))
+        p.insert(0, note.Note('C4', quarterLength=common.opFrac(1 / 3)))
+        p.insert(common.opFrac(1 / 12), note.Note('D4', quarterLength=0.25))
+        GeneralObjectExporter(p).parse()
+
 
 if __name__ == '__main__':
     import music21
