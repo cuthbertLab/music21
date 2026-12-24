@@ -138,8 +138,7 @@ _pitchTranslationCache: dict[tuple[str, str, str], tuple[str, bool|None]] = {}
 
 
 # ------------------------------------------------------------------------------
-# note inclusion of w: for lyrics
-reMetadataTag = re.compile('[A-Zw]:')
+reMetadataTag = re.compile('[A-Za-z]:')
 rePitchName = re.compile('[a-gA-Gz]')
 reChordSymbol = re.compile('"[^"]*"')  # non-greedy
 reChord = re.compile('[.*?]')  # non-greedy
@@ -266,7 +265,7 @@ class ABCMetadata(ABCToken):
         '''
         Called before contextual adjustments and needs
         to have access to data.  Divides a token into
-        .tag (a single capital letter or w) and .data representations.
+        .tag (a single letter) and .data representations.
 
         >>> x = abcFormat.ABCMetadata('T:tagData')
         >>> x.preParse()
@@ -2120,8 +2119,7 @@ class ABCHandler:
 
     def _atLineStart(self) -> bool:
         r'''
-        Return True if only whitespace (or a byte-order mark) comes before
-        self.pos on its line.
+        Return True if only whitespace comes before self.pos on its line.
 
         >>> ah = abcFormat.ABCHandler()
         >>> ah.strSrc = 'K:C\n  T:Title'
@@ -2133,25 +2131,26 @@ class ABCHandler:
         False
         '''
         lineStart = self.strSrc.rfind('\n', 0, self.pos) + 1
-        return not self.strSrc[lineStart:self.pos].strip().strip('\ufeff')
+        return not self.strSrc[lineStart:self.pos].strip()
 
     @staticmethod
     def startsMetadata(c: str,
                        cNext: str|None,
-                       cNextNext: str|None) -> bool:
+                       cNextNext: str|None,
+                       *,
+                       inHeader: bool = False,
+                       atLineStart: bool = True) -> bool:
         '''
-        Returns True if this context describes the start of a metadata section, like
+        Returns True if this context describes the start of a metadata section
+        (an "information field"), like
 
         A:something
 
-        Metadata: capital letter, with next char as ':' and some following character
+        Metadata: a letter, with next char as ':'
 
         >>> ah = abcFormat.ABCHandler
         >>> ah.startsMetadata('A', ':', 's')
         True
-
-        lowercase w: is a special case for lyric defs
-
         >>> ah.startsMetadata('w', ':', 's')
         True
 
@@ -2160,42 +2159,49 @@ class ABCHandler:
         >>> ah.startsMetadata('A', ' ', 's')
         False
 
-        Pipe or colon after colon indicates not metadata (bar info).
-        For example, we need to avoid misinterpreting repeat bars as metadata,
-        e.g. `dAG FED:|2 dAG FGA|`
-
-        This is incorrect, but we can avoid it by
-        looking for a leading pipe or colon and returning False.
+        In the music, a pipe or colon after the colon means that a letter that could be
+        a note is one, before a repeat bar, e.g. `dAG FED:|2 dAG FGA|`
 
         >>> ah.startsMetadata('A', ':', '|')
         False
-
         >>> ah.startsMetadata('A', ':', ':')
         False
 
-        A letter that is not a note can have a colon as the first character of its text,
-        e.g. `N::1st Setting`
+        But in a tune's header (`X:` through `K:`) there are no notes:
+
+        >>> ah.startsMetadata('A', ':', ':', inHeader=True)
+        True
+
+        Nor could this letter be one, e.g. `N::1st Setting`
 
         >>> ah.startsMetadata('N', ':', ':')
         True
 
-        >>> ah.startsMetadata('A', ':', None)
-        False
-        '''
-        if cNext != ':':
-            return False
-        elif cNextNext is None:
-            return False
-        elif cNextNext == '|':
-            return False
-        elif cNextNext == ':' and c in 'ABCDEFG':
-            return False
-        elif c == 'w':
-            return True  # special case, w:...
-        elif c.isalpha() and c.isupper():
-            return True
-        return False
+        Metadata should start its line, but capital letters that are not notes
+        are also accepted elsewhere, e.g. `A B|M:9/8`
 
+        >>> ah.startsMetadata('M', ':', '9', atLineStart=False)
+        True
+        >>> ah.startsMetadata('A', ':', 's', atLineStart=False)
+        False
+
+        See https://abcnotation.com/wiki/abc:standard:v2.1#information_fields
+
+        * Changed in v11: added `inHeader` and `atLineStart`; lowercase fields are metadata.
+        '''
+        if cNext != ':' or not (c.isascii() and c.isalpha()):
+            return False
+        beforeText = cNextNext not in ('|', ':', None)
+        if not atLineStart:
+            return c.isupper() and c not in 'ABCDEFG' and beforeText
+        if inHeader:
+            return True
+        if c in 'abcdefgxyz':
+            return False
+        if c in 'ABCDEFGXYZ':
+            # the standard allows only X: here; accept the others if not before a repeat.
+            return beforeText
+        return True
 
     def tokenize(self, strSrc: str) -> None:
         '''
@@ -2244,6 +2250,7 @@ class ABCHandler:
         accidentalized: dict[str, str] = {}
         accidental: str = ''
         abcPitch: str = ''  # ABC substring defining any pitch within the current token
+        inHeader = False  # a tune's header runs from X: through K:
 
         while self.pos < self.srcLen - 1:
             self.pos += 1
@@ -2261,18 +2268,27 @@ class ABCHandler:
                 self.processComment()
                 continue
 
-            # a letter that could be a note (or w), or any letter before a double colon,
-            # must be at the start of a line (ABC 2.1 section 3); others, such as M: or X:,
-            # are accepted after a barline too, as in testFiles.testPrimitive.
-            if (self.startsMetadata(c, cNext, cNextNext)
-                    and ((c not in 'ABCDEFGw' and cNextNext != ':') or self._atLineStart())):
+            if cNext == ':' and self.startsMetadata(
+                c,
+                cNext,
+                cNextNext,
+                inHeader=inHeader,
+                atLineStart=self._atLineStart()
+            ):
                 # collect until end of line; add one to get line break
                 j = self._getNextLineBreak(self.strSrc, self.pos)
                 self.skipAhead = j - (self.pos + 1)
                 self.currentCollectStr = self.strSrc[self.pos:j].strip()
                 # environLocal.printDebug(['got metadata:', repr(self.currentCollectStr)])
                 self.tokens.append(ABCMetadata(self.currentCollectStr))
+                if c == 'X':
+                    inHeader = True
+                elif c == 'K':
+                    inHeader = False
                 continue
+
+            if not c.isspace():
+                inHeader = False  # music has begun, even if K: was missing
 
             # get bars: if not a space and not alphanumeric
             if not c.isspace() and not c.isalnum() and c not in ('~', '('):
@@ -2469,7 +2485,7 @@ class ABCHandler:
             if c.isalpha() or c in '~^=_':
                 # condition where we start with an alpha that is not an alpha
                 # that comes before a pitch indication
-                # From the 2.2 draft standard, we see the following "decorations"
+                # From the 2.1 standard (4.14), we see the following "decorations"
                 # defined:
                 #     .       staccato mark
                 #     ~       Irish roll
@@ -2534,7 +2550,7 @@ class ABCHandler:
                 # that are not yet supported
                 # some collections here are not yet supported; others may be
                 # the result of errors in encoded files
-                # v is up bow; might be: "^Segno"v which also should be dropped
+                # v is down-bow; might be: "^Segno"v which also should be dropped
                 # H is fermata
                 # . dot may be staccato, but should be attached to pitch
                 if self.currentCollectStr in (
@@ -2874,7 +2890,7 @@ class ABCHandler:
         is used to access the music. If no reference numbers are defined,
         the tune is available under the dictionary entry None.
 
-        >>> abcStr = 'X:5\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
+        >>> abcStr = 'X:5\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||\n'
         >>> abcStr += 'X:6\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
         >>> ah = abcFormat.ABCHandler()
         >>> junk = ah.process(abcStr)
@@ -3588,6 +3604,7 @@ class ABCFile(prebase.ProtoM21Object):
         Read a string and process all Tokens.
         Returns an ABCHandler instance.
         '''
+        strSrc = strSrc.removeprefix('\ufeff')  # byte-order mark
         if number is not None:
             # will raise exception if number cannot be found
             strSrc = self.extractReferenceNumber(strSrc, number)
@@ -4109,6 +4126,47 @@ class Test(unittest.TestCase):
                 src,
             )
 
+    def testNoteLettersAreFieldsOnlyInHeader(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nC::anon.\nK:C\nC D\nC::E\nX:2\nC:|anon.|\nK:C\nA:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'C::anon.', 'K:C', 'C', 'D', 'C', ':|', '|:', 'E',
+             'X:2', 'C:|anon.|', 'K:C', 'A', ':|'],
+        )
+
+    def testLowercaseFields(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nK:C\nr:a remark\nC D\nw:|la la\nc:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'K:C', 'r:a remark', 'C', 'D', 'w:|la la', 'c', ':|'],
+        )
+
+    def testHeaderEndsAtMusicWithoutKey(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nC::anon.\nL:1/8\nE F\nA:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'C::anon.', 'L:1/8', 'E', 'F', 'A', ':|'],
+        )
+
+    def testMisplacedHeaderFieldsAreNotMusic(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nK:C\nC D\nZ:abc me\nC:anon.\nE F\nz:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'K:C', 'C', 'D', 'Z:abc me', 'C:anon.', 'E', 'F', 'z', ':|'],
+        )
+
+    def testByteOrderMark(self):
+        tunes = '\ufeffX:1\nL:1/4\nK:C\nA B\n\nX:2\nL:1/4\nK:C\nC'
+        ah = ABCFile().readstr(tunes)
+        self.assertEqual(ah.tokens[0].src, 'X:1')
+        self.assertEqual(len(ah.splitByReferenceNumber()), 2)
+        firstTune = ABCFile().readstr(tunes, number=1)
+        self.assertEqual([t.src for t in firstTune.tokens], ['X:1', 'L:1/4', 'K:C', 'A', 'B'])
+
     def testNoteBeforeColonIsNotMetadata(self):
         '''
         A note or decoration before a colon in the music does not begin a metadata field.
@@ -4123,12 +4181,11 @@ class Test(unittest.TestCase):
         self.assertEqual(sources('F G A:\nB c'), ['F', 'G', 'A', ':', 'B', 'c'])
         self.assertEqual(sources('F G A: |\nB c'), ['F', 'G', 'A', ':', '|', 'B', 'c'])
         self.assertEqual(sources('A::B c'), ['A', ':|', '|:', 'B', 'c'])
-        # indented fields, and a byte-order mark before the first, are still metadata
+        # indented fields are still metadata
         self.assertEqual(sources('X:1\n  A:Someplace\n\tw:la la\nA B'),
                          ['X:1', 'A:Someplace', 'w:la la', 'A', 'B'])
         # M: is still metadata after a barline, as in testFiles.testPrimitive
         self.assertEqual(sources('A B|M:9/8\nA B'), ['A', 'B', '|', 'M:9/8', 'A', 'B'])
-        self.assertEqual(sources('\ufeffX:1\nA B'), ['X:1', 'A', 'B'])
 
     def testFieldTextStartingWithColon(self):
         '''
