@@ -958,7 +958,7 @@ class Music21Object(prebase.ProtoM21Object):
 
         >>> s1 = stream.Stream()
         >>> s1.id = 'containingStream'
-        >>> s1.insert(20 / 3, n)
+        >>> s1.insert(20/3, n)
         >>> n.getOffsetBySite(s1)
         Fraction(20, 3)
         >>> float(n.getOffsetBySite(s1))

@@ -1717,8 +1717,8 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> dDur == eDur
         True
 
-        >>> tupDur1 = duration.Duration(2 / 3)
-        >>> tupDur2 = duration.Duration(2 / 3)
+        >>> tupDur1 = duration.Duration(2/3)
+        >>> tupDur2 = duration.Duration(2/3)
         >>> tupDur1 == tupDur2
         True
 
@@ -3872,12 +3872,12 @@ class Test(unittest.TestCase):
         self.assertEqual(tup2.tupletMultiplier(), fractions.Fraction(2, 3))
 
         dur3.tuplets = (tup1, tup2)
-        self.assertEqual(dur3.quarterLength, opFrac(7 / 10))
+        self.assertEqual(dur3.quarterLength, opFrac(7/10))
 
         myTuplet = Tuplet()
-        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2 / 3))
+        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2/3))
         myTuplet.tupletActual = [5, durationTupleFromTypeDots('eighth', 0)]
-        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2 / 5))
+        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2/5))
 
     def testTupletTypeComplete(self):
         '''
@@ -4006,7 +4006,7 @@ class Test(unittest.TestCase):
         # test halfs and doubles
 
         for ql, half, double in [(2, 1, 4), (0.5, 0.25, 1), (1.5, 0.75, 3),
-                                 (2 / 3, 1 / 3, 4 / 3)]:
+                                 (2/3, 1/3, 4/3)]:
 
             d = Duration()
             d.quarterLength = ql
@@ -4022,36 +4022,36 @@ class Test(unittest.TestCase):
         a.type = 'eighth'
         tup1 = Tuplet(3, 2, 'eighth')
         a.appendTuplet(tup1)
-        self.assertEqual(a.quarterLength, opFrac(1 / 3))
-        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2 / 3))
+        self.assertEqual(a.quarterLength, opFrac(1/3))
+        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2/3))
         self.assertEqual(repr(a.tuplets[0].durationNormal),
                          "DurationTuple(type='eighth', dots=0, quarterLength=0.5)")
 
         b = a.augmentOrDiminish(2)
-        self.assertEqual(b.quarterLength, opFrac(2 / 3))
-        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(b.quarterLength, opFrac(2/3))
+        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(b.tuplets[0].durationNormal),
                          "DurationTuple(type='quarter', dots=0, quarterLength=1.0)")
 
         c = b.augmentOrDiminish(0.25)
-        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(c.tuplets[0].durationNormal),
                          "DurationTuple(type='16th', dots=0, quarterLength=0.25)")
 
         # testing tuplets on Durations
         a = Duration()
-        a.quarterLength = 1 / 3
-        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        a.quarterLength = 1/3
+        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(a.tuplets[0].durationNormal),
                          "DurationTuple(type='eighth', dots=0, quarterLength=0.5)")
 
         b = a.augmentOrDiminish(2)
-        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(b.tuplets[0].durationNormal),
                          "DurationTuple(type='quarter', dots=0, quarterLength=1.0)")
 
         c = b.augmentOrDiminish(0.25)
-        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(c.tuplets[0].durationNormal),
                          "DurationTuple(type='16th', dots=0, quarterLength=0.25)")
 
@@ -4110,7 +4110,7 @@ class Test(unittest.TestCase):
 
     def testSimpleSetQuarterLength(self):
         d = Duration()
-        d.quarterLength = 1 / 3
+        d.quarterLength = 1/3
         self.assertEqual(repr(d.quarterLength), 'Fraction(1, 3)')
         self.assertEqual(d._components, ())
         self.assertTrue(d._componentsNeedUpdating)
@@ -4129,59 +4129,59 @@ class Test(unittest.TestCase):
         # Before the fix, the duration was "Quarter Tuplet of 5/3rds (3/5 QL)"
         self.assertEqual(
             'Eighth Triplet (1/3 QL)',
-            Duration(fractions.Fraction(1 / 3)).fullName
+            Duration(fractions.Fraction(1/3)).fullName
         )
         self.assertEqual(
             'Quarter Triplet (2/3 QL)',
-            Duration(fractions.Fraction(2 / 3)).fullName
+            Duration(fractions.Fraction(2/3)).fullName
         )
 
         self.assertEqual(
             '16th Quintuplet (1/5 QL)',
-            Duration(fractions.Fraction(1 / 5)).fullName
+            Duration(fractions.Fraction(1/5)).fullName
         )
         self.assertEqual(
             'Eighth Quintuplet (2/5 QL)',
-            Duration(fractions.Fraction(2 / 5)).fullName
+            Duration(fractions.Fraction(2/5)).fullName
         )
         self.assertEqual(
             'Dotted Eighth Quintuplet (3/5 QL)',
-            Duration(fractions.Fraction(3 / 5)).fullName
+            Duration(fractions.Fraction(3/5)).fullName
         )
         self.assertEqual(
             'Quarter Quintuplet (4/5 QL)',
-            Duration(fractions.Fraction(4 / 5)).fullName
+            Duration(fractions.Fraction(4/5)).fullName
         )
 
         self.assertEqual(
             '16th Septuplet (1/7 QL)',
-            Duration(fractions.Fraction(1 / 7)).fullName
+            Duration(fractions.Fraction(1/7)).fullName
         )
         self.assertEqual(
             'Eighth Septuplet (2/7 QL)',
-            Duration(fractions.Fraction(2 / 7)).fullName
+            Duration(fractions.Fraction(2/7)).fullName
         )
         self.assertEqual(
             'Dotted Eighth Septuplet (3/7 QL)',
-            Duration(fractions.Fraction(3 / 7)).fullName
+            Duration(fractions.Fraction(3/7)).fullName
         )
         self.assertEqual(
             'Quarter Septuplet (4/7 QL)',
-            Duration(fractions.Fraction(4 / 7)).fullName
+            Duration(fractions.Fraction(4/7)).fullName
         )
         self.assertEqual(
             'Dotted Quarter Septuplet (6/7 QL)',
-            Duration(fractions.Fraction(6 / 7)).fullName
+            Duration(fractions.Fraction(6/7)).fullName
         )
 
     def testTinyDuration(self):
         # e.g. delta from chordify: 1/9 - 1/8 = 1/72
         # exercises quarterLengthToNonPowerOf2Tuplet()
-        d = Duration(1 / 72)
+        d = Duration(1/72)
         self.assertEqual(d.type, 'inexpressible')
 
         # this failure happens earlier in quarterConversion()
-        d = Duration(1 / 2049)
+        d = Duration(1/2049)
         self.assertEqual(d.type, 'inexpressible')
 
     def testExpressionIsInferred(self):
@@ -4273,7 +4273,7 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             Duration(float('nan'))
 
-        d = Duration(1 / 3)
+        d = Duration(1/3)
         with self.assertRaises(TypeError):
             d.linked = 'do not link'
         with self.assertRaises(ValueError):
@@ -4301,7 +4301,7 @@ class Test(unittest.TestCase):
         # Up to 65536, off errors are considered intentional
         # and not floating point errors (users should
         # use midi quantization tools to get rounded matches)
-        d = Duration(16384 / 65535)
+        d = Duration(16384/65535)
         self.assertEqual(d.quarterLength, fractions.Fraction(16384, 65535))
         self.assertEqual(d.type, 'inexpressible')
 
@@ -4309,7 +4309,7 @@ class Test(unittest.TestCase):
             quarterLengthToClosestType(0)
 
         self.assertEqual(convertQuarterLengthToType(0), 'zero')
-        self.assertEqual(quarterLengthToClosestType(16384 / 65535),
+        self.assertEqual(quarterLengthToClosestType(16384/65535),
                          ('16th', False))
         self.assertEqual(dottedMatch(0), (False, False))
 

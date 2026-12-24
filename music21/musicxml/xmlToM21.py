@@ -2251,7 +2251,7 @@ class PartParser(XMLParserBase):
             # otherwise it was likely the result of malformed MusicXML.
             if (diff > 0.5
                     or nearestMultiple(diff, 0.0625)[1] < tol
-                    or nearestMultiple(diff, 1 / 12)[1] < tol):
+                    or nearestMultiple(diff, 1/12)[1] < tol):
                 mOffsetShift = mHighestTime
             else:
                 mOffsetShift = lastTimeSignatureQuarterLength
@@ -3589,7 +3589,7 @@ class MeasureParser(XMLParserBase):
         # attr dynamics -- MIDI Note On velocity with 90 = 100, but unbounded on the top
         dynamPercentage = mxNote.get('dynamics')
         if dynamPercentage is not None and not n.isRest:
-            dynamFloat = float(dynamPercentage) * (90 / 12700)
+            dynamFloat = float(dynamPercentage) * (90/12700)
             n.volume.velocityScalar = dynamFloat
 
         # TODO: attr attack -- alter starting time of the note
