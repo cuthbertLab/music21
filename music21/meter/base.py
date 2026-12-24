@@ -1713,15 +1713,15 @@ class TimeSignature(TimeSignatureBase):
         4
         >>> a.setAccentWeight([0.8, 0.2])
         >>> a.getAccentWeight(0.0)
-        0.8...
+        0.8
         >>> a.getAccentWeight(0.5)
-        0.8...
+        0.8
         >>> a.getAccentWeight(1.0)
-        0.2...
+        0.2
         >>> a.getAccentWeight(2.5)
-        0.8...
+        0.8
         >>> a.getAccentWeight(3.5)
-        0.2...
+        0.2
         '''
         weightList: Sequence[float]
         if not isinstance(weights, Sequence):

@@ -878,7 +878,7 @@ class BellmanBudge(KeyWeightKeyAnalysis):
         >>> len(a.getWeights('minor'))
         12
         >>> a.getWeights('major')
-        [16.8..., 0.8..., 12.9..., 1.4..., ...]
+        [16.8, 0.86, 12.95, 1.41, ...]
         '''
         weightType = weightType.lower()
         # note: only one value is different from KrumhanslSchmuckler

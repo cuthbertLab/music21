@@ -805,7 +805,7 @@ class Microtone(prebase.ProtoM21Object, SlottedObjectMixin):
     20
 
     >>> m.alter
-    0.2...
+    0.2
 
     >>> print(m)
     (+20c)
