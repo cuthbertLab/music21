@@ -12,8 +12,8 @@ except ImportError:
         pass
 
 import music21
-from music21.test.testRunner import stripAddresses
-from music21.test.testRunner import windowsPaths
+from music21.test.runner import stripAddresses
+from music21.test.runner import windowsPaths
 
 @pytest.fixture(scope='session')
 def doctest_namespace() -> dict[str, Any]:

@@ -2586,7 +2586,7 @@ class Music21Object(prebase.ProtoM21Object):
         * Changed in v8: using a Duration object as an offset is not allowed.
         '''
         # There is a branch that does slow searches.
-        # See test/testSerialization to have it active.
+        # See test/serialization to have it active.
 
         # there is a problem if a new activeSite is being set and no offsets have
         # been provided for that activeSite; when self.offset is called,
@@ -4240,7 +4240,7 @@ class ElementWrapper(Music21Object):
 
 class Test(unittest.TestCase):
     '''
-    All other tests moved to test/test_base.py
+    All other tests moved to test/base.py
     '''
     def testCopyAndDeepcopy(self):
         from music21.test.commonTest import testCopyAll

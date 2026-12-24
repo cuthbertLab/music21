@@ -2588,7 +2588,7 @@ class RepeatFinder:
 
 
 # ------------------------------------------------------------------------------
-# Tests have been moved to test/test_repeat.py in order to get better import tests.
+# Tests have been moved to test/repeat.py in order to get better import tests.
 # define presented order in documentation
 _DOC_ORDER = [RepeatExpression, RepeatExpressionMarker, Coda, Segno, Fine,
               RepeatExpressionCommand, DaCapo, DaCapoAlFine,

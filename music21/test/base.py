@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:         test.test_base.py
+# Name:         test.base.py
 # Purpose:      music21 tests for Music21Objects etc.
 #
 # Authors:      Michael Scott Asato Cuthbert
