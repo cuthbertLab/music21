@@ -137,8 +137,6 @@
 - The issue and PR templates in `.github/` are requirements, not suggestions. Read and follow
   them even when opening through the API or `gh`, which do not fill them in for you. An issue
   or PR that ignores the template may be closed without comment.
-- A PR from an account with no merged PR here is profiled automatically, and anything flagged
-  is posted publicly as a comment on the PR.
 - All PRs and Issues that use AI to be declared AI-assisted in their bodies. Just write "AI-assisted (Claude)" with short name of Agent replacing "Claude". No robot emoji under any circumstance.  
 - 20 or more lines of code written by an agent needs to be declared as AI-assisted in the docstring.   Humans can remove and should remove this note when they do a review.
 - If no code was written by a user (or reviewed and criticized by a human) and no specific language was provided for the issue, any PR must declare "Entirely AI written (Claude)" (or other agent name) in the body and "(AI-Written)" in the title, unless the user is a core dev. Failure to do so may result in new users being banned from the project. 
