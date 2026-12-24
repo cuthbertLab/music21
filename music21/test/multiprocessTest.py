@@ -1,16 +1,15 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         multiprocesssTest.py
 # Purpose:      Controller for all tests in music21 run concurrently.
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2012-15 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2012-15 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Multiprocess testing.  Tests all doctests and Test unittest objects in all
-modules that are imported when running "import music21".  Runs threads on
+modules that are imported when running "import music21".  Runs a thread on
 each core of a multicore system unless there are more than 2 cores, in which
 case it runs on n-1 cores.
 
@@ -21,6 +20,8 @@ building a new release.
 
 Run test/testDocumentation after this.
 '''
+from __future__ import annotations
+
 import dataclasses
 import multiprocessing
 import os
@@ -31,16 +32,16 @@ import typing as t
 
 from music21 import environment
 from music21 import common
-from music21.test import testRunner
 from music21.test import commonTest
+from music21.test.runner import fixDoctests
 
 environLocal = environment.Environment('test.multiprocessTest')
 
 @dataclasses.dataclass
 class ModuleResponse:
-    returnCode: t.Optional[str] = None
+    returnCode: str|None = None
     fp: t.Any = None
-    moduleName: t.Optional[str] = None
+    moduleName: str|None = None
     success: t.Any = None
     testRunner: t.Any = None
     errors: t.Any = None
@@ -73,7 +74,7 @@ def runOneModuleWithoutImp(args):
         return ModuleResponse(returnCode='NotInTree', fp=fp, success=success)
 
     try:
-        moduleName = modGath._getName(fp)
+        moduleName = modGath._getNamePeriod(fp, addM21=False)
 
         s1 = commonTest.defaultDoctestSuite()
 
@@ -91,14 +92,14 @@ def runOneModuleWithoutImp(args):
             environLocal.printDebug(f'{moduleObject} cannot load Doctests')
             pass
 
-        testRunner.fixDoctests(s1)
+        fixDoctests(s1)
 
         environLocal.printDebug('running Tests...\n')
         runner = commonTest.Music21TestRunner(verbosity=verbosity)
         try:
             testResult = runner.run(s1)
 
-            # need to make testResult pickleable by removing the instancemethod parts...
+            # need to make testResult pickleable by removing the instancemethod parts
             errors = []
             for e in testResult.errors:
                 errors.append(e[1])
@@ -115,7 +116,7 @@ def runOneModuleWithoutImp(args):
                                   failures=failures,
                                   testsRun=testResult.testsRun,
                                   runTime=runTime)
-        except Exception as excp:  # pylint: disable=broad-except
+        except Exception as excp:  # pylint: disable=broad-exception-caught
             environLocal.printDebug(f'*** Exception in running {moduleName}: {excp}...\n')
             return ModuleResponse(returnCode='TrappedException',
                                   fp=fp,
@@ -123,7 +124,7 @@ def runOneModuleWithoutImp(args):
                                   success=None,
                                   testRunner=str(excp)
                                   )
-    except Exception as excp:  # pylint: disable=broad-except
+    except Exception as excp:  # pylint: disable=broad-exception-caught
         environLocal.printDebug(f'*** Large Exception in running {fp}: {excp}...\n')
         return ModuleResponse(returnCode='LargeException',
                               fp=fp,
@@ -132,7 +133,7 @@ def runOneModuleWithoutImp(args):
 
 def mainPoolRunner(testGroup=('test',), restoreEnvironmentDefaults=False, leaveOut=1):
     '''
-    Run all tests. Group can be test and/or external
+    Run all tests. Group can be "test" and/or "external"
     '''
     commonTest.testImports()
 
@@ -145,11 +146,10 @@ def mainPoolRunner(testGroup=('test',), restoreEnvironmentDefaults=False, leaveO
 
     modGather = commonTest.ModuleGather(useExtended=True)
 
-    maxTimeout = 200
+    maxTimeout = 100
     pathsToRun = modGather.modulePaths  # [30:60]
     # print(pathsToRun)
 
-    # pylint: disable=not-callable
     with multiprocessing.Pool(processes=poolSize) as pool:
 
         # imap returns the results as they are completed.
@@ -158,14 +158,14 @@ def mainPoolRunner(testGroup=('test',), restoreEnvironmentDefaults=False, leaveO
         # unordered says that results can RETURN in any order; not that
         # they'd be pooled out in any order.
         res = pool.imap_unordered(runOneModuleWithoutImp,
-                                    ((modGather, fp) for fp in pathsToRun))
+                                  ((modGather, fp) for fp in pathsToRun))
 
         continueIt = True
         timeouts = 0
         eventsProcessed = 0
         summaryOutput = []
 
-        while continueIt is True:
+        while continueIt:
             try:
                 newResult = res.next(timeout=1)
                 if timeouts >= 5:
@@ -174,7 +174,6 @@ def mainPoolRunner(testGroup=('test',), restoreEnvironmentDefaults=False, leaveO
                     if newResult.moduleName is not None:
                         mn = newResult.moduleName
                         mn = mn.replace('___init__', '')
-                        mn = mn.replace('_', '.')
                     else:
                         mn = ''
                     rt = newResult.runTime
@@ -200,7 +199,7 @@ def mainPoolRunner(testGroup=('test',), restoreEnvironmentDefaults=False, leaveO
                 if timeouts % 5 == 0:
                     print(str(timeouts) + ' ', end='', flush=True)
                 if timeouts > maxTimeout and eventsProcessed > 0:
-                    print('\nToo many delays, giving up...', flush=True)
+                    print('\nToo many delays, giving up.', flush=True)
                     continueIt = False
                     printSummary(summaryOutput, timeStart, pathsToRun)
                     pool.close()
@@ -209,7 +208,7 @@ def mainPoolRunner(testGroup=('test',), restoreEnvironmentDefaults=False, leaveO
                 continueIt = False
                 pool.close()
                 pool.join()
-            except Exception as excp:  # pylint: disable=broad-except
+            except Exception as excp:  # pylint: disable=broad-exception-caught
                 eventsProcessed += 1
                 exceptionLog = ModuleResponse(
                     returnCode='UntrappedException',
@@ -244,13 +243,16 @@ def printSummary(summaryOutput, timeStart, pathsToRun):
         elif moduleResponse.returnCode == 'UntrappedException':
             otherSummary.append(f'Untrapped Exception for unknown module: {moduleResponse.fp}')
         elif moduleResponse.returnCode == 'TrappedException':
-            otherSummary.append('Trapped Exception for module %s, at %s: %s' %
-                                (moduleResponse.moduleName,
-                                  moduleResponse.fp,
-                                  moduleResponse.testRunner))
+            otherSummary.append(
+                f'Trapped Exception for module {moduleResponse.moduleName}, '
+                f'at {moduleResponse.fp}: '
+                f'{moduleResponse.testRunner}'
+            )
         elif moduleResponse.returnCode == 'LargeException':
-            otherSummary.append('Large Exception for file %s: %s' %
-                                (moduleResponse.fp, moduleResponse.testResult))
+            otherSummary.append(
+                f'Large Exception for file {moduleResponse.fp}: '
+                f'{moduleResponse.testResult}'
+            )
         elif moduleResponse.returnCode == 'ImportError':
             otherSummary.append(f'Import Error for {moduleResponse.fp}')
         elif moduleResponse.returnCode == 'NotInTree':
@@ -259,33 +261,30 @@ def printSummary(summaryOutput, timeStart, pathsToRun):
         elif moduleResponse.returnCode == 'TestsRun':
             totalTests += moduleResponse.testsRun
             if moduleResponse.success:
-                successSummary.append('%s successfully ran %s tests in %s seconds'
-                                      % (moduleResponse.moduleName,
-                                         moduleResponse.testsRun,
-                                         moduleResponse.runTime))
+                successSummary.append(
+                    f'{moduleResponse.moduleName} successfully ran '
+                    f'{moduleResponse.testsRun} tests in '
+                    f'{moduleResponse.runTime} seconds'
+                )
             else:
                 errorsList = moduleResponse.errors
                 # not the original errors list! see pickle note above
                 failuresList = moduleResponse.failures
                 errorsFoundSummary.append(
                     '\n-----------------------------\n'
-                    + '%s had %s ERRORS and %s FAILURES in %s tests after %s seconds:\n' %
-                    (moduleResponse.moduleName, len(errorsList),
-                       len(failuresList), moduleResponse.testsRun, moduleResponse.runTime)
-                    + '-----------------------------\n')
-
+                    f'{moduleResponse.moduleName} had '
+                    f'{len(errorsList)} ERRORS and '
+                    f'{len(failuresList)} FAILURES in '
+                    f'{moduleResponse.testsRun} tests after '
+                    f'{moduleResponse.runTime} seconds:\n'
+                    '-----------------------------\n'
+                )
                 for e in errorsList:
                     outStr += e + '\n'
                     errorsFoundSummary.append(str(e))
                 for f in failuresList:
                     outStr += f + '\n'
                     errorsFoundSummary.append(str(f))
-                # for e in errorsList:
-                #     print(e[0], e[1])
-                #     errorsFoundSummary.append('%s: %s' % (e[0], e[1]))
-                # for f in failuresList:
-                #     print(f[0], f[1])
-                #     errorsFoundSummary.append('%s: %s' % (f[0], f[1]))
         else:
             otherSummary.append(f'Unknown return code {moduleResponse}')
 

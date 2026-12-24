@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         common/misc.py
 # Purpose:      Everything that doesn't fit into anything else.
@@ -6,52 +5,66 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2020 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2020 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
-If it doesn't fit anywhere else in the common directory, you'll find it here...
+If it doesn't fit anywhere else in the common directory, you'll find it here!
 '''
-import typing as t
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+import copy
+import os
 import platform
 import re
+import sys
+import textwrap
+import time
+import types
+import typing as t
+import weakref
 
 __all__ = [
+    'cleanedFlatNotation',
+    'defaultDeepcopy',
     'flattenList',
     'getMissingImportStr',
     'getPlatform',
     'macOSVersion',
-    'sortModules',
     'pitchList',
+    'runningInNotebook',
+    'sortModules',
     'unique',
-    'runningUnderIPython',
-    'defaultDeepcopy',
-    'cleanedFlatNotation',
 ]
 
-import copy
-import os
-import sys
-import textwrap
-import time
+from functools import cache
+
+if t.TYPE_CHECKING:
+    from music21 import pitch
+    _T = t.TypeVar('_T')
 
 # -----------------------------------------------------------------------------
 
 
-def flattenList(originalList: t.List) -> t.List:
+def flattenList(originalList: Iterable[Iterable[_T]]) -> list[_T]:
     '''
-    Flatten a list of lists into a flat list
-
-    but not a list of lists of lists...
+    Flatten a list of lists into a flat list:
 
     >>> l = [[1, 2, 3], [4, 5], [6]]
     >>> common.flattenList(l)
     [1, 2, 3, 4, 5, 6]
+
+    But not a list of lists-of-lists!
+
+    >>> l2 = [[1, 2, 3], [4, 5], [6, [7, 8]]]
+    >>> common.flattenList(l2)
+    [1, 2, 3, 4, 5, 6, [7, 8]]
     '''
     return [item for sublist in originalList for item in sublist]
 
 
-def unique(originalList: t.Iterable, *, key: t.Optional[t.Callable] = None) -> t.List:
+def unique(originalList: Iterable, *, key: Callable|None = None) -> list:
     '''
     Return a List of unique items from an iterable, preserving order.
     (unlike casting to a set and back)
@@ -93,21 +106,20 @@ def unique(originalList: t.Iterable, *, key: t.Optional[t.Callable] = None) -> t
 # provide warning strings to users for use in conditional imports
 
 
-def getMissingImportStr(modNameList):
+def getMissingImportStr(modNameList: Sequence[str]) -> str|None:
     '''
     Given a list of missing module names, returns a nicely-formatted message to the user
     that gives instructions on how to expand music21 with optional packages.
 
-
     >>> print(common.getMissingImportStr(['matplotlib']))
     Certain music21 functions might need the optional package matplotlib;
     if you run into errors, install it by following the instructions at
-    http://mit.edu/music21/doc/installing/installAdditional.html
+    https://www.music21.org/music21docs/installing/installAdditional.html
 
     >>> print(common.getMissingImportStr(['matplotlib', 'numpy']))
     Certain music21 functions might need these optional packages: matplotlib, numpy;
     if you run into errors, install them by following the instructions at
-    http://mit.edu/music21/doc/installing/installAdditional.html
+    https://www.music21.org/music21docs/installing/installAdditional.html
     '''
     if not modNameList:
         return None
@@ -115,13 +127,13 @@ def getMissingImportStr(modNameList):
         m = modNameList[0]
         return textwrap.dedent(f'''Certain music21 functions might need the optional package {m};
                   if you run into errors, install it by following the instructions at
-                  http://mit.edu/music21/doc/installing/installAdditional.html''')
+                  https://www.music21.org/music21docs/installing/installAdditional.html''')
     else:
         m = ', '.join(modNameList)
         return textwrap.dedent(
             f'''Certain music21 functions might need these optional packages: {m};
                    if you run into errors, install them by following the instructions at
-                   http://mit.edu/music21/doc/installing/installAdditional.html''')
+                   https://www.music21.org/music21docs/installing/installAdditional.html''')
 
 
 def getPlatform() -> str:
@@ -145,7 +157,7 @@ def getPlatform() -> str:
     else:
         return os.name
 
-def macOSVersion() -> t.Tuple[int, int, int]:  # pragma: no cover
+def macOSVersion() -> tuple[int, int, int]:  # pragma: no cover
     '''
     On a Mac returns the current version as a tuple of (currently 3) ints,
     such as: (10, 5, 6) for 10.5.6.
@@ -165,7 +177,7 @@ def macOSVersion() -> t.Tuple[int, int, int]:  # pragma: no cover
     return (major, minor, maintenance)
 
 
-def sortModules(moduleList: t.Iterable[t.Any]) -> t.List[object]:
+def sortModules(moduleList: Iterable[t.Any]) -> list[object]:
     '''
     Sort a list of imported module names such that most recently modified is
     first.  In ties, last access time is used then module name
@@ -189,7 +201,7 @@ def sortModules(moduleList: t.Iterable[t.Any]) -> t.List[object]:
 
 
 # ----------------------------
-def pitchList(pitchL):
+def pitchList(pitchL: Iterable[pitch.Pitch]) -> str:
     '''
     utility method that replicates the previous behavior of
     lists of pitches.
@@ -199,24 +211,32 @@ def pitchList(pitchL):
     return '[' + ', '.join([x.nameWithOctave for x in pitchL]) + ']'
 
 
-def runningUnderIPython() -> bool:
+@cache
+def runningInNotebook() -> bool:
     '''
-    return bool if we are running under IPython Notebook (not IPython terminal)
-    or Google Colabatory (colab).
+    return bool if we are running under Jupyter Notebook (not IPython terminal)
+    or Google Colabatory (colab) or Marimo.
 
     Methods based on:
 
     https://stackoverflow.com/questions/15411967/how-can-i-check-if-code-is-executed-in-the-ipython-notebook
-
     (No tests provided here, since results will differ depending on environment)
-
-    May be moved in v8 or later to the ipython21 module.  Implementation may
-    change.
     '''
-    if sys.stderr.__class__.__name__ == 'OutStream':
+    if runningInJupyterOrColab():
+        return True
+    elif runningInMarimo():
         return True
     else:
         return False
+
+def runningInJupyterOrColab() -> bool:
+    return sys.stderr.__class__.__name__ == 'OutStream'
+
+def runningInMarimo() -> bool:
+    if 'marimo' not in sys.modules:  # only True if it's been loaded already
+        return False
+    # so this is very fast, even if False.
+    return __import__('marimo').running_in_notebook()
 
 
 # ----------------------------
@@ -226,7 +246,21 @@ def runningUnderIPython() -> bool:
 # NB -- temp files (tempFile) etc. are in environment.py
 
 # ------------------------------------------------------------------------------
-def defaultDeepcopy(obj, memo, callInit=True):
+# From copy.py
+_IMMUTABLE_DEEPCOPY_TYPES = {
+    type(None), type(Ellipsis), type(NotImplemented),
+    int, float, bool, complex, bytes, str,
+    types.CodeType, type, range,
+    types.BuiltinFunctionType, types.FunctionType,
+    weakref.ref, property,
+}
+
+def defaultDeepcopy(
+    obj: t.Any,
+    memo: dict[int, t.Any]|None = None,
+    *,
+    ignoreAttributes: Iterable[str] = ()
+) -> t.Any:
     '''
     Unfortunately, it is not possible to do something like::
 
@@ -246,31 +280,27 @@ def defaultDeepcopy(obj, memo, callInit=True):
             else:
                 return common.defaultDeepcopy(self, memo)
 
-    looks through both __slots__ and __dict__ and does a deepcopy
-    of anything in each of them and returns the new object.
+    Does a deepcopy of the state returned by `__reduce_ex__` for protocol 4.
 
-    If callInit is False, then only __new__() is called.  This is
-    much faster if you're just going to overload every instance variable
-    or is required if __init__ has required variables in initialization.
+    * Changed in v9: callInit is removed, replaced with ignoreAttributes.
+      uses `__reduce_ex__` internally.
     '''
-    if callInit is False:
-        new = obj.__class__.__new__(obj.__class__)
-    else:
-        new = obj.__class__()
+    if memo is None:
+        memo = {}
 
-    dictState = getattr(obj, '__dict__', None)
-    if dictState is not None:
-        for k in dictState:
-            # noinspection PyArgumentList
-            setattr(new, k, copy.deepcopy(dictState[k], memo=memo))
-    slots = set()
-    for cls in obj.__class__.mro():  # it is okay that it's in reverse order, since it's just names
-        slots.update(getattr(cls, '__slots__', ()))
-    for slot in slots:
-        slotValue = getattr(obj, slot, None)
-        # might be none if slot was deleted; it will be recreated here
-        setattr(new, slot, copy.deepcopy(slotValue))
+    rv = obj.__reduce_ex__(4)  # get a protocol 4 reduction
+    func, args, state = rv[:3]
+    new = func(*args)
+    memo[id(obj)] = new
 
+    # set up reducer to not copy the ignoreAttributes set.
+    for attr, value in state.items():
+        if attr in ignoreAttributes:
+            setattr(new, attr, None)
+        elif type(value) in _IMMUTABLE_DEEPCOPY_TYPES:
+            setattr(new, attr, value)
+        else:
+            setattr(new, attr, copy.deepcopy(value, memo))
     return new
 
 

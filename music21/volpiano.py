@@ -1,11 +1,10 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         volpiano.py
 # Purpose:      music21 classes for converting to and from volpiano
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2017 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2017-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -15,8 +14,10 @@ easily with immediate visual feedback (see the CANTUS database).
 This module parses chants encoded in Volpiano and can generate Volpiano
 from any music21 Stream.
 
-This module will move to a medren package hopefully by v.7
+This module will move to a medren package hopefully by v7.
 '''
+from __future__ import annotations
+
 import enum
 import unittest
 
@@ -60,7 +61,7 @@ class LineBreak(base.Music21Object):
 
 class PageBreak(base.Music21Object):
     '''
-    Indicates that the page breaks at this point in the manuscript
+    Indicates that the page breaks at this point in the manuscript.
 
     Denoted by two 7s.
     '''
@@ -69,7 +70,7 @@ class PageBreak(base.Music21Object):
 
 class ColumnBreak(base.Music21Object):
     '''
-    Indicates that the page breaks at this point in the manuscript
+    Indicates that the page breaks at this point in the manuscript.
 
     Denoted by three 7s.
     '''
@@ -89,13 +90,31 @@ naturalTokens = flatTokens.upper()
 accidentalTokens = flatTokens + naturalTokens
 
 
+def _makeBreak(numBreakTokens: int, breaksToLayout: bool) -> base.Music21Object:
+    '''
+    The break object for a run of `numBreakTokens` '7' tokens:
+    a LineBreak, PageBreak or ColumnBreak, or, if `breaksToLayout` is True,
+    a new SystemLayout, a new PageLayout or a ColumnBreak.
+    '''
+    if not breaksToLayout:
+        breakClass = classByNumBreakTokens[numBreakTokens]
+        assert breakClass is not None
+        return breakClass()
+
+    layoutClass = classByNumBreakTokensLayout[numBreakTokens]
+    assert layoutClass is not None
+    if numBreakTokens < 3:
+        return layoutClass(isNew=True)
+    return layoutClass()
+
+
 def toPart(volpianoText, *, breaksToLayout=False):
     # noinspection PyShadowingNames
     '''
     Returns a music21 Part from volpiano text.
 
     >>> veniSancti = volpiano.toPart('1---c--d---f--d---ed--c--d---f'
-    ...                              + '---g--h--j---hgf--g--h---')
+    ...                              '---g--h--j---hgf--g--h---')
     >>> veniSancti.show('text')
     {0.0} <music21.stream.Measure 0 offset=0.0>
         {0.0} <music21.clef.TrebleClef>
@@ -157,7 +176,6 @@ def toPart(volpianoText, *, breaksToLayout=False):
         {0.0} <music21.note.Note E>
         {1.0} <music21.bar.Barline type=double>
 
-
     As layout objects using breaksToLayout=True
 
     >>> breakTest = volpiano.toPart('1---e-7-e-77-e-777-e-3-e-4', breaksToLayout=True)
@@ -176,7 +194,6 @@ def toPart(volpianoText, *, breaksToLayout=False):
         {0.0} <music21.note.Note E>
         {1.0} <music21.bar.Barline type=double>
 
-
     Liquescence test:
 
     >>> breakTest = volpiano.toPart('1---e-E-')
@@ -189,12 +206,11 @@ def toPart(volpianoText, *, breaksToLayout=False):
     >>> breakTest.recurse().notes[1].notehead
     'x'
 
-    Changed in v5.7 -- corrected spelling of liquescence.
+    * Changed in v5.7: corrected spelling of liquescence.
     '''
     p = stream.Part()
     m = stream.Measure()
 
-    currentMeasure = m
     currentNeumeSpanner = None
     noteThatWouldGoInSpanner = None
     lastClef = clef.TrebleClef()
@@ -209,24 +225,15 @@ def toPart(volpianoText, *, breaksToLayout=False):
             continuousNumberOfBreakTokens += 1
             continue
         elif continuousNumberOfBreakTokens > 0:
-            if not breaksToLayout:  # default
-                breakClass = classByNumBreakTokens[continuousNumberOfBreakTokens]
-                breakToken = breakClass()  # pylint: disable=not-callable
-            else:
-                breakClass = classByNumBreakTokensLayout[continuousNumberOfBreakTokens]
-                if continuousNumberOfBreakTokens < 3:
-                    breakToken = breakClass(isNew=True)  # pylint: disable=not-callable
-                else:
-                    breakToken = breakClass()  # pylint: disable=not-callable
-
-            currentMeasure.append(breakToken)
+            breakToken = _makeBreak(continuousNumberOfBreakTokens, breaksToLayout)
+            m.append(breakToken)
 
         continuousNumberOfBreakTokens = 0
 
         if token == '-':
             noteThatWouldGoInSpanner = None
             if currentNeumeSpanner:
-                currentMeasure.append(currentNeumeSpanner)
+                m.append(currentNeumeSpanner)
                 currentNeumeSpanner = None
             continue
 
@@ -295,9 +302,8 @@ def toPart(volpianoText, *, breaksToLayout=False):
 
 
     if continuousNumberOfBreakTokens > 0:
-        breakClass = classByNumBreakTokens[continuousNumberOfBreakTokens]
-        breakToken = breakClass()  # pylint: disable=not-callable
-        currentMeasure.append(breakToken)
+        breakToken = _makeBreak(continuousNumberOfBreakTokens, breaksToLayout)
+        m.append(breakToken)
 
     if m:
         p.append(m)
@@ -370,9 +376,9 @@ def fromStream(s, *, layoutToBreaks=False):
         elClasses = el.classes
         if 'Clef' in elClasses:
             lastClef = el
-            if 'TrebleClef' in elClasses:
+            if isinstance(el, (clef.TrebleClef, clef.Treble8vbClef, clef.Treble8vaClef)):
                 ap('1---')
-            elif 'BassClef' in elClasses:
+            elif isinstance(el, (clef.BassClef, clef.Bass8vbClef, clef.Bass8vaClef)):
                 ap('2---')
             else:
                 error(el, ErrorLevel.WARN)
@@ -394,8 +400,8 @@ def fromStream(s, *, layoutToBreaks=False):
                 continue
 
             if n.notehead == 'x' or (n.hasEditorialInformation
-                                      and 'liquescence' in n.editorial
-                                      and n.editorial.liquescence):
+                                     and 'liquescence' in n.editorial
+                                     and n.editorial.liquescence):
                 tokenName = liquescentPitches[indexInPitchString]
             else:
                 tokenName = normalPitches[indexInPitchString]
@@ -458,14 +464,47 @@ def fromStream(s, *, layoutToBreaks=False):
     return ''.join(volpianoTokens)
 
 
-
 class Test(unittest.TestCase):
-    pass
+    def testBreaksAndNeumesAfterBarline(self):
+        part = toPart('1---e-3-ef-g-7-e-4-gh--j-77')
+        self.assertEqual(
+            [[type(el).__name__ for el in m.getElementsByClass([Neume, LineBreak, PageBreak])]
+             for m in part.getElementsByClass(stream.Measure)],
+            [[], ['Neume', 'LineBreak'], ['Neume', 'PageBreak']])
+        self.assertEqual(fromStream(part), '1---e----3ef-g7---e----4gh-j77---')
 
-    def testNoteNames(self):
-        pass
+    def testOctaveClefsWritePlainClef(self):
+        for clefClass, volpianoClef in (
+            (clef.Treble8vbClef, '1---'),
+            (clef.Treble8vaClef, '1---'),
+            (clef.Bass8vbClef, '2---'),
+            (clef.Bass8vaClef, '2---'),
+        ):
+            self.assertTrue(fromStream(stream.Stream([clefClass()])).startswith(volpianoClef))
+        self.assertEqual(fromStream(stream.Stream([clef.Bass8vbClef(), note.Note('G1')])),
+                         fromStream(stream.Stream([clef.BassClef(), note.Note('G2')])))
+
+    def testBreaksAtEndToLayout(self):
+        part = toPart('1---e-7', breaksToLayout=True)
+        self.assertEqual(len(part[layout.SystemLayout]), 1)
+        self.assertEqual(len(part[LineBreak]), 0)
+        self.assertTrue(part[layout.SystemLayout].first().isNew)
+
+        part = toPart('1---e-77', breaksToLayout=True)
+        self.assertEqual(len(part[layout.PageLayout]), 1)
+        self.assertTrue(part[layout.PageLayout].first().isNew)
+
+        part = toPart('1---e-77')
+        self.assertEqual(len(part[PageBreak]), 1)
+
+        part = toPart('1---ef-3-gh-7', breaksToLayout=True)
+        measures = part.getElementsByClass(stream.Measure)
+        self.assertEqual(len(measures[0][layout.SystemLayout]), 0)
+        self.assertEqual(len(measures[1][layout.SystemLayout]), 1)
 
 
 if __name__ == '__main__':
     import music21
+    # allow things like "fromStream" to be called in doctests as "fromStream"
+    # and not just "volpiano.fromStream"
     music21.mainTest(Test, 'importPlusRelative')

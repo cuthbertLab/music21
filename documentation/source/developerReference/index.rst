@@ -4,22 +4,14 @@ Developer Reference
 ..  toctree::
     :maxdepth: 2
 
+    developerGuidelines
     testing
     documenting
     buildingDocumentation
+    releasing
     installJupyter
 
     usingGit
     musicxmlTest
-
-
-Documentation and tests in progress
------------------------------------
-
-..  toctree::
-    :maxdepth: 2
-
-    devTest_unconvertedExamples
-    devTest_timespans
-    devTest_inversions
     
+    startingOver

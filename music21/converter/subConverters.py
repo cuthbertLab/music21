@@ -1,18 +1,17 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         converter/__init__.py
-# Purpose:      Specific subconverters for formats music21 should handle
+# Purpose:      Specific subConverters for formats music21 should handle
 #
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2015 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
-Subconverters parse or display a single format.
+SubConverters parse or display a single format.
 
-Each subconverter should inherit from the base SubConverter object and have at least a
+Each subConverter should inherit from the base SubConverter object and have at least a
 parseData method that sets self.stream.
 '''
 from __future__ import annotations
@@ -21,33 +20,30 @@ from __future__ import annotations
 # Converters are associated classes; they are not subclasses,
 # but most define a parseData() method,
 # a parseFile() method, and a .stream attribute or property.
-import base64
+from io import IOBase
 import os
 import pathlib
 import subprocess
-import unittest
-
 import typing as t
+import unittest
 
 from music21 import common
 from music21 import defaults
-from music21 import stream
-from music21 import exceptions21
-
 from music21 import environment
+from music21.exceptions21 import SubConverterException
+from music21 import stream
+
+
+if t.TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from music21 import base
+    from music21.humdrum.spineParser import HumdrumDataCollection
+
 environLocal = environment.Environment('converter.subConverters')
 
 # pylint complains when abstract methods are not overwritten, but that's okay.
 # pylint: disable=abstract-method
-
-
-class SubConverterException(exceptions21.Music21Exception):
-    pass
-
-
-class SubConverterFileIOException(SubConverterException):
-    pass
-
 
 class SubConverter:
     '''
@@ -56,7 +52,7 @@ class SubConverter:
     All other Converter types should inherit from this and
     have ways of dealing with various data formats.
 
-    Attributes that should be set::
+    Attributes that can be set::
 
         readBinary = True or False (default False)
         registerFormats = tuple of formats that can be handled; eg: ('musicxml',)
@@ -68,85 +64,93 @@ class SubConverter:
         codecWrite = True or False (default False) if encodings need to be used to write
         stringEncoding = string (default 'utf-8'). If codecWrite is True, this specifies what
             encoding to use
-
-
+        writesUnifiedOpusFiles = True or False (default False). If True then this subconverter
+            knows how to write Opus streams into a single file (or some other special format).
+            If False then Opus streams will be written to multiple files.
     '''
-    readBinary = False
-    canBePickled = True
-    registerFormats: t.Tuple[str, ...] = ()
-    registerShowFormats: t.Tuple[str, ...] = ()
-    registerInputExtensions: t.Tuple[str, ...] = ()  # if converter supports input
-    registerOutputExtensions: t.Tuple[str, ...] = ()  # if converter supports output
-    registerOutputSubformatExtensions: t.Dict[str, str] = {}
-    launchKey: t.Union[str, pathlib.Path, None] = None
+    readBinary: bool = False
+    canBePickled: bool = True
+    registerFormats: tuple[str, ...] = ()
+    registerShowFormats: tuple[str, ...] = ()
+    registerInputExtensions: tuple[str, ...] = ()  # if converter supports input
+    registerOutputExtensions: tuple[str, ...] = ()  # if converter supports output
+    registerOutputSubformatExtensions: dict[str, str] = {}
+    launchKey: str|pathlib.Path|None = None
 
-    codecWrite = False
-    stringEncoding = 'utf-8'
+    # can this subconverter write an Opus to one file
+    writesUnifiedOpusFiles: bool = False
 
-    def __init__(self, **keywords):
-        self._stream: t.Union[stream.Score, stream.Part, stream.Opus] = stream.Score()
-        self.keywords = keywords
+    codecWrite: bool = False
+    stringEncoding: str = 'utf-8'
 
-    def parseData(self, dataString, number=None):
+    def __init__(self, **keywords) -> None:
+        self._stream: stream.Score|stream.Part|stream.Opus = stream.Score()
+        # TODO: unify keywords so that they are used by both parseFile and parseData
+        self.keywords: dict[str, t.Any] = keywords
+
+    def parseData(self, dataString: str|bytes, number: int|None = None) -> None:
         '''
         Called when a string (or binary) data is encountered.
 
         This method MUST be implemented to do anything in parsing.
 
-        Return self.stream in the end
+        Set self.stream in the end.
+
+        * Changed in v11: returns None in all subconverters.
         '''
         raise NotImplementedError
-        # return self.stream
 
     def parseFile(self,
-                  filePath: t.Union[str, pathlib.Path],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: str|pathlib.Path,
+                  number: int|None = None,
+                  **keywords) -> None:
         '''
         Called when a file is encountered. If all that needs to be done is
         loading the file and putting the data into parseData then there is no need
-        to implement this method.  Just set self.readBinary to True|False.
+        to implement this method.  Just set self.readBinary to True | False.
+
+        * Changed in v11: returns None in all subconverters.
         '''
-        if self.readBinary is False:
+        dataStream: str|bytes
+        if not self.readBinary:
             import locale
             with open(filePath, encoding=locale.getpreferredencoding()) as f:
                 dataStream = f.read()
         else:
             with open(filePath, 'rb') as f:
-                dataStream = f.read()  # type: ignore
+                dataStream = f.read()
 
         # might raise NotImplementedError
         self.parseData(dataStream, number)
 
-        return self.stream
-
-    def _getStream(self):
+    @property
+    def stream(self) -> stream.Score|stream.Part|stream.Opus:
+        '''
+        Returns or sets the stream in the converter.  Must be defined for subConverter to work.
+        '''
         return self._stream
 
-    def _setStream(self, newStream):
+    @stream.setter
+    def stream(self, newStream: stream.Score|stream.Part|stream.Opus) -> None:
         self._stream = newStream
 
-    stream = property(_getStream, _setStream, doc='''
-        Returns or sets the stream in the converter.  Must be defined for subconverter to work.
-        ''')
-
-    def checkShowAbility(self, **keywords):
+    def checkShowAbility(self, **keywords) -> bool:
         '''
         return bool on whether the *system* is
         equipped to show in this format.
 
         Default True. Might be False if, say
-        a Lilypond converter is used and Lilypond
+        a LilyPond converter is used and LilyPond
         is not installed.
         '''
         return True
 
     def launch(self,
-               filePath,
-               fmt=None,
-               options='',
-               app=None,
-               launchKey=None):  # pragma: no cover
+               filePath: pathlib.Path,
+               fmt: str|None = None,
+               options: str = '',
+               app: str|None = None,
+               launchKey: str|pathlib.Path|None = None) -> None:  # pragma: no cover
         '''
         Opens the appropriate viewer for the file generated by .write()
 
@@ -160,6 +164,9 @@ class SubConverter:
         '''
         if fmt is None and self.registerShowFormats:
             fmt = self.registerShowFormats[0]
+        elif fmt is None:  # pragma: no cover
+            raise ValueError('launch: fmt can only be None if there is a registered show format.')
+
         if app is None:
             if launchKey is not None:
                 app = environLocal[launchKey]
@@ -169,16 +176,21 @@ class SubConverter:
             else:
                 launchKey = environLocal.formatToKey(fmt)
                 app = environLocal.formatToApp(fmt)
+            # app may still be None
 
-        platform = common.getPlatform()
-        shell: bool = False
+        platform: str = common.getPlatform()
+        if app is None and platform == 'win':
+            try:
+                os.startfile(filePath)  # type: ignore[attr-defined]  # pylint: disable=no-member
+            except OSError as e:
+                raise SubConverterException(
+                    f'Windows could not open {filePath}; is an application set for this file type?'
+                ) from e
+            return
+
+        cmd: tuple[str, ...]
         if app is None:
-            if platform == 'win':
-                # no need to specify application here:
-                # windows starts the program based on the file extension
-                cmd = ('start', str(filePath))
-                shell = True
-            elif platform == 'darwin':
+            if platform == 'darwin':
                 if options:
                     cmd = ('open', options, str(filePath))
                 else:
@@ -202,14 +214,21 @@ class SubConverter:
         else:
             raise SubConverterException(f'Cannot launch files on {platform}')
         try:
-            subprocess.run(cmd, check=False, shell=shell)
+            subprocess.run(cmd, check=False)
         except FileNotFoundError as e:
             # musicXML path misconfigured
             raise SubConverterException(
                 'Most issues with show() can be resolved by calling configure.run()'
             ) from e
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> t.Any|None:
         '''
         Write the data, then show the generated data, using `.launch()` or printing
         to a console.
@@ -220,7 +239,7 @@ class SubConverter:
         returnedFilePath = self.write(obj, fmt, subformats=subformats, **keywords)
         self.launch(returnedFilePath, fmt=fmt, app=app)
 
-    def getExtensionForSubformats(self, subformats=None) -> str:
+    def getExtensionForSubformats(self, subformats: Iterable[str] = ()) -> str:
         '''
         Given a default format or subformats, give the file extension it should have:
 
@@ -231,17 +250,17 @@ class SubConverter:
         extensions = self.registerOutputExtensions
         if not extensions:
             raise SubConverterException(
-                'This subconverter cannot show or write: '
+                'This subConverter cannot show or write: '
                 + 'no output extensions are registered for it')
         # start by trying the first one.
         ext = extensions[0]
-        if self.registerOutputSubformatExtensions and subformats is not None:
+        if self.registerOutputSubformatExtensions and subformats:
             joinedSubformats = '.'.join(subformats)
             if joinedSubformats in self.registerOutputSubformatExtensions:
                 ext = self.registerOutputSubformatExtensions[joinedSubformats]
         return '.' + ext
 
-    def getTemporaryFile(self, subformats=None) -> pathlib.Path:
+    def getTemporaryFile(self, subformats: Iterable[str] = ()) -> pathlib.Path:
         '''
         Return a temporary file with an extension appropriate for the format.
 
@@ -253,34 +272,36 @@ class SubConverter:
         >>> import os  #_DOCS_HIDE
         >>> os.remove(tf)  #_DOCS_HIDE
 
-        Changed in v.6 -- returns pathlib.Path
+        * Changed in v6: returns pathlib.Path.
         '''
         ext = self.getExtensionForSubformats(subformats)
         fp = environLocal.getTempFile(ext, returnPathlib=True)
         return fp
 
     def write(self,
-              obj: music21.base.Music21Object,
-              fmt,
-              fp=None,
-              subformats=None,
-              **keywords):  # pragma: no cover
+              obj: base.Music21Object,
+              fmt: str|None,
+              fp: str|pathlib.Path|IOBase|None = None,
+              subformats: Iterable[str] = (),
+              **keywords) -> pathlib.Path:  # pragma: no cover
         '''
         Calls .writeDataStream on the repr of obj, and returns the fp returned by it.
         '''
         dataStr = repr(obj)
-        fp = self.writeDataStream(fp, dataStr)
-        return fp
+        return self.writeDataStream(fp, dataStr, **keywords)
 
-    def writeDataStream(self, fp, dataStr):  # pragma: no cover
+    def writeDataStream(self,
+                        fp: str|pathlib.Path|IOBase|None,
+                        dataStr: str|bytes,
+                        **keywords) -> pathlib.Path:  # pragma: no cover
         '''
         Writes the data stream to `fp` or to a temporary file and returns the
-        filename written.
+        Path object of the filename written.
         '''
         if fp is None:
             fp = self.getTemporaryFile()
 
-        if self.readBinary is False:
+        if not self.readBinary:
             writeFlags = 'w'
         else:
             writeFlags = 'wb'
@@ -292,74 +313,76 @@ class SubConverter:
                 # Reattempt below with self.stringEncoding
                 self.codecWrite = True
                 # Close file if already open, because we need to reopen with encoding
-                if hasattr(fp, 'write'):
+                if isinstance(fp, IOBase):
                     fp.close()
 
-        if not hasattr(fp, 'write'):
-            fp = common.cleanpath(fp)
+        if isinstance(fp, (str, pathlib.Path)):
+            fp = common.cleanpath(fp, returnPathlib=True)
             with open(fp,
                       mode=writeFlags,
                       encoding=self.stringEncoding if self.codecWrite else None
                       ) as f:
                 f.write(dataStr)
+            return fp
         else:
             # file-like object
             fp.write(dataStr)
             fp.close()
+            return pathlib.Path('')
 
-        return fp
+    def toData(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        subformats: Iterable[str] = (),
+        **keywords,
+    ) -> str|bytes:
+        '''
+        Write the object out in the given format and then read it back in
+        and return the object (str or bytes) returned.
+        '''
+        fp = self.write(obj, fmt=fmt, subformats=subformats, **keywords)
+        if not self.readBinary:
+            readFlags = 'r'
+        else:
+            readFlags = 'rb'
+        with open(fp,
+                  mode=readFlags,
+                  encoding=self.stringEncoding if self.codecWrite else None
+                  ) as f:
+            out = f.read()
+        fp.unlink(missing_ok=True)
+        return out
 
 
 class ConverterIPython(SubConverter):
     '''
-    Meta-subconverter for displaying image data in a Notebook
-    using either png (via MuseScore or LilyPond) or directly via
-    Vexflow/music21j, or MIDI using music21j.
+    Meta-subConverter for displaying image data in a Notebook
+    using either png (via MuseScore or LilyPond) or MIDI using music21j.
     '''
-    registerFormats = ('ipython',)
+    registerFormats = ('ipython', 'jupyter')
     registerOutputExtensions = ()
     registerOutputSubformatExtensions = {'lilypond': 'ly'}
 
-    # def vfshow(self, s):
-    #     '''
-    #     pickle this object and send it to Vexflow
-    #
-    #     Alpha -- does not work too well.
-    #     '''
-    #     import random
-    #     from music21.vexflow import toMusic21j
-    #     from IPython.display import HTML
-    #     vfp = toMusic21j.VexflowPickler()
-    #     vfp.mode = 'jsonSplit'
-    #     outputCode = vfp.fromObject(s)
-    #     idName = 'canvasDiv' + str(random.randint(0, 10000))
-    #     htmlBlock = '<div id="' + idName + '"><canvas/></div>'
-    #     js = '''
-    #     <script>
-    #          data = ''' + outputCode + ''';
-    #          var jpc = new music21.jsonPickle.Converter();
-    #          var streamObj = jpc.run(data);
-    #          streamObj.replaceCanvas("#''' + idName + '''");
-    #     </script>
-    #     '''
-    #     return HTML(htmlBlock + js)
-
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):  # pragma: no cover
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> t.Any|None:  # pragma: no cover
         '''
-        show using the appropriate subformat.
+        show a specialized for Jupyter Notebook using the appropriate subformat.
+
+        For MusicXML runs it through MuseScore and returns the PNG data.
+        (use multipageWidget to get an experimental interactive page display).
+
+        For MIDI: loads a music21j-powered MIDI player in to the Notebook.
         '''
-        # noinspection PyPackageRequirements
-        from IPython.display import Image, display, HTML  # type: ignore
-        from music21 import converter
-        from music21.ipython21 import inGoogleColabNotebook
+        from music21.converter import Converter
+        from music21.ipython21 import converters as ip21_converters
 
-        if subformats is None:
-            subformats = ['vexflow']
-
-        if subformats and subformats[0] == 'vexflow':
-            raise NotImplementedError
-            # return self.vfshow(obj)
-            # subformats = ['lilypond', 'png']
         if subformats:
             helperFormat = subformats[0]
             helperSubformats = subformats[1:]
@@ -370,136 +393,79 @@ class ConverterIPython(SubConverter):
         if not helperSubformats:
             helperSubformats = ['png']
 
-        helperConverter = converter.Converter()
-        helperConverter.setSubconverterFromFormat(helperFormat)
-        helperSubConverter = helperConverter.subConverter
+        helperSubConverter = Converter.getSubConverterFromFormat(helperFormat)
 
         if helperFormat in ('musicxml', 'xml', 'lilypond', 'lily'):
-            # hack to make musescore excerpts -- fix with a converter class in MusicXML
-            from music21.ipython21 import objects as ipythonObjects
-
-            savedDefaultTitle = defaults.title
-            savedDefaultAuthor = defaults.author
-            defaults.title = ''
-            defaults.author = ''
-
-            if 'Opus' not in obj.classes:
-                scores = [obj]
-            else:
-                scores = list(obj.scores)
-
-            for s in scores:
-                fp = helperSubConverter.write(s,
-                                              helperFormat,
-                                              subformats=helperSubformats,
-                                              **keywords
-                                              )
-
-                if helperSubformats[0] == 'png':
-                    if not str(environLocal['musescoreDirectPNGPath']).startswith('/skip'):
-                        ipo = ipythonObjects.IPythonPNGObject(fp)
-                        # noinspection PyTypeChecker
-                        display(Image(data=ipo.getData(), retina=True))
-                    else:
-                        # smallest transparent pixel
-                        # noinspection SpellCheckingInspection
-                        pngData64 = (b'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA'
-                                     + b'6fptVAAAACklEQVQYV2P4DwABAQEAWk1v8QAAAABJRU5ErkJggg==')
-                        pngData = base64.b64decode(pngData64)
-                        # noinspection PyTypeChecker
-                        display(Image(data=pngData, retina=True))
-
-            defaults.title = savedDefaultTitle
-            defaults.author = savedDefaultAuthor
-            return None
-
-        elif helperFormat == 'midi':
-            assert isinstance(helperSubConverter, ConverterMidi)
-
-            fp = helperSubConverter.write(
+            ip21_converters.showImageThroughMuseScore(
                 obj,
-                helperFormat,
+                subConverter=helperSubConverter,
+                fmt=helperFormat,
                 subformats=helperSubformats,
-                addStartDelay=True,
+                **keywords,
             )
-            with open(fp, 'rb') as f:
-                binaryMidiData = f.read()
-
-            binaryBase64 = base64.b64encode(binaryMidiData)
-            s = common.SingletonCounter()
-            outputId = 'midiPlayerDiv' + str(s())
-
-            # note that require is automatically loaded in Jupyter Notebook
-            # but not in Google Colab.
-            load_require_script = ''
-            if inGoogleColabNotebook():
-                load_require_script = '''
-                    <script src="//cuthbertLab.github.io/music21j/ext/require/require.js"
-                    ></script>
-                '''
-
-            # noinspection PyTypeChecker
-            display(HTML('''
-                <div id="''' + outputId + '''"></div>
-                <link rel="stylesheet" href="//cuthbertLab.github.io/music21j/css/m21.css"
-                    type="text/css" />
-                ''' + load_require_script + '''
-                <script>
-                require.config({
-                    paths: {'music21': '//cuthbertLab.github.io/music21j/src/music21'}
-                });
-                require(['music21'], function() {
-                               mp = new music21.miditools.MidiPlayer();
-                               mp.addPlayer("#''' + outputId + '''");
-                               mp.base64Load("data:audio/midi;base64,'''
-                                + binaryBase64.decode('utf-8') + '''");
-                        });
-                </script>'''))
+            return None
+        elif helperFormat == 'midi':
+            midiSubConverter = t.cast(ConverterMidi, helperSubConverter)
+            return ip21_converters.displayMusic21jMIDI(
+                obj,
+                subConverter=midiSubConverter,
+                fmt=helperFormat,
+                subformats=helperSubformats,
+                **keywords,
+            )
 
 
 class ConverterLilypond(SubConverter):
     '''
-    Convert to Lilypond and from there usually to png, pdf, or svg.
+    Convert to LilyPond and from there usually to png, pdf, or svg.
+
+    Note: that the proper format for displaying LilyPond in Jupyter
+    notebook in v9 is ipython.lily.png and not lily.ipython.png
     '''
     registerFormats = ('lilypond', 'lily')
     registerOutputExtensions = ('ly', 'png', 'pdf', 'svg')
     registerOutputSubformatExtensions = {'png': 'png',
                                          'pdf': 'pdf',
                                          'svg': ''}  # sic! (Why?)
+    writesUnifiedOpusFiles = True
+
     codecWrite = True
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(self,
+              obj: base.Music21Object,
+              fmt: str|None,
+              fp: str|pathlib.Path|IOBase|None = None,
+              subformats: Iterable[str] = (),
+              *,
+              coloredVariants: bool = False,
+              **keywords) -> pathlib.Path:  # pragma: no cover
         from music21 import lily
+        if isinstance(fp, IOBase):
+            raise SubConverterException(
+                'LilyPond cannot write to a file-like object; '
+                + 'use a file path instead.')
         conv = lily.translate.LilypondConverter()
-        if 'coloredVariants' in keywords and keywords['coloredVariants'] is True:
-            conv.coloredVariants = True
+        conv.coloredVariants = coloredVariants
+        conv.loadFromMusic21Object(obj)
 
-        if subformats is not None and 'pdf' in subformats:
-            conv.loadFromMusic21Object(obj)
+        if 'pdf' in subformats:
             convertedFilePath = conv.createPDF(fp)
-            return convertedFilePath
-
-        elif subformats is not None and 'png' in subformats:
-            conv.loadFromMusic21Object(obj)
+        elif 'png' in subformats:
             convertedFilePath = conv.createPNG(fp)
-            if 'ipython' in subformats:
-                from music21.ipython21 import objects as ipythonObjects
-                ipo = ipythonObjects.IPythonPNGObject(convertedFilePath)
-                return ipo
-            else:
-                return convertedFilePath
-
-        elif subformats is not None and 'svg' in subformats:
-            conv.loadFromMusic21Object(obj)
+        elif 'svg' in subformats:
             convertedFilePath = conv.createSVG(fp)
-            return convertedFilePath
-
         else:
-            conv.loadFromMusic21Object(obj)
             convertedFilePath = conv.writeLyFile(ext='.ly', fp=fp)
-            return convertedFilePath
+        return convertedFilePath
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):  # pragma: no cover
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> None:  # pragma: no cover
         '''
         Call .write (write out the lilypond (.ly) file; convert to .png/.pdf, etc.)
         then launch the appropriate viewer for .png/.pdf (graphicsPath) or .svg
@@ -513,6 +479,7 @@ class ConverterLilypond(SubConverter):
         else:
             outFormat = 'png'
 
+        # TODO: replace with run_subprocess_capturing_stderr.
         launchKey = environLocal.formatToKey(outFormat)
         self.launch(returnedFilePath, fmt=outFormat, app=app, launchKey=launchKey)
 
@@ -522,38 +489,34 @@ class ConverterBraille(SubConverter):
     registerOutputExtensions = ('txt',)
     codecWrite = True
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):  # pragma: no cover
-        if not common.runningUnderIPython():
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> None:  # pragma: no cover
+        if not common.runningInNotebook():
             super().show(obj, fmt, app=None, subformats=subformats, **keywords)
         else:
             from music21 import braille
             dataStr = braille.translate.objectToBraille(obj)
             print(dataStr)
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        subformats: Iterable[str] = (),
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
         from music21 import braille
         dataStr = braille.translate.objectToBraille(obj, **keywords)
-        if subformats is not None and 'ascii' in subformats:
+        if 'ascii' in subformats:
             dataStr = braille.basic.brailleUnicodeToBrailleAscii(dataStr)
-        fp = self.writeDataStream(fp, dataStr)
-        return fp
-
-
-class ConverterVexflow(SubConverter):
-    registerFormats = ('vexflow',)
-    registerOutputExtensions = ('html',)
-
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
-        # from music21 import vexflow
-        from music21.vexflow import toMusic21j as vexflow
-        if 'local' in keywords:
-            local = keywords['local']
-        else:
-            local = False
-
-        dataStr = vexflow.fromObject(obj, mode='html', local=local)
-        fp = self.writeDataStream(fp, dataStr)
-        return fp
+        return self.writeDataStream(fp, dataStr)
 
 
 class ConverterText(SubConverter):
@@ -566,12 +529,25 @@ class ConverterText(SubConverter):
     registerFormats = ('text', 'txt', 't')
     registerOutputExtensions = ('txt',)
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        subformats: Iterable[str] = (),
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
         dataStr = obj._reprText(**keywords)
-        self.writeDataStream(fp, dataStr)
-        return fp
+        return self.writeDataStream(fp, dataStr)
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> None:
         print(obj._reprText(**keywords))
 
 
@@ -587,12 +563,25 @@ class ConverterTextLine(SubConverter):
     registerFormats = ('textline',)
     registerOutputExtensions = ('txt',)
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        subformats: Iterable[str] = (),
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
         dataStr = obj._reprTextLine()
-        self.writeDataStream(fp, dataStr)
-        return fp
+        return self.writeDataStream(fp, dataStr)
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> str:
         return obj._reprTextLine()
 
 
@@ -619,17 +608,24 @@ class ConverterVolpiano(SubConverter):
     registerInputExtensions = ('volpiano', 'vp')
     registerOutputExtensions = ('txt', 'vp')
 
-    def parseData(self, dataString, **keywords):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+        *,
+        breaksToLayout: bool = False,
+        **keywords,
+    ) -> None:
         from music21 import volpiano
-        breaksToLayout = keywords.get('breaksToLayout', False)
         self.stream = volpiano.toPart(dataString, breaksToLayout=breaksToLayout)
 
-    def getDataStr(self, obj, **keywords):
+    def getDataStr(self, obj: base.Music21Object, **keywords) -> str:
         '''
         Get the raw data, for storing as a variable.
         '''
         from music21 import volpiano
-        if obj.isStream:
+        s: stream.Stream
+        if isinstance(obj, stream.Stream):
             s = obj
         else:
             s = stream.Stream()
@@ -637,12 +633,25 @@ class ConverterVolpiano(SubConverter):
 
         return volpiano.fromStream(s)
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        subformats: Iterable[str] = (),
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
         dataStr = self.getDataStr(obj, **keywords)
-        self.writeDataStream(fp, dataStr)
-        return fp
+        return self.writeDataStream(fp, dataStr)
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> None:
         print(self.getDataStr(obj, **keywords))
 
 
@@ -660,21 +669,25 @@ class ConverterHumdrum(SubConverter):
     registerFormats = ('humdrum',)
     registerInputExtensions = ('krn',)
 
-    def __init__(self, **keywords):
+    def __init__(self, **keywords) -> None:
         super().__init__(**keywords)
-        self.data = None
+        self.data: HumdrumDataCollection|None = None
 
     # --------------------------------------------------------------------------
 
-    def parseData(self, humdrumString, number=None):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         '''
         Open Humdrum data from a string -- calls
         :meth:`~music21.humdrum.spineParser.HumdrumDataCollection.parse()`.
 
-        >>> humData = ('**kern\\n*M2/4\\n=1\\n24r\\n24g#\\n24f#\\n24e\\n24c#\\n' +
-        ...     '24f\\n24r\\n24dn\\n24e-\\n24gn\\n24e-\\n24dn\\n*-')
+        >>> humData = ('**kern\\n*M2/4\\n=1\\n24r\\n24g#\\n24f#\\n24e\\n24c#\\n'
+        ...            '24f\\n24r\\n24dn\\n24e-\\n24gn\\n24e-\\n24dn\\n*-')
         >>> c = converter.subConverters.ConverterHumdrum()
-        >>> s = c.parseData(humData)
+        >>> c.parseData(humData)
         >>> c.stream.show('text')
         {0.0} <music21.metadata.Metadata object at 0x7f33545027b8>
         {0.0} <music21.stream.Part spine_0>
@@ -696,16 +709,15 @@ class ConverterHumdrum(SubConverter):
         '''
         from music21.humdrum.spineParser import HumdrumDataCollection
 
-        hdf = HumdrumDataCollection(humdrumString)
+        hdf = HumdrumDataCollection(dataString)
         hdf.parse()
         self.data = hdf
         self.stream = self.data.stream
-        return self.data
 
     def parseFile(self,
-                  filePath: t.Union[pathlib.Path, str],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: pathlib.Path|str,
+                  number: int|None = None,
+                  **keywords) -> None:
         '''
         Open Humdrum data from a file path.
 
@@ -720,7 +732,6 @@ class ConverterHumdrum(SubConverter):
         # self.data.stream.makeNotation()
 
         self.stream = self.data.stream
-        return self.data
 
 # ------------------------------------------------------------------------------
 
@@ -735,19 +746,23 @@ class ConverterTinyNotation(SubConverter):
     registerFormats = ('tinynotation',)
     registerInputExtensions = ('tntxt', 'tinynotation')
 
-    def __init__(self, **keywords):
+    def __init__(self, **keywords) -> None:
         super().__init__(**keywords)
         self.data = None
 
     # --------------------------------------------------------------------------
-    def parseData(self, tnData, number=None):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         # noinspection PyShadowingNames
         '''
         Open TinyNotation data from a string
 
         >>> tnData = "3/4 E4 r f# g=lastG trip{b-8 a g} c"
         >>> c = converter.subConverters.ConverterTinyNotation()
-        >>> s = c.parseData(tnData)
+        >>> c.parseData(tnData)
         >>> c.stream.show('text')
         {0.0} <music21.stream.Measure 1 offset=0.0>
             {0.0} <music21.clef.TrebleClef>
@@ -763,8 +778,8 @@ class ConverterTinyNotation(SubConverter):
             {2.0} <music21.note.Note C>
             {2.5} <music21.bar.Barline type=final>
         '''
-        if isinstance(tnData, str):
-            tnStr = tnData
+        if isinstance(dataString, str):
+            tnStr = dataString
         else:  # assume a 2 element sequence  # pragma: no cover
             raise SubConverterException(
                 'TinyNotation no longer supports two-element calls; put the time signature '
@@ -783,7 +798,6 @@ class ConverterNoteworthy(SubConverter):
 
     Users should not need this routine.  The basic format is converter.parse('file.nwctxt')
 
-
     >>> nwcTranslatePath = common.getSourceFilePath() / 'noteworthy' #_DOCS_HIDE
     >>> paertPath = nwcTranslatePath / 'Part_OWeisheit.nwctxt' #_DOCS_HIDE
     >>> #_DOCS_SHOW paertPath = converter.parse(r'd:/desktop/arvo_part_o_weisheit.nwctxt')
@@ -798,12 +812,17 @@ class ConverterNoteworthy(SubConverter):
     registerInputExtensions = ('nwctxt',)
 
     # --------------------------------------------------------------------------
-    def parseData(self, nwcData):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         # noinspection PyShadowingNames
-        r'''Open Noteworthy data from a string or list
+        r'''
+        Open Noteworthy data from a string or list
 
-        >>> nwcData = ('!NoteWorthyComposer(2.0)\n|AddStaff\n|Clef|' +
-        ...     'Type:Treble\n|Note|Dur:Whole|Pos:1^')
+        >>> nwcData = ('!NoteWorthyComposer(2.0)\n|AddStaff\n|Clef|'
+        ...            'Type:Treble\n|Note|Dur:Whole|Pos:1^')
         >>> c = converter.subConverters.ConverterNoteworthy()
         >>> c.parseData(nwcData)
         >>> c.stream.show('text')
@@ -813,12 +832,12 @@ class ConverterNoteworthy(SubConverter):
                 {0.0} <music21.note.Note C>
         '''
         from music21.noteworthy import translate as noteworthyTranslate
-        self.stream = noteworthyTranslate.NoteworthyTranslator().parseString(nwcData)
+        self.stream = noteworthyTranslate.NoteworthyTranslator().parseString(dataString)
 
     def parseFile(self,
-                  filePath: t.Union[pathlib.Path, str],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: pathlib.Path|str,
+                  number: int|None = None,
+                  **keywords) -> None:
         # noinspection SpellCheckingInspection,PyShadowingNames
         '''
         Open Noteworthy data (as nwctxt) from a file path.
@@ -848,14 +867,18 @@ class ConverterNoteworthyBinary(SubConverter):
     registerInputExtensions = ('nwc', )
 
     # --------------------------------------------------------------------------
-    def parseData(self, nwcData):  # pragma: no cover
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: bytes,
+        number: int|None = None,
+    ) -> None:  # pragma: no cover
         from music21.noteworthy import binaryTranslate as noteworthyBinary
-        self.stream = noteworthyBinary.NWCConverter().parseString(nwcData)
+        self.stream = noteworthyBinary.NWCConverter().parseString(dataString)
 
     def parseFile(self,
-                  filePath: t.Union[pathlib.Path, str],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: pathlib.Path|str,
+                  number: int|None = None,
+                  **keywords) -> None:
         from music21.noteworthy import binaryTranslate as noteworthyBinary
         self.stream = noteworthyBinary.NWCConverter().parseFile(filePath)
 
@@ -874,45 +897,21 @@ class ConverterMusicXML(SubConverter):
                                          'pdf': 'pdf',
                                          }
 
-    @staticmethod
-    def findNumberedPNGPath(inputFp: t.Union[str, pathlib.Path]) -> pathlib.Path:
-        '''
-        Find the first numbered file path corresponding to the provided unnumbered file path
-        ending in ".png". Raises an exception if no file can be found.
-
-        Renamed in v7.  Returns a pathlib.Path
-        '''
-        inputFp = str(inputFp)  # not pathlib.
-        if not inputFp.endswith('.png'):
-            raise SubConverterException(f'inputFp must end with ".png"; got {inputFp}')
-
-        path_without_extension = inputFp[:-1 * len('.png')]
-
-        for search_extension in ('1', '01', '001', '0001', '00001'):
-            search_path = pathlib.Path(path_without_extension + '-' + search_extension + '.png')
-            if search_path.exists():
-                return search_path
-
-        raise SubConverterFileIOException(
-            f'No png file for {inputFp} (such as {path_without_extension}-1.png) was found.  '
-            + 'The conversion to png failed'
-        )
-
-    def parseData(self, xmlString: str, number=None):
+    def parseData(self, dataString: str|bytes, number: int|None = None) -> None:
         '''
         Open MusicXML data from a string.
         '''
         from music21.musicxml import xmlToM21
 
         c = xmlToM21.MusicXMLImporter()
-        c.xmlText = xmlString
+        c.xmlText = dataString
         c.parseXMLText()
         self.stream = c.stream
 
     def parseFile(self,
-                  filePath: t.Union[str, pathlib.Path],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: str|pathlib.Path,
+                  number: int|None = None,
+                  **keywords) -> None:
         '''
         Open from a file path; check to see if there is a pickled
         version available and up to date; if so, open that, otherwise
@@ -942,84 +941,16 @@ class ConverterMusicXML(SubConverter):
             c.stream.metadata.movementName = fn  # this should become a Path
         self.stream = c.stream
 
-    def runThroughMusescore(self,
-                            fp,
-                            subformats=None,
-                            **keywords) -> pathlib.Path:  # pragma: no cover
-        '''
-        Take the output of the conversion process and run it through musescore to convert it
-        to a png.
-        '''
-        musescorePath = environLocal['musescoreDirectPNGPath']
-        if not musescorePath:
-            raise SubConverterException(
-                'To create PNG files directly from MusicXML you need to download MuseScore and '
-                + 'put a link to it in your .music21rc via Environment.')
-        if not musescorePath.exists():
-            raise SubConverterException(
-                "Cannot find a path to the 'mscore' file at "
-                + f'{musescorePath} -- download MuseScore')
-
-        if subformats is None:
-            subformatExtension = 'png'
-        else:
-            subformatExtension = subformats[0]
-
-        if not str(fp).endswith('.musicxml'):
-            raise ValueError('fp must end with the extension .musicxml')
-        fpOut = str(fp)[:-1 * len('musicxml')]
-        fpOut += subformatExtension
-
-        musescoreRun = [str(musescorePath), fp, '-o', fpOut, '-T', '0']
-        if 'dpi' in keywords:
-            musescoreRun.extend(['-r', str(keywords['dpi'])])
-
-        prior_qt = os.getenv('QT_QPA_PLATFORM')
-        prior_xdg = os.getenv('XDG_RUNTIME_DIR')
-        if common.runningUnderIPython():
-            if common.getPlatform() == 'nix':
-                # provide defaults to support headless MuseScore in Google Colab
-                # https://github.com/cuthbertLab/music21/issues/260
-                if prior_qt is None:
-                    os.environ['QT_QPA_PLATFORM'] = 'offscreen'
-                if prior_xdg is None:
-                    os.environ['XDG_RUNTIME_DIR'] = str(environment.Environment().getRootTempDir())
-
-            musescoreRun.extend(['-r', str(defaults.ipythonImageDpi)])
-
-        completed_process = subprocess.run(musescoreRun, capture_output=True, check=False)
-        if completed_process.returncode != 0:
-            # Raise same exception class as findNumberedPNGPath()
-            # for backward compatibility
-            stderr_bytes = completed_process.stderr
-            try:
-                import locale
-                stderr_str = stderr_bytes.decode(locale.getpreferredencoding(do_setlocale=False))
-            except UnicodeDecodeError:
-                # not really a str, but best we can do.
-                stderr_str = stderr_bytes.decode('ascii', errors='ignore')
-            raise SubConverterFileIOException(stderr_str)
-
-        if common.runningUnderIPython() and common.getPlatform() == 'nix':
-            # Leave environment in original state
-            if prior_qt is None:
-                os.environ.pop('QT_QPA_PLATFORM')
-            if prior_xdg is None:
-                os.environ.pop('XDG_RUNTIME_DIR')
-
-        if subformatExtension == 'png':
-            return ConverterMusicXML.findNumberedPNGPath(fpOut)
-        else:
-            return pathlib.Path(fpOut)
-        # common.cropImageFromPath(fp)
-
-    def writeDataStream(self, fp, dataBytes: bytes) -> pathlib.Path:  # pragma: no cover
+    def writeDataStream(self,
+                        fp: str|pathlib.Path|IOBase|None,
+                        dataStr: str|bytes,
+                        **keywords) -> pathlib.Path:  # pragma: no cover
         # noinspection PyShadowingNames
         '''
-        Writes `dataBytes` to `fp`.
+        Writes `dataStr` which must be bytes to `fp`.
         Adds `.musicxml` suffix to `fp` if it does not already contain some suffix.
 
-        Changed in v7 -- returns a pathlib.Path
+        * Changed in v7: returns a pathlib.Path.
 
         OMIT_FROM_DOCS
 
@@ -1038,29 +969,39 @@ class ConverterMusicXML(SubConverter):
         True
         >>> os.remove(outFp)
         '''
-        if fp is None:
-            fp = self.getTemporaryFile()
-        else:
-            fp = common.cleanpath(fp, returnPathlib=True)
+        if not isinstance(dataStr, bytes):
+            raise ValueError(f'{dataStr} must be bytes to write to this format')
+        dataBytes = dataStr
 
-        if not fp.suffix or fp.suffix == '.mxl':
-            fp = fp.with_suffix('.musicxml')
+        fpPath: pathlib.Path
+        if fp is None:
+            fpPath = self.getTemporaryFile()
+        else:
+            if isinstance(fp, IOBase):
+                raise SubConverterException(
+                    'MusicXML cannot write to a file-like object at this time; '
+                    + 'use a file path instead.')
+            fpPath = common.cleanpath(fp, returnPathlib=True)
+
+        if not fpPath.suffix or fpPath.suffix == '.mxl':
+            fpPath = fpPath.with_suffix('.musicxml')
 
         writeFlags = 'wb'
 
-        with open(fp, writeFlags) as f:
-            f.write(dataBytes)  # type: ignore
+        with open(fpPath, writeFlags) as f:
+            f.write(dataBytes)
 
-        return fp
+        return fpPath
 
     def write(self,
-              obj: music21.Music21Object,
-              fmt,
-              fp=None,
-              subformats=None,
-              makeNotation=True,
-              compress: t.Optional[bool] = None,
-              **keywords):
+              obj: base.Music21Object,
+              fmt: str|None,
+              fp: str|pathlib.Path|IOBase|None = None,
+              subformats: Iterable[str] = (),
+              *,
+              makeNotation: bool = True,
+              compress: bool|None = None,
+              **keywords) -> pathlib.Path:
         '''
         Write to a .musicxml file.
 
@@ -1081,14 +1022,14 @@ class ConverterMusicXML(SubConverter):
         if compress is None:
             if fp and str(fp).endswith('.mxl'):
                 compress = True
-            elif fmt.startswith('mxl'):
+            elif fmt is not None and fmt.startswith('mxl'):
                 # currently unreachable from Music21Object.write()
                 compress = True
             else:
                 compress = False
 
-        # hack to make musescore excerpts -- fix with a converter class in MusicXML
-        if subformats is not None and 'png' in subformats:
+        # hack to make MuseScore excerpts -- fix with a converter class in MusicXML
+        if 'png' in subformats:
             # do not print a title or author -- to make the PNG smaller.
             defaults.title = ''
             defaults.author = ''
@@ -1106,14 +1047,14 @@ class ConverterMusicXML(SubConverter):
 
         xmlFp: pathlib.Path = self.writeDataStream(writeDataStreamFp, dataBytes)
 
-        if subformats is not None and 'png' in subformats:
+        if 'png' in subformats:
             defaults.title = savedDefaultTitle
             defaults.author = savedDefaultAuthor
 
-        if (subformats is not None
-                and ('png' in subformats or 'pdf' in subformats)
+        if (('png' in subformats or 'pdf' in subformats)
                 and not str(environLocal['musescoreDirectPNGPath']).startswith('/skip')):
-            outFp = self.runThroughMusescore(xmlFp, subformats, **keywords)
+            from music21.converter.museScore import runThroughMuseScore
+            outFp = runThroughMuseScore(xmlFp, subformats, **keywords)
         elif compress:
             archiveTools.compressXML(xmlFp,
                                      deleteOriginal=True,
@@ -1126,16 +1067,22 @@ class ConverterMusicXML(SubConverter):
 
         return outFp
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):  # pragma: no cover
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> None:  # pragma: no cover
         '''
-        Override to do something with png...
+        Override to do something with png
         '''
         returnedFilePath = self.write(obj, fmt, subformats=subformats, **keywords)
-        if subformats is not None:
-            if 'png' in subformats:
-                fmt = 'png'
-            elif 'pdf' in subformats:
-                fmt = 'pdf'
+        if 'png' in subformats:
+            fmt = 'png'
+        elif 'pdf' in subformats:
+            fmt = 'pdf'
         self.launch(returnedFilePath, fmt=fmt, app=app)
 
 
@@ -1149,7 +1096,20 @@ class ConverterMidi(SubConverter):
     registerInputExtensions = ('mid', 'midi')
     registerOutputExtensions = ('mid',)
 
-    def parseData(self, strData, number=None):
+    @property
+    def encoding(self) -> str:
+        if 'encoding' in self.keywords and self.keywords['encoding']:
+            # if the encoding is set to None or '', it will be ignored
+            return self.keywords['encoding']
+        return 'utf-8'
+
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: bytes,
+        number: int|None = None,
+        *,
+        encoding: str = '',
+    ) -> None:
         '''
         Get MIDI data from a binary string representation.
 
@@ -1159,14 +1119,25 @@ class ConverterMidi(SubConverter):
         `quantizePost` controls whether to quantize the output. (Default: True)
         `quarterLengthDivisors` allows for overriding the default quantization units
         in defaults.quantizationQuarterLengthDivisors. (Default: (4, 3)).
+
+        If encoding is not provided use the encoding of the Converter
+        (default "utf-8")
         '''
         from music21.midi import translate as midiTranslate
-        self.stream = midiTranslate.midiStringToStream(strData, **self.keywords)
+        keywords = {k: v for k, v in self.keywords.items()
+                    if k not in ('encoding',)}
+        self.stream = midiTranslate.midiStringToStream(
+            dataString,
+            encoding=encoding or self.encoding,
+            **keywords
+        )
 
     def parseFile(self,
-                  filePath: t.Union[pathlib.Path, str],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: pathlib.Path|str,
+                  number: int|None = None,
+                  *,
+                  encoding: str = '',
+                  **keywords) -> None:
         '''
         Get MIDI data from a file path.
 
@@ -1176,24 +1147,45 @@ class ConverterMidi(SubConverter):
         `quantizePost` controls whether to quantize the output. (Default: True)
         `quarterLengthDivisors` allows for overriding the default quantization units
         in defaults.quantizationQuarterLengthDivisors. (Default: (4, 3)).
+
+        If encoding is not provided use the encoding of the Converter
+        (default "utf-8")
         '''
         from music21.midi import translate as midiTranslate
-        midiTranslate.midiFilePathToStream(filePath, self.stream, **keywords)
+        keywords = {k: v for k, v in self.keywords.items()
+                    if k not in ('encoding',)}
+        midiTranslate.midiFilePathToStream(
+            filePath,
+            inputM21=t.cast(stream.Score, self.stream),
+            encoding=encoding or self.encoding,
+            **keywords
+        )
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(self,
+              obj: base.Music21Object,
+              fmt: str|None,
+              fp: str|pathlib.Path|IOBase|None = None,
+              subformats: Iterable[str] = (),
+              *,
+              addStartDelay: bool = False,
+              addEndDelay: bool = True,
+              encoding: str = '',
+              **keywords) -> pathlib.Path:  # pragma: no cover
         from music21.midi import translate as midiTranslate
+        if isinstance(fp, IOBase):
+            raise SubConverterException(
+                'MIDI cannot write to a file-like object at this time; '
+                + 'use a file path instead.')
         if fp is None:
             fp = self.getTemporaryFile()
 
-        midiTranslateKeywords = {}
-        if 'addStartDelay' in keywords:
-            midiTranslateKeywords['addStartDelay'] = keywords['addStartDelay']
-
-        mf = midiTranslate.music21ObjectToMidiFile(obj, **midiTranslateKeywords)
+        mf = midiTranslate.music21ObjectToMidiFile(obj, addStartDelay=addStartDelay,
+                                                   addEndDelay=addEndDelay,
+                                                   encoding=encoding or self.encoding)
         mf.open(fp, 'wb')  # write binary
         mf.write()
         mf.close()
-        return fp
+        return pathlib.Path(fp)
 
 
 # ------------------------------------------------------------------------------
@@ -1206,7 +1198,11 @@ class ConverterABC(SubConverter):
     registerFormats = ('abc',)
     registerInputExtensions = ('abc',)
 
-    def parseData(self, strData, number=None):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         '''
         Get ABC data, as token list, from a string representation.
         If more than one work is defined in the ABC data, a
@@ -1216,19 +1212,22 @@ class ConverterABC(SubConverter):
         from music21 import abcFormat
         af = abcFormat.ABCFile()
         # do not need to call open or close
-        abcHandler = af.readstr(strData, number=number)
+        abcHandler = af.readstr(dataString, number=number)
         # set to stream
         if abcHandler.definesReferenceNumbers():
             # this creates an Opus object, not a Score object
             self.stream = abcFormat.translate.abcToStreamOpus(abcHandler,
                                                               number=number)
         else:  # just one work
-            abcFormat.translate.abcToStreamScore(abcHandler, self.stream)
+            abcFormat.translate.abcToStreamScore(
+                abcHandler,
+                t.cast(stream.Score, self.stream)
+            )
 
     def parseFile(self,
-                  filePath: t.Union[pathlib.Path, str],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: pathlib.Path|str,
+                  number: int|None = None,
+                  **keywords) -> None:
         '''
         Get ABC data from a file path. If more than one work is defined in the ABC
         data, a  :class:`~music21.stream.Opus` object will be returned;
@@ -1255,31 +1254,42 @@ class ConverterABC(SubConverter):
                                                               number=number)
         # just get a single work
         else:
-            abcFormat.translate.abcToStreamScore(abcHandler, self.stream)
+            abcFormat.translate.abcToStreamScore(
+                abcHandler,
+                t.cast(stream.Score, self.stream)
+            )
 
 
 class ConverterRomanText(SubConverter):
-    '''Simple class wrapper for parsing roman text harmonic definitions.
+    '''
+    Simple class wrapper for parsing roman text harmonic definitions.
     '''
     registerFormats = ('romantext', 'rntext')
     registerInputExtensions = ('rntxt', 'rntext', 'romantext', 'rtxt')
     registerOutputExtensions = ('rntxt',)
 
-    def parseData(self, strData, number=None):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         from music21.romanText import rtObjects
         from music21.romanText import translate as romanTextTranslate
         rtf = rtObjects.RTFile()
-        rtHandler = rtf.readstr(strData)
+        rtHandler = rtf.readstr(dataString)
         if rtHandler.definesMovements():
             # this re-defines Score as an Opus
             self.stream = romanTextTranslate.romanTextToStreamOpus(rtHandler)
         else:
-            romanTextTranslate.romanTextToStreamScore(rtHandler, self.stream)
+            romanTextTranslate.romanTextToStreamScore(
+                rtHandler,
+                t.cast(stream.Score, self.stream)
+            )
 
     def parseFile(self,
-                  filePath: t.Union[pathlib.Path, str],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: pathlib.Path|str,
+                  number: int|None = None,
+                  **keywords) -> None:
         from music21.romanText import rtObjects
         from music21.romanText import translate as romanTextTranslate
         rtf = rtObjects.RTFile()
@@ -1287,9 +1297,19 @@ class ConverterRomanText(SubConverter):
         # returns a handler instance of parse tokens
         rtHandler = rtf.read()
         rtf.close()
-        romanTextTranslate.romanTextToStreamScore(rtHandler, self.stream)
+        romanTextTranslate.romanTextToStreamScore(
+            rtHandler,
+            t.cast(stream.Score, self.stream)
+        )
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        subformats: Iterable[str] = (),
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
         '''
         Writes 'RomanText' files (using the extension .rntxt) from a music21.stream.
         '''
@@ -1298,11 +1318,16 @@ class ConverterRomanText(SubConverter):
         if fp is None:
             fp = self.getTemporaryFile()
 
-        with open(fp, 'w', encoding='utf-8') as text_file:
+        if not hasattr(fp, 'write'):
+            with open(fp, 'w', encoding='utf-8') as text_file:
+                for entry in writeRoman.RnWriter(obj).combinedList:
+                    text_file.write(entry + '\n')
+            return pathlib.Path(fp)
+        else:
+            # file-like object
             for entry in writeRoman.RnWriter(obj).combinedList:
-                text_file.write(entry + '\n')
-
-        return fp
+                fp.write(entry + '\n')
+            return pathlib.Path('')
 
 
 class ConverterClercqTemperley(SubConverter):
@@ -1310,19 +1335,29 @@ class ConverterClercqTemperley(SubConverter):
     Wrapper for parsing harmonic definitions in Trevor de Clercq and
     David Temperley's format.
     '''
-    registerFormats = ('cttxt', 'har')
-    registerInputExtensions = ('cttxt', 'har')
+    registerFormats = ('cttxt', 'har', 'clercqTemperley')
+    registerInputExtensions = ('cttxt', 'har', 'clercqTemperley')
 
-    def parseData(self, strData, number=None):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         from music21.romanText import clercqTemperley
-        ctSong = clercqTemperley.CTSong(strData)
-        self.stream = ctSong.toScore()
+        # CTSong opens anything else as a file; if this test changes, update CTSong.parse too
+        if not (isinstance(dataString, str) and '|' in dataString and 'S:' in dataString):
+            raise clercqTemperley.CTSongException(
+                'Clercq-Temperley data must contain "|" and "S:"')
+        ctSong = clercqTemperley.CTSong(dataString)
+        self.stream = ctSong.toPart()
 
     def parseFile(self,
-                  filePath: t.Union[pathlib.Path, str],
-                  number=None,
-                  **keywords):
-        self.parseData(filePath)
+                  filePath: pathlib.Path|str,
+                  number: int|None = None,
+                  **keywords) -> None:
+        from music21.romanText import clercqTemperley
+        ctSong = clercqTemperley.CTSong(pathlib.Path(filePath))
+        self.stream = ctSong.toPart()
 
 
 class ConverterCapella(SubConverter):
@@ -1332,7 +1367,7 @@ class ConverterCapella(SubConverter):
     registerFormats = ('capella',)
     registerInputExtensions = ('capx',)
 
-    def parseData(self, strData, number=None):
+    def parseData(self, dataString: str|bytes, number: int|None = None) -> None:
         '''
         parse a data stream of uncompressed capella xml
 
@@ -1340,15 +1375,15 @@ class ConverterCapella(SubConverter):
         '''
         from music21.capella import fromCapellaXML
         ci = fromCapellaXML.CapellaImporter()
-        ci.parseXMLText(strData)
-        scoreObj = ci.systemScoreFromScore(ci.mainDom.documentElement)
+        mainDom = ci.parseXMLText(dataString)
+        scoreObj = ci.systemScoreFromScore(mainDom)
         partScore = ci.partScoreFromSystemScore(scoreObj)
         self.stream = partScore
 
     def parseFile(self,
-                  filePath: t.Union[str, pathlib.Path],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: str|pathlib.Path,
+                  number: int|None = None,
+                  **keywords) -> None:
         '''
         Parse a Capella file
         '''
@@ -1359,22 +1394,27 @@ class ConverterCapella(SubConverter):
 
 # ------------------------------------------------------------------------------
 class ConverterMuseData(SubConverter):
-    '''Simple class wrapper for parsing MuseData.
+    '''
+    Simple class wrapper for parsing MuseData.
     '''
     registerFormats = ('musedata',)
     registerInputExtensions = ('md', 'musedata', 'zip')
 
-    def parseData(self, strData, number=None):  # pragma: no cover
-        '''Get musedata from a string representation.
-
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str|list[str],
+        number: int|None = None,
+    ) -> None:  # pragma: no cover
+        '''
+        Get musedata from a string representation.
         '''
         from music21 import musedata as musedataModule
         from music21.musedata import translate as musedataTranslate
 
-        if isinstance(strData, str):
-            strDataList = [strData]
+        if isinstance(dataString, str):
+            strDataList = [dataString]
         else:
-            strDataList = strData
+            strDataList = dataString
 
         mdw = musedataModule.MuseDataWork()
 
@@ -1384,9 +1424,9 @@ class ConverterMuseData(SubConverter):
         musedataTranslate.museDataWorkToStreamScore(mdw, self.stream)
 
     def parseFile(self,
-                  filePath: t.Union[str, pathlib.Path],
-                  number: t.Optional[int] = None,
-                  **keywords):
+                  filePath: str|pathlib.Path,
+                  number: int|None = None,
+                  **keywords) -> None:
         '''
         parse fp (a pathlib.Path()) and number
         '''
@@ -1413,7 +1453,7 @@ class ConverterMuseData(SubConverter):
                 # environLocal.printDebug(['partStr', len(partStr)])
                 mdw.addString(partStr)
         else:
-            if fp.is_dir:
+            if fp.is_dir():
                 mdd = musedataModule.MuseDataDirectory(fp)
                 fpList = mdd.getPaths()
             elif not common.isListLike(fp):
@@ -1440,38 +1480,36 @@ class ConverterMEI(SubConverter):
     # registerShowFormats = ('mei',)
     # registerOutputExtensions = ('mei',)
 
-    def parseData(self, dataString: str, number=None) -> 'music21.stream.Stream':
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         '''
         Convert a string with an MEI document into its corresponding music21 elements.
 
         * dataString: The string with XML to convert.
 
         * number: Unused in this class. Default is ``None``.
-
-        Returns the music21 objects corresponding to the MEI file.
         '''
         from music21 import mei
         if dataString.startswith('mei:'):
             dataString = dataString[4:]
 
-        self.stream = mei.MeiToM21Converter(dataString).run()
-
-        return self.stream
+        self.stream = t.cast(stream.Score, mei.MeiToM21Converter(dataString).run())
 
     def parseFile(
         self,
-        filePath: t.Union[str, pathlib.Path],
-        number: t.Optional[int] = None,
+        filePath: str|pathlib.Path,
+        number: int|None = None,
         **keywords,
-    ) -> 'music21.stream.Stream':
+    ) -> None:
         '''
         Convert a file with an MEI document into its corresponding music21 elements.
 
         * filePath: Full pathname to the file containing MEI data as a string or Path.
 
         * number: Unused in this class. Default is ``None``.
-
-        Returns the music21 objects corresponding to the MEI file.
         '''
         # In Python 3 we try the two most likely encodings to work. (UTF-16 is outputted from
         # "sibmei", the Sibelius-to-MEI exporter).
@@ -1484,9 +1522,7 @@ class ConverterMEI(SubConverter):
 
         self.parseData(dataStream, number)
 
-        return self.stream
-
-    def checkShowAbility(self, **keywords):
+    def checkShowAbility(self, **keywords) -> bool:
         '''
         MEI export is not yet implemented.
         '''
@@ -1495,13 +1531,27 @@ class ConverterMEI(SubConverter):
     # def launch(self, filePath, fmt=None, options='', app=None, key=None):
     #     raise NotImplementedError('MEI export is not yet implemented.')
 
-    def show(self, obj, fmt, app=None, subformats=None, **keywords):  # pragma: no cover
+    def show(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        app: str|None = None,
+        subformats: Sequence[str] = (),
+        **keywords
+    ) -> None:  # pragma: no cover
         raise NotImplementedError('MEI export is not yet implemented.')
 
-    # def getTemporaryFile(self, subformats=None):
+    # def getTemporaryFile(self, subformats=()):
     #     raise NotImplementedError('MEI export is not yet implemented.')
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
+    def write(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        subformats: Iterable[str] = (),
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
         raise NotImplementedError('MEI export is not yet implemented.')
 
     # def writeDataStream(self, fp, dataStr):
@@ -1543,7 +1593,7 @@ class Test(unittest.TestCase):
         it was exported from
         the "sibmei" plug-in for Sibelius).
         '''
-        from unittest import mock  # pylint: disable=no-name-in-module
+        from unittest import mock
         with mock.patch('music21.mei.MeiToM21Converter') as mockConv:
             testPath = common.getSourceFilePath() / 'mei' / 'test' / 'notes_in_utf16.mei'
             testConverter = ConverterMEI()
@@ -1554,36 +1604,12 @@ class Test(unittest.TestCase):
         '''
         For the sake of completeness, this is the same as testImportMei3() but with a UTF-8 file.
         '''
-        from unittest import mock  # pylint: disable=no-name-in-module
+        from unittest import mock
         with mock.patch('music21.mei.MeiToM21Converter') as mockConv:
             testPath = common.getSourceFilePath() / 'mei' / 'test' / 'notes_in_utf8.mei'
             testConverter = ConverterMEI()
             testConverter.parseFile(testPath)
             self.assertEqual(1, mockConv.call_count)
-
-    def testXMLtoPNG(self):
-        '''
-        Testing findNumberedPNGPath() with files of lengths
-        that create .png files with -1, -01, -001, and -0001 in the fp
-        '''
-        env = environment.Environment()
-        for ext_base in '1', '01', '001', '0001':
-            png_ext = '-' + ext_base + '.png'
-
-            tmp = env.getTempFile(suffix='.png', returnPathlib=False)
-            tmpNumbered = tmp.replace('.png', png_ext)
-            os.rename(tmp, tmpNumbered)
-            pngFp1 = ConverterMusicXML.findNumberedPNGPath(tmp)
-            self.assertEqual(str(pngFp1), tmpNumbered)
-            os.remove(tmpNumbered)
-
-        # Now with a very long path.
-        tmp = env.getTempFile(suffix='.png', returnPathlib=False)
-        tmpNumbered = tmp.replace('.png', '-0000001.png')
-        os.rename(tmp, tmpNumbered)
-        with self.assertRaises(SubConverterFileIOException):
-            ConverterMusicXML.findNumberedPNGPath(tmpNumbered)
-        os.remove(tmpNumbered)
 
     def testWriteMXL(self):
         from music21 import converter
@@ -1662,6 +1688,113 @@ class Test(unittest.TestCase):
             self.assertIn('<music21.braille.segment BrailleSegment>', f.read())
         os.remove(out)
 
+    def testWriteRomanText(self):
+        import textwrap
+        from io import StringIO
+        from music21 import converter
+
+        rntxt = textwrap.dedent('''
+            Time Signature: 3/4
+            m1 C: I
+        ''')
+        s = converter.parse(rntxt, format='romanText')
+        text_stream = StringIO()
+        s.write('romanText', text_stream)
+        self.assertTrue(text_stream.getvalue().endswith(rntxt))
+
+    def testParseCapellaString(self):
+        from music21 import converter
+        from music21.capella.fromCapellaXML import CapellaImporter
+        capellaPath = common.getSourceFilePath() / 'capella' / 'Nu_rue_mit_sorgen.capx'
+        capellaXML = CapellaImporter().readCapellaXMLFile(capellaPath)
+        s = converter.parseData(capellaXML, format='capella')
+        self.assertEqual(len(s.parts), 3)
+
+    def testWriteReturnsPath(self):
+        from music21 import converter
+        s = converter.parse('tinyNotation: 4/4 c1')
+        for fmt in ('text', 'textline', 'volpiano', 'midi', 'romantext'):
+            with self.subTest(fmt=fmt):
+                fp = s.write(fmt)
+                self.assertIsInstance(fp, pathlib.Path)
+                self.assertTrue(fp.exists())
+                fp.unlink()
+
+    def testWriteToFileLikeObjectRaises(self):
+        from io import BytesIO
+        from music21 import converter
+        s = converter.parse('tinyNotation: 4/4 c1')
+        for fmt, name in (('lilypond', 'LilyPond'), ('musicxml', 'MusicXML'), ('midi', 'MIDI')):
+            with self.subTest(fmt=fmt):
+                with self.assertRaisesRegex(SubConverterException, f'{name} cannot write'):
+                    s.write(fmt, fp=BytesIO())
+
+    def testClercqTemperleyDataNotOpenedAsFile(self):
+        import tempfile
+        from music21 import roman
+        from music21.romanText import clercqTemperley
+
+        with tempfile.TemporaryDirectory() as tempDir:
+            fp = pathlib.Path(tempDir, 'song.cttxt')
+            fp.write_text('S: [C] I | IV | V | I |', encoding='utf-8')
+            with self.assertRaises(clercqTemperley.CTSongException):
+                ConverterClercqTemperley().parseData(str(fp))
+
+            ctConverter = ConverterClercqTemperley()
+            ctConverter.parseFile(fp)
+            figures = [rn.figure for rn in ctConverter.stream[roman.RomanNumeral]]
+            self.assertEqual(figures, ['I', 'IV', 'V', 'I'])
+
+    def testNoteworthyFromData(self):
+        from music21 import converter
+        nwcText = ('!NoteWorthyComposer(2.0)\n|AddStaff|\n|Clef|Type:Treble\n'
+                   '|Note|Dur:4th|Pos:0\n')
+        s = converter.parse(nwcText, format='noteworthytext')
+        self.assertEqual([p.nameWithOctave for p in s.pitches], ['B4'])
+
+    def testNoteworthyBinaryFromData(self):
+        from music21 import converter
+        fp = common.getSourceFilePath() / 'noteworthy' / 'cuthbert_test1.nwc'
+        s = converter.parse(fp.read_bytes(), format='noteworthy')
+        self.assertEqual(len(s.parts), 4)
+
+    def testClercqTemperleyFilePathNotParsedAsData(self):
+        from music21.romanText import clercqTemperley
+
+        with self.assertRaises(clercqTemperley.CTSongException):
+            ConverterClercqTemperley().parseFile('S: [C] I | IV | V | I |')
+
+    def testLaunchWithoutShell(self):
+        from unittest import mock
+
+        fp = pathlib.Path('dir', 'a&b c.txt')
+        conv = ConverterText()
+        with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+              mock.patch.object(common, 'getPlatform', return_value='win'),
+              mock.patch('os.startfile', create=True) as mockStartfile,
+              mock.patch('subprocess.run') as mockSubprocessRun):
+            conv.launch(fp, fmt='text')
+        mockStartfile.assert_called_once_with(fp)
+        mockSubprocessRun.assert_not_called()
+
+        with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+              mock.patch.object(common, 'getPlatform', return_value='win'),
+              mock.patch('os.startfile', create=True, side_effect=OSError)):
+            with self.assertRaises(SubConverterException):
+                conv.launch(fp, fmt='text')
+
+        for platform, app, expected in (
+            ('win', 'viewer.exe', ('viewer.exe', str(fp))),
+            ('nix', 'viewer', ('viewer', str(fp))),
+            ('darwin', None, ('open', str(fp))),
+            ('darwin', 'Viewer', ('open', '-a', 'Viewer', str(fp))),
+        ):
+            with (mock.patch.object(environLocal, 'formatToApp', return_value=None),
+                  mock.patch.object(common, 'getPlatform', return_value=platform),
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                conv.launch(fp, fmt='text', app=app)
+            self.assertEqual(tuple(mockSubprocessRun.call_args.args[0]), expected)
+            self.assertFalse(mockSubprocessRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True
@@ -1711,8 +1844,6 @@ class TestExternal(unittest.TestCase):
 
 if __name__ == '__main__':
     import music21
-    # import sys
-    # sys.argv.append('SimpleTextShow')
     music21.mainTest(Test)
-    # run command below to test commands that open musescore, etc.
+    # run command below to test commands that open museScore, etc.
     # music21.mainTest(TestExternal)

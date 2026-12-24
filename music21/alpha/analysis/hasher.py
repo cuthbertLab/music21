@@ -1,21 +1,22 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         alpha/analysis/hasher.py
 # Purpose:      Hash musical notation
 #
 # Authors:      Emily Zhang
 #
-# Copyright:    Copyright © 2015 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2015 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
-
-import unittest
+from __future__ import annotations
 
 import collections
 import difflib
+import unittest
 
-from music21 import note, chord, key
+from music21 import chord
+from music21 import key
 from music21 import interval
+from music21 import note
 from music21 import stream
 
 
@@ -185,7 +186,6 @@ class Hasher:
         >>> r = note.Rest()
         >>> h._hashMIDIPitchName(r, thisChord=c)
         0
-
         '''
         if thisChord and self.hashChordsAsChords:
             return 1
@@ -416,16 +416,16 @@ class Hasher:
                 if self.hashChordsAsNotes:
                     for n in elt:
                         singleNoteHash = [self.hashingFunctions[hashProperty](n, thisChord=elt)
-                                            for hashProperty in self.tupleList]
+                                          for hashProperty in self.tupleList]
 
                         self.addHashToFinalHash(singleNoteHash, finalHash, n)
                 elif self.hashChordsAsChords:
                     singleNoteHash = [self.hashingFunctions[hashProperty](None, thisChord=elt)
-                                        for hashProperty in self.tupleList]
+                                      for hashProperty in self.tupleList]
                     self.addHashToFinalHash(singleNoteHash, finalHash, elt)
             else:
                 singleNoteHash = [self.hashingFunctions[hashProperty](elt)
-                                    for hashProperty in self.tupleList]
+                                  for hashProperty in self.tupleList]
                 self.addHashToFinalHash(singleNoteHash, finalHash, elt)
         # TODO: don't finalHash back and forth, return it in the smaller functions
         return finalHash
@@ -576,13 +576,16 @@ class NoteHash(tuple):
     >>> b
     2
     >>> nh.__class__
-    <... 'music21.alpha.analysis.hasher.NoteHash'>
+    <class 'music21.alpha.analysis.hasher.NoteHash'>
     '''
     def __new__(cls, tupEls):
-        return super(NoteHash, cls).__new__(cls, tuple(tupEls))
+        return super().__new__(cls, tuple(tupEls))
 
 
 class Test(unittest.TestCase):
+    def testCopyAndDeepcopy(self):
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def _approximatelyEqual(self, a, b, sig_fig=2):
         '''
@@ -677,7 +680,7 @@ class Test(unittest.TestCase):
         note2 = note.Note('G4')
         cMinor = chord.Chord(['C4', 'G4'])
         note1.duration.quarterLength = 1.783
-        note2.duration.quarterLength = 2 / 3
+        note2.duration.quarterLength = 2/3
         cMinor.duration.type = 'half'
         s3.append(note1)
         s3.append(note2)
@@ -685,8 +688,8 @@ class Test(unittest.TestCase):
         h = Hasher()
         h.roundDurationAndOffset = False
         CNoteHash = collections.namedtuple('NoteHash', ['Pitch', 'Duration', 'Offset'])
-        hashes_plain_numbers = [(60, 1.783, 0.0), (67, 2 / 3, 1.783), (60, 2.0, 1.783 + 2 / 3),
-                                (67, 2.0, 1.783 + 2 / 3)]
+        hashes_plain_numbers = [(60, 1.783, 0.0), (67, 2/3, 1.783), (60, 2.0, 1.783 + 2/3),
+                                (67, 2.0, 1.783 + 2/3)]
         hashes_in_format = [CNoteHash(Pitch=x, Duration=z, Offset=a)
                             for (x, z, a) in hashes_plain_numbers]
         h3 = h.hashStream(s3)
@@ -704,7 +707,7 @@ class Test(unittest.TestCase):
         note2 = note.Note('G4')
         cMinor = chord.Chord(['C4', 'G4'])
         note1.duration.quarterLength = 1.783
-        note2.duration.quarterLength = 2 / 3
+        note2.duration.quarterLength = 2/3
         cMinor.duration.type = 'half'
         s3.append(note1)
         s3.append(note2)
@@ -787,7 +790,6 @@ class TestExternal(unittest.TestCase):
     #     s2 = corpus.parse('schoenberg', 2).parts[0]
     #     # hashes2 = h.hashStream(s2.recurse())
     #     s3 = corpus.parse('bwv66.6').parts[0]
-    #     # print(type(s3.recurse()))
     #     hashes3 = h.hashStream(s3)
     #     # s4 = corpus.parse('bwv66.6').parts[0].transpose('M2')
     #     # s4 = s5.parts[0].transpose('M2')

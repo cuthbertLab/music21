@@ -9,26 +9,116 @@ on:
         branches:
         - '*'
 
+permissions:
+    contents: read
+
+env:
+    # We run coverage on a middle supported Python so that failures on newest and
+    # oldest versions return first.
+    # 3.14+ is much faster: coverage uses sys.monitoring there by default.
+    PY_VERSION_WITH_COVERAGE: '3.14'
+
 jobs:
     run_tests:
         runs-on: ubuntu-latest
         strategy:
             matrix:
-                python-version: [3.8, 3.9, "3.10"]
+                python-version: [3.12, 3.13, 3.14, 3.15]
         steps:
-        - uses: actions/setup-python@v2
+        - uses: actions/checkout@v7
+        - uses: actions/setup-python@v7
           with:
               python-version: ${{ matrix.python-version }}
-        - uses: actions/checkout@v2
+        - name: Install uv
+          uses: astral-sh/setup-uv@v7
+          with:
+              enable-cache: true
+              cache-dependency-glob: |
+                  pyproject.toml
+        - name: Install dependencies
+          run: |
+              uv sync
         - name: Install Ubuntu dependencies
           run: ./.github/scripts/install_ubuntu_deps.sh
         - name: Setup Lilypond
-          run: python -c 'from music21 import environment; environment.UserSettings()["lilypondPath"] = "/home/runner/bin/lilypond"'
+          run: uv run python -c 'from music21 import environment; environment.UserSettings()["lilypondPath"] = "/home/runner/bin/lilypond"'
         - name: Run Main Test script
-          run: python -c 'from music21.test.testSingleCoreAll import ciMain as ci; ci()'
+          if: ${{ matrix.python-version != env.PY_VERSION_WITH_COVERAGE }}
+          run: uv run python -c 'from music21.test.singleCoreAll import ciMain as ci; ci()'
+        - name: Run Main Test script with coverage
+          if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
+          run: uv run coverage run -m music21.test.singleCoreAll ci
         - name: Coveralls
-          if: ${{ matrix.python-version == '3.8' }}
+          if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
           env:
               GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               COVERALLS_SERVICE_NAME: github
-          run: coveralls
+          run: uv run coveralls
+
+    lint:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                  python-version: '3.14'
+            - name: Install uv
+              uses: astral-sh/setup-uv@v7
+              with:
+                  enable-cache: true
+                  save-cache: false
+                  cache-dependency-glob: |
+                      pyproject.toml
+            - name: Install dependencies
+              run: |
+                  uv sync
+            - name: Lint with pylint
+              run: |
+                  uv run pylint -j0 music21
+                  uv run pylint -j0 documentation
+
+    ruff:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                  python-version: '3.14'
+            - name: Install uv
+              uses: astral-sh/setup-uv@v7
+              with:
+                  enable-cache: true
+                  save-cache: false
+                  cache-dependency-glob: |
+                      pyproject.toml
+            - name: Install dependencies
+              run: |
+                  uv sync
+            - name: Code-style etc. with Ruff
+              run: |
+                  uv run ruff check music21
+                  uv run ruff check documentation
+
+    mypy:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                  python-version: '3.14'
+            - name: Install uv
+              uses: astral-sh/setup-uv@v7
+              with:
+                  enable-cache: true
+                  save-cache: false
+                  cache-dependency-glob: |
+                      pyproject.toml
+            - name: Install dependencies
+              run: |
+                  uv sync
+            - name: Type-check all modules with mypy
+              run: |
+                  uv run mypy music21

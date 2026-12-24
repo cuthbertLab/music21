@@ -1,11 +1,10 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         segment.py
 # Purpose:      Division of stream.Part into segments for individual handling
 # Authors:      Jose Cabal-Ugaz
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2012-22 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2012-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -14,22 +13,24 @@ Inner classes and functions for transcribing musical segments into braille.
 This module was made in consultation with the manual "Introduction to Braille
 Music Transcription, Second Edition" by Mary Turner De Garmo, 2005. It is
 available from the Library of Congress
-`here <https://www.loc.gov/nls/braille-audio-reading-materials/music-materials/>`_,
+`here <https://www.loc.gov/nls/services-and-resources/music-service-and-materials/>`_,
 and will henceforth be referred to as BMTM.
 '''
-import collections
+from __future__ import annotations
+
+from collections import deque, namedtuple
 import copy
 import enum
-import unittest
 import typing as t
+import unittest
 
 from music21 import bar
 from music21 import base
 from music21 import chord
 from music21 import clef
 from music21 import dynamics
-from music21 import exceptions21
 from music21 import environment
+from music21 import exceptions21
 from music21 import expressions
 from music21 import key
 from music21 import layout
@@ -85,7 +86,7 @@ CSO_MMARK = 4
 CSO_VOICE = 10
 
 # (music21Object, affinity code, Braille classSortOrder)
-affinityCodes: t.List[t.Tuple[t.Type[base.Music21Object], Affinity, int]] = [
+affinityCodes: list[tuple[type[base.Music21Object], Affinity, int]] = [
     (note.Note, Affinity.NOTEGROUP, CSO_NOTE),
     (note.Rest, Affinity.NOTEGROUP, CSO_REST),
     (chord.Chord, Affinity.NOTEGROUP, CSO_CHORD),
@@ -99,7 +100,7 @@ affinityCodes: t.List[t.Tuple[t.Type[base.Music21Object], Affinity, int]] = [
     (stream.Voice, Affinity.INACCORD, CSO_VOICE),
 ]
 
-affinityNames: t.Dict[Affinity, str] = {
+affinityNames: dict[Affinity, str] = {
     Affinity.SIGNATURE: 'Signature Grouping',
     Affinity.TTEXT: 'Tempo Text Grouping',
     Affinity.MMARK: 'Metronome Mark Grouping',
@@ -110,7 +111,7 @@ affinityNames: t.Dict[Affinity, str] = {
     Affinity.SPLIT2_NOTEGROUP: 'Split Note Grouping B',
 }
 
-excludeFromBrailleElements: t.List[t.Type[base.Music21Object]] = [
+excludeFromBrailleElements: list[type[base.Music21Object]] = [
     spanner.Slur,
     layout.SystemLayout,
     layout.PageLayout,
@@ -118,8 +119,8 @@ excludeFromBrailleElements: t.List[t.Type[base.Music21Object]] = [
 ]
 
 class GroupingGlobals(t.TypedDict):
-    keySignature: t.Optional[key.KeySignature]
-    timeSignature: t.Optional[meter.TimeSignature]
+    keySignature: key.KeySignature|None
+    timeSignature: meter.TimeSignature|None
 
 
 GROUPING_GLOBALS: GroupingGlobals = {
@@ -143,17 +144,60 @@ SEGMENT_MAXNOTESFORSHORTSLUR = 4
 
 MAX_ELEMENTS_IN_SEGMENT = 48  # 8 measures of 6 notes, etc. each
 
-_ThreeDigitNumber = collections.namedtuple('_ThreeDigitNumber', ['hundreds', 'tens', 'ones'])
+_ThreeDigitNumber = namedtuple('_ThreeDigitNumber', ['hundreds', 'tens', 'ones'])
 
-SegmentKey = collections.namedtuple('SegmentKey',
-                                    ['measure', 'ordinal', 'affinity', 'hand'])
-SegmentKey.__new__.__defaults__ = (0, 0, None, None)
+class SegmentKey(t.NamedTuple):
+    measure: int = 0
+    ordinal: int = 0
+    affinity: Affinity|None = None
+    hand: str|None = None
 
 
 # ------------------------------------------------------------------------------
 
 class BrailleElementGrouping(ProtoM21Object):
-    _DOC_ATTR: t.Dict[str, str] = {
+    '''
+    A BrailleElementGrouping mimics a list of objects which should be displayed
+    without a space in braille.
+
+    >>> from music21.braille import segment
+    >>> bg = segment.BrailleElementGrouping()
+    >>> bg.append(note.Note('C4'))
+    >>> bg.append(note.Note('D4'))
+    >>> bg.append(note.Rest())
+    >>> bg.append(note.Note('F4'))
+    >>> bg
+    <music21.braille.segment.BrailleElementGrouping [<music21.note.Note C>,
+        <music21.note.Note D>, <music21.note.Rest quarter>, <music21.note.Note F>]>
+    >>> print(bg)
+    <music21.note.Note C>
+    <music21.note.Note D>
+    <music21.note.Rest quarter>
+    <music21.note.Note F>
+
+    These are the defaults, and they are shared across all objects.
+
+    >>> bg.keySignature
+    <music21.key.KeySignature of no sharps or flats>
+    >>> bg.timeSignature
+    <music21.meter.TimeSignature 4/4>
+
+    >>> bg.descendingChords
+    True
+
+    >>> bg.showClefSigns
+    False
+
+    >>> bg.upperFirstInNoteFingering
+    True
+
+    >>> bg.withHyphen
+    False
+
+    >>> bg.numRepeats
+    0
+    '''
+    _DOC_ATTR: dict[str, str] = {
         'keySignature': 'The last :class:`~music21.key.KeySignature` preceding the grouping.',
         'timeSignature': 'The last :class:`~music21.meter.TimeSignature` preceding the grouping.',
         'descendingChords': '''True if a :class:`~music21.chord.Chord` should be spelled
@@ -167,50 +211,8 @@ class BrailleElementGrouping(ProtoM21Object):
         'withHyphen': 'If True, this grouping will end with a music hyphen.',
         'numRepeats': 'The number of times this grouping is repeated.'
     }
-    def __init__(self, *args):
-        '''
-        A BrailleElementGrouping is a superclass of list of objects which should be displayed
-        without a space in braille.
-
-        >>> from music21.braille import segment
-        >>> bg = segment.BrailleElementGrouping()
-        >>> bg.append(note.Note('C4'))
-        >>> bg.append(note.Note('D4'))
-        >>> bg.append(note.Rest())
-        >>> bg.append(note.Note('F4'))
-        >>> bg
-        <music21.braille.segment.BrailleElementGrouping [<music21.note.Note C>,
-            <music21.note.Note D>, <music21.note.Rest quarter>, <music21.note.Note F>]>
-        >>> print(bg)
-        <music21.note.Note C>
-        <music21.note.Note D>
-        <music21.note.Rest quarter>
-        <music21.note.Note F>
-
-        These are the defaults, and they are shared across all objects...
-
-        >>> bg.keySignature
-        <music21.key.KeySignature of no sharps or flats>
-        >>> bg.timeSignature
-        <music21.meter.TimeSignature 4/4>
-
-        >>> bg.descendingChords
-        True
-
-        >>> bg.showClefSigns
-        False
-
-        >>> bg.upperFirstInNoteFingering
-        True
-
-        >>> bg.withHyphen
-        False
-
-        >>> bg.numRepeats
-        0
-        '''
-        super().__init__()
-        self.internalList = list(*args)
+    def __init__(self, *listElements):
+        self.internalList = list(*listElements)
         setGroupingGlobals()
 
         self.keySignature = GROUPING_GLOBALS['keySignature']
@@ -220,6 +222,9 @@ class BrailleElementGrouping(ProtoM21Object):
         self.upperFirstInNoteFingering = True
         self.withHyphen = False
         self.numRepeats = 0
+
+    def __iter__(self):
+        return iter(self.internalList)
 
     def __getitem__(self, item):
         return self.internalList[item]
@@ -235,7 +240,7 @@ class BrailleElementGrouping(ProtoM21Object):
             raise AttributeError('internalList not defined yet')
         return getattr(self.internalList, attr)
 
-    def __str__(self):
+    def __str__(self) -> str:
         '''
         Return a unicode braille representation
         of each object in the BrailleElementGrouping.
@@ -270,7 +275,7 @@ class BrailleElementGrouping(ProtoM21Object):
 
 
 class BrailleSegment(text.BrailleText):
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'cancelOutgoingKeySig': '''If True, the previous key signature should be
                  cancelled immediately before a new key signature is encountered.''',
         'dummyRestLength': '''For a given positive integer n, adds n "dummy rests"
@@ -317,7 +322,6 @@ class BrailleSegment(text.BrailleText):
         >>> brailleSeg.showFirstMeasureNumber
         True
 
-
         Possible showHand values are None, 'right', 'left':
 
         >>> brailleSeg.showHand is None
@@ -355,12 +359,12 @@ class BrailleSegment(text.BrailleText):
         ---end segment---
         '''
         super().__init__(lineLength=lineLength)
-        self._groupingDict: t.Dict[SegmentKey, BrailleElementGrouping] = {}
+        self._groupingDict: dict[SegmentKey, BrailleElementGrouping] = {}
 
-        self.groupingKeysToProcess: t.List[SegmentKey] = []
-        self.currentGroupingKey: t.Optional[SegmentKey] = None
-        self.previousGroupingKey: t.Optional[SegmentKey] = None
-        self.lastNote = None
+        self.groupingKeysToProcess: deque[SegmentKey] = deque()
+        self.currentGroupingKey: SegmentKey|None = None
+        self.previousGroupingKey: SegmentKey|None = None
+        self.lastNote: note.Note|None = None
 
         self.showClefSigns: bool = False
         self.upperFirstInNoteFingering: bool = True
@@ -424,18 +428,22 @@ class BrailleSegment(text.BrailleText):
                     continue
             except TypeError:
                 pass
-            allKeys.append('Measure {0}, {1} {2}:\n'.format(itemKey.measure,
-                                                             affinityNames[itemKey.affinity],
-                                                             itemKey.ordinal + 1))
+            allKeys.append(
+                f'Measure {itemKey.measure}, '
+                f'{affinityNames[itemKey.affinity]} '
+                f'{itemKey.ordinal + 1}:\n'
+            )
             gStr = str(grouping)
             allGroupings.append(gStr)
             prevKey = itemKey
-        allElementGroupings = '\n'.join([''.join([k, g, '\n==='])
-                                          for (k, g) in list(zip(allKeys, allGroupings))])
+        allElementGroupings = '\n'.join(
+            f'{k}{g}\n==='
+            for k, g in zip(allKeys, allGroupings)
+        )
         out = '\n'.join(['---begin segment---',
-                          name,
-                          allElementGroupings,
-                          '---end segment---'])
+                         name,
+                         allElementGroupings,
+                         '---end segment---'])
         return out
 
     def transcribe(self):
@@ -449,7 +457,7 @@ class BrailleSegment(text.BrailleText):
 
         Returns brailleText
         '''
-        self.groupingKeysToProcess = list(sorted(self.keys()))
+        self.groupingKeysToProcess = deque(sorted(self.keys()))
 
         if self.showHeading:
             self.extractHeading()  # Heading
@@ -462,7 +470,7 @@ class BrailleSegment(text.BrailleText):
 
         self.previousGroupingKey = None
         while self.groupingKeysToProcess:
-            self.currentGroupingKey = self.groupingKeysToProcess.pop(0)
+            self.currentGroupingKey = self.groupingKeysToProcess.popleft()
 
             cgkAffinityGroup = self.currentGroupingKey.affinity
 
@@ -533,7 +541,7 @@ class BrailleSegment(text.BrailleText):
         >>> print(seg.brailleText)
         ⠼⠙⠄
         '''
-        gkp = self.groupingKeysToProcess or sorted(self.keys())
+        gkp = self.groupingKeysToProcess or deque(sorted(self.keys()))
         firstSegmentKey = gkp[0]
         initMeasureNumber = firstSegmentKey.measure
         brailleNumber = basic.numberToBraille(initMeasureNumber)
@@ -552,17 +560,17 @@ class BrailleSegment(text.BrailleText):
         timeSignature = None
         tempoText = None
         metronomeMark = None
-        # find the first keySignature and timeSignature...
+        # find the first keySignature and timeSignature
 
-        groupingKeysToProcess = self.groupingKeysToProcess or sorted(self.keys())
+        groupingKeysToProcess = self.groupingKeysToProcess or deque(sorted(self.keys()))
 
         while groupingKeysToProcess:
             if groupingKeysToProcess[0].affinity > Affinity.MMARK:
                 break
-            cgk = groupingKeysToProcess.pop(0)  # cgk = currentGroupingKey
+            cgk = groupingKeysToProcess.popleft()  # cgk = currentGroupingKey
 
             cgkAffinityGroup = cgk.affinity
-            currentBrailleGrouping = self._groupingDict.get(cgk)  # currentGrouping...
+            currentBrailleGrouping = self._groupingDict.get(cgk)  # currentGrouping
 
             if cgkAffinityGroup == Affinity.SIGNATURE:
                 if len(currentBrailleGrouping) >= 2:
@@ -590,9 +598,11 @@ class BrailleSegment(text.BrailleText):
             self.addHeading(brailleHeading)
 
 
-    def extractInaccordGrouping(self):
-        inaccords = self._groupingDict.get(self.currentGroupingKey)
-        last_clef: t.Optional[clef.Clef] = None
+    def extractInaccordGrouping(self) -> None:
+        if self.currentGroupingKey is None:
+            raise ValueError('currentGroupingKey must not be None to call extractInaccordGrouping')
+        inaccords = self._groupingDict[self.currentGroupingKey]
+        last_clef: clef.Clef|None = None
         seen_voice: bool = False
         for music21VoiceOrClef in inaccords:
             if isinstance(music21VoiceOrClef, clef.Clef):
@@ -624,7 +634,7 @@ class BrailleSegment(text.BrailleText):
         longExprInBraille = basic.textExpressionToBraille(longTextExpression)
         self.addLongExpression(longExprInBraille)
 
-    def showLeadingOctaveFromNoteGrouping(self, noteGrouping):
+    def showLeadingOctaveFromNoteGrouping(self, noteGrouping: BrailleElementGrouping):
         '''
         Given a noteGrouping, should we show the octave symbol?
 
@@ -672,7 +682,6 @@ class BrailleSegment(text.BrailleText):
         >>> bs1.showLeadingOctaveFromNoteGrouping(beg2)
         False
 
-
         We also show octaves if for some reason two noteGroups in the same measure have
         different BrailleElementGroupings keyed to consecutive ordinals.  The code simulates
         that situation.
@@ -688,7 +697,6 @@ class BrailleSegment(text.BrailleText):
         True
         >>> bs1.showLeadingOctaveFromNoteGrouping(beg1)
         True
-
         '''
         currentKey = self.currentGroupingKey
         previousKey = self.previousGroupingKey
@@ -717,7 +725,7 @@ class BrailleSegment(text.BrailleText):
                 firstNote = allNotes[0]
                 showLeadingOctave = basic.showOctaveWithNote(self.lastNote, firstNote)
             # noinspection PyAttributeOutsideInit
-            self.lastNote = allNotes[-1]  # probably should not be here...
+            self.lastNote = allNotes[-1]  # probably should not be here
 
         return showLeadingOctave
 
@@ -793,12 +801,14 @@ class BrailleSegment(text.BrailleText):
 
         return (brailleNoteGroupingA, brailleNoteGroupingB)
 
-    def extractNoteGrouping(self):
+    def extractNoteGrouping(self) -> None:
         '''
         Fundamentally important method that adds a noteGrouping to the braille line.
         '''
         transcriber = ngMod.NoteGroupingTranscriber()
-        noteGrouping = self._groupingDict.get(self.currentGroupingKey)
+        if self.currentGroupingKey is None:
+            raise ValueError('currentGroupingKey must not be None to call extractNoteGrouping')
+        noteGrouping = self._groupingDict[self.currentGroupingKey]
 
         showLeadingOctave = self.showLeadingOctaveFromNoteGrouping(noteGrouping)
         transcriber.showLeadingOctave = showLeadingOctave
@@ -816,8 +826,8 @@ class BrailleSegment(text.BrailleText):
                 # hence -- let us split this noteGrouping into two noteGroupings.
                 try:
                     bngA, bngB = self.splitNoteGroupingAndTranscribe(noteGrouping,
-                                                                 showLeadingOctave,
-                                                                 addSpace)
+                                                                     showLeadingOctave,
+                                                                     addSpace)
                     self.currentLine.append(bngA, addSpace=addSpace)
                     self.addToNewLine(bngB)
                 except BrailleSegmentException:
@@ -909,11 +919,11 @@ class BrailleSegment(text.BrailleText):
 
     def extractTempoTextGrouping(self):
         '''
-        extracts a tempo text and processes it...
+        Extracts a tempo text and processes it.
         '''
-        self.groupingKeysToProcess.insert(0, self.currentGroupingKey)
+        self.groupingKeysToProcess.appendleft(self.currentGroupingKey)
         if self.previousGroupingKey.affinity == Affinity.SIGNATURE:
-            self.groupingKeysToProcess.insert(0, self.previousGroupingKey)
+            self.groupingKeysToProcess.appendleft(self.previousGroupingKey)
         self.extractHeading()
         self.extractMeasureNumber()
 
@@ -993,9 +1003,11 @@ class BrailleSegment(text.BrailleText):
                         currentKeySig = brailleElement
             elif groupingKey.affinity in (Affinity.INACCORD, Affinity.NOTEGROUP):
                 if isinstance(groupingList[0], clef.Clef):
-                    if isinstance(groupingList[0], (clef.TrebleClef, clef.AltoClef)):
+                    if isinstance(groupingList[0], (clef.TrebleClef, clef.Treble8vbClef,
+                                                    clef.Treble8vaClef, clef.AltoClef)):
                         self.descendingChords = True
-                    elif isinstance(groupingList[0], (clef.BassClef, clef.TenorClef)):
+                    elif isinstance(groupingList[0], (clef.BassClef, clef.Bass8vbClef,
+                                                      clef.Bass8vaClef, clef.TenorClef)):
                         self.descendingChords = False
 
                 # make a whole rest no matter the length of the rest if only one note.
@@ -1051,7 +1063,7 @@ class BrailleSegment(text.BrailleText):
             if numSequential < 3:
                 return
             # else:
-            # double the articulation on the first note and remove from the next...
+            # double the articulation on the first note and remove from the next
             music21NoteStart.articulations.append(artic)
             for noteIndexContinue in range(noteIndexStart + 1,
                                            noteIndexStart + numSequential):
@@ -1062,8 +1074,8 @@ class BrailleSegment(text.BrailleText):
 
         newSegment = self.consolidate()
         noteGroupings = [newSegment[gpKey]
-                             for gpKey in newSegment.keys()
-                                if gpKey.affinity == Affinity.NOTEGROUP]
+                         for gpKey in newSegment.keys()
+                         if gpKey.affinity == Affinity.NOTEGROUP]
         for noteGrouping in noteGroupings:
             allNotes_outer = [n for n in noteGrouping if isinstance(n, note.Note)]
             for noteIndexStart_outer in range(len(allNotes_outer)):
@@ -1091,8 +1103,8 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
     def __init__(self, lineLength: int = 40):
         BrailleSegment.__init__(self, lineLength=lineLength)
         text.BrailleKeyboard.__init__(self, lineLength=lineLength)
-        self.allKeyPairs: t.List[t.Tuple[t.Optional[SegmentKey],
-                                     t.Optional[SegmentKey]]] = []
+        self.allKeyPairs: deque[tuple[SegmentKey|None,
+                                      SegmentKey|None]] = deque()
         self.previousGroupingPair = None
         self.currentGroupingPair = None
 
@@ -1105,22 +1117,30 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
         allPairs = []
         for (rightKey, leftKey) in self.yieldCombinedGroupingKeys():
             if rightKey is not None:
-                rightHeading = 'Measure {0} Right, {1} {2}:\n'.format(
-                    rightKey.measure, affinityNames[rightKey.affinity], rightKey.ordinal + 1)
+                rightHeading = (
+                    f'Measure {rightKey.measure} Right, '
+                    f'{affinityNames[rightKey.affinity]} '
+                    f'{rightKey.ordinal + 1}:\n'
+                )
                 rightContents = str(self._groupingDict.get(rightKey))
                 rightFull = ''.join([rightHeading, rightContents])
             else:
                 rightFull = ''
             if leftKey is not None:
-                leftHeading = '\nMeasure {0} Left, {1} {2}:\n'.format(
-                    leftKey.measure, affinityNames[leftKey.affinity], leftKey.ordinal + 1)
+                leftHeading = (
+                    f'\nMeasure {leftKey.measure} Left, '
+                    f'{affinityNames[leftKey.affinity]} '
+                    f'{leftKey.ordinal + 1}:\n'
+                )
                 leftContents = str(self._groupingDict.get(leftKey))
                 leftFull = ''.join([leftHeading, leftContents])
             else:
                 leftFull = ''
             allPairs.append('\n'.join([rightFull, leftFull, '====\n']))
-        out = '\n'.join(['---begin grand segment---', name, ''.join(allPairs),
-                           '---end grand segment---'])
+        out = '\n'.join(['---begin grand segment---',
+                         name,
+                         ''.join(allPairs),
+                         '---end grand segment---'])
         return out
 
     def yieldCombinedGroupingKeys(self):
@@ -1189,6 +1209,8 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
                         storedRight = thisKey
                     storedLeft = None
                 else:
+                    if storedRight is not None:
+                        yield (storedRight, None)
                     storedRight = thisKey
             elif thisKey.hand == 'left':
                 if storedRight is not None:
@@ -1202,6 +1224,8 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
                         storedLeft = thisKey
                     storedRight = None
                 else:
+                    if storedLeft is not None:
+                        yield (None, storedLeft)
                     storedLeft = thisKey
 
         if storedRight:
@@ -1231,13 +1255,14 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
     #                     gkLeft = gkRight._replace(affinity=gkRight.affinity - 1)
     #                 try:
     #                     groupingKeysLeft.remove(gkLeft)
-    #                 except ValueError:
+    #                 except ValueError as ve:
     #                     raise BrailleSegmentException(
-    #                         'Misaligned braille groupings: ' +
-    #                         'groupingKeyLeft was %s' % gkLeft +
-    #                         'groupingKeyRight was %s' % gkRight +
-    #                         'rightSegment was %s, leftSegment was %s' %
-    #                                    (rightSegment, leftSegment))
+    #                         'Misaligned braille groupings: '
+    #                         f'groupingKeyLeft was {gkLeft} '
+    #                         f'groupingKeyRight was {gkRight} '
+    #                         f'rightSegment was {rightSegment}, '
+    #                         f'leftSegment was {leftSegment}'
+    #                     ) from ve
     #
     #                 try:
     #                     combinedGroupingTuple = (gkRight, gkLeft)
@@ -1259,7 +1284,7 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
         '''
         Returns the BrailleText from the combined grouping keys
         '''
-        self.allKeyPairs = list(self.yieldCombinedGroupingKeys())
+        self.allKeyPairs = deque(self.yieldCombinedGroupingKeys())
         lastPair = self.allKeyPairs[-1]
         highestMeasure = lastPair[0].measure if lastPair[0] else lastPair[1].measure
         self.highestMeasureNumberLength = len(str(highestMeasure))
@@ -1268,7 +1293,7 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
         self.currentGroupingPair = None
         while self.allKeyPairs:
             self.previousGroupingPair = self.currentGroupingPair
-            self.currentGroupingPair = self.allKeyPairs.pop(0)
+            self.currentGroupingPair = self.allKeyPairs.popleft()
             (rightKey, leftKey) = self.currentGroupingPair
 
             if ((rightKey is not None and rightKey.affinity >= Affinity.INACCORD)
@@ -1294,28 +1319,19 @@ class BrailleGrandSegment(BrailleSegment, text.BrailleKeyboard):
         tempoText = None
         metronomeMark = None
 
-        while True:
+        while self.allKeyPairs:
             (rightKey, leftKey) = self.allKeyPairs[0]
-            useKey = rightKey
-            try:
-                useElement = self._groupingDict.get(rightKey)
-            except KeyError as ke:
-                if ke.args[0] == 'None':
-                    useElement = self._groupingDict.get(leftKey)
-                    useKey = leftKey
-                else:
-                    raise ke
+            useKey = rightKey if rightKey is not None else leftKey
+            useElement = self._groupingDict.get(useKey)
             if useKey.affinity > Affinity.MMARK:
                 break
-            self.allKeyPairs.pop(0)
+            self.allKeyPairs.popleft()
             if useKey.affinity == Affinity.SIGNATURE:
-                try:
-                    keySignature, timeSignature = useElement[0], useElement[1]
-                except IndexError:
-                    if isinstance(useElement, key.KeySignature):
-                        keySignature = useElement[0]
-                    else:
-                        timeSignature = useElement[0]
+                for el in useElement:
+                    if keySignature is None and isinstance(el, key.KeySignature):
+                        keySignature = el
+                    elif timeSignature is None and isinstance(el, meter.TimeSignature):
+                        timeSignature = el
             elif useKey.affinity == Affinity.TTEXT:
                 tempoText = useElement[0]
             elif useKey.affinity == Affinity.MMARK:
@@ -1402,7 +1418,7 @@ def findSegments(music21Part,
                  showFirstMeasureNumber=True,
                  showHand=None,
                  showHeading=True,
-                 showLongSlursAndTiesTogether: t.Optional[bool] = None,
+                 showLongSlursAndTiesTogether: bool|None = None,
                  showShortSlursAndTiesTogether=False,
                  slurLongPhraseWithBrackets=True,
                  suppressOctaveMarks=False,
@@ -1480,7 +1496,6 @@ def findSegments(music21Part,
     music hyphen ⠐
     ===
     ---end segment---
-
 
     Second segment
 
@@ -1578,7 +1593,7 @@ def prepareSlurredNotes(music21Part,
                         *,
                         slurLongPhraseWithBrackets=True,
                         showShortSlursAndTiesTogether=False,
-                        showLongSlursAndTiesTogether: t.Optional[bool] = None,
+                        showLongSlursAndTiesTogether: bool|None = None,
                         ):
     '''
     Takes in a :class:`~music21.stream.Part` and three keywords:
@@ -1593,7 +1608,6 @@ def prepareSlurredNotes(music21Part,
     a distinction between short and long phrases. In a short phrase, a
     slur covers up to four notes. A short slur symbol should follow each
     note except the last.
-
 
     >>> import copy
     >>> from music21.braille import segment
@@ -1616,13 +1630,11 @@ def prepareSlurredNotes(music21Part,
     >>> shortA.recurse().notes[1].shortSlur
     True
 
-
     In a long phrase, a slur covers more than four notes. There are two
     options for slurring long phrases. The first is by using the bracket
     slur. By default, slurLongPhraseWithBrackets is True. The opening
     bracket sign is put before the first note, and the closing bracket
     sign is put before the last note.
-
 
     >>> long = converter.parse('tinynotation: 3/4 c8 d e f g a')
     >>> s2 = spanner.Slur(long[note.Note].first(), long[note.Note].last())
@@ -1646,7 +1658,6 @@ def prepareSlurredNotes(music21Part,
     >>> longA[note.Note].last().endLongBracketSlur
     True
 
-
     The other way is by using the double slur, setting `slurLongPhraseWithBrackets`
     to False. The opening sign of the double slur is put after the first note
     (i.e. before the second note) and the closing sign is put before the last
@@ -1655,7 +1666,6 @@ def prepareSlurredNotes(music21Part,
     If a value is not supplied for `showLongSlursAndTiesTogether`, it will take the
     value set for `slurLongPhraseWithBrackets`, which defaults True.
 
-
     >>> longB = copy.deepcopy(long)
     >>> segment.prepareSlurredNotes(longB, slurLongPhraseWithBrackets=False)
     >>> longB.recurse().notes[1].beginLongDoubleSlur
@@ -1663,17 +1673,14 @@ def prepareSlurredNotes(music21Part,
     >>> longB.recurse().notes[-2].endLongDoubleSlur
     True
 
-
     In the event that slurs and ties are shown together in print, the slur is
     redundant. Examples are shown for slurring a short phrase; the process is
     identical for slurring a long phrase.
-
 
     Below, a tie has been added between the first two notes of the short phrase
     defined above. If showShortSlursAndTiesTogether is set to its default value of
     False, then the slur on either side of the phrase is reduced by the amount that
     ties are present, as shown below.
-
 
     >>> short.recurse().notes[0].tie = tie.Tie('start')
     >>> shortB = copy.deepcopy(short)
@@ -1685,7 +1692,6 @@ def prepareSlurredNotes(music21Part,
     <music21.tie.Tie start>
     >>> shortB.recurse().notes[1].shortSlur
     True
-
 
     If showShortSlursAndTiesTogether is set to True, then the slurs and ties are
     shown together (i.e. the note has both a shortSlur and a tie).
@@ -1979,7 +1985,9 @@ def getRawSegments(music21Part,
     return allSegments
 
 
-def extractBrailleElements(music21MeasureOrVoice: t.Union[stream.Measure, stream.Voice]):
+def extractBrailleElements(
+    music21MeasureOrVoice: stream.Measure|stream.Voice
+) -> BrailleElementGrouping:
     '''
     Takes in a :class:`~music21.stream.Measure` or :class:`~music21.stream.Voice`
     and returns a :class:`~music21.braille.segment.BrailleElementGrouping` of correctly ordered
@@ -2005,7 +2013,6 @@ def extractBrailleElements(music21MeasureOrVoice: t.Union[stream.Measure, stream
     {2.0} <music21.spanner.Slur <music21.note.Note C><music21.note.Note D>>
     {2.0} <music21.bar.Barline type=final>
 
-
     Spanners are dealt with in :func:`~music21.braille.segment.prepareSlurredNotes`,
     so they are not returned by this function, as seen below.
 
@@ -2023,7 +2030,7 @@ def extractBrailleElements(music21MeasureOrVoice: t.Union[stream.Measure, stream
     <music21.bar.Barline type=final>
     '''
     allElements = BrailleElementGrouping()
-    last_clef: t.Optional[clef.Clef] = None
+    last_clef: clef.Clef|None = None
     for music21Object in music21MeasureOrVoice:
         # Hold the clef in memory in case the next object is a voice
         if isinstance(music21Object, clef.Clef):
@@ -2051,7 +2058,7 @@ def extractBrailleElements(music21MeasureOrVoice: t.Union[stream.Measure, stream
         except BrailleSegmentException as notSupportedException:  # pragma: no cover
             isExempt = [isinstance(music21Object, music21Class)
                         for music21Class in excludeFromBrailleElements]
-            if isExempt.count(True) == 0:
+            if not any(isExempt):
                 environRules.warn(f'{notSupportedException}')
 
     allElements.sort(key=lambda x: (x.offset, x.classSortOrder))
@@ -2164,14 +2171,12 @@ def prepareBeamedNotes(music21Measure):
             pass
 
         startNote.beamStart = True
-        try:
+        if startIndex > 0:
             beforeStartNote = allNotesAndRests[startIndex - 1]
             if (isinstance(beforeStartNote, note.Rest)
                     and int(beforeStartNote.beat) == int(startNote.beat)
                     and beforeStartNote.quarterLength == startNote.quarterLength):
                 startNote.beamContinue = True
-        except IndexError:  # startNote is first note of measure.
-            pass
         for noteIndex in range(startIndex + 1, stopIndex + 1):
             allNotesAndRests[noteIndex].beamContinue = True
 
@@ -2188,7 +2193,6 @@ def setAffinityCode(music21Object: base.Music21Object):
 
     A BrailleSegmentException is raised if an affinity code cannot be assigned to
     the object.
-
 
     As seen in the following example, the affinity code of a :class:`~music21.note.Note`
     and a :class:`~music21.clef.TrebleClef` are the same, because they should be grouped
@@ -2232,7 +2236,7 @@ def areGroupingsIdentical(noteGroupingA, noteGroupingB):
     Takes in two note groupings, noteGroupingA and noteGroupingB. Returns True
     if both groupings have identical contents. False otherwise.
 
-    Helper for numRepeats...
+    Helper for numRepeats.
 
     Needs two identical length groupings.
 
@@ -2283,7 +2287,6 @@ def splitNoteGrouping(noteGrouping, beatDivisionOffset=0):
     >>> right
     <music21.braille.segment.BrailleElementGrouping
         [<music21.note.Rest quarter>, <music21.note.Note E>]>
-
 
     Now split one beat division earlier than it should be.  For 2/2 that means
     one half of a beat, or one quarter note earlier:
@@ -2347,7 +2350,7 @@ def splitMeasure(music21Measure, beatDivisionOffset=0, useTimeSignature=None):
         if abs(beatDivisionOffset) > len(ts.beatDivisionDurations):
             raise BrailleSegmentException(
                 f'beatDivisionOffset {beatDivisionOffset} is outside '
-                + f'of ts.beatDivisionDurations {ts.beatDivisionDurations}'
+                f'of ts.beatDivisionDurations {ts.beatDivisionDurations}'
             )
         duration_index = len(ts.beatDivisionDurations) - abs(beatDivisionOffset)
         try:
@@ -2355,16 +2358,16 @@ def splitMeasure(music21Measure, beatDivisionOffset=0, useTimeSignature=None):
             offset = opFrac(offset)
         except IndexError:
             environRules.warn('Problem in converting a time signature in measure '
-                              + f'{music21Measure.number}, offset may be wrong')
-    bs = copy.deepcopy(ts.beatSequence)
+                              f'{music21Measure.number}, offset may be wrong')
+    bs = ts.beatSequence
 
     numberOfPartitions = 2
     try:
-        bs.partitionByCount(numberOfPartitions, loadDefault=False)
+        bs = bs.partitionedByCount(numberOfPartitions, loadDefault=False)
         (startOffsetZero, endOffsetZero) = bs.getLevelSpan()[0]
     except meter.MeterException:
         numberOfPartitions += 1
-        bs.partitionByCount(numberOfPartitions, loadDefault=False)
+        bs = bs.partitionedByCount(numberOfPartitions, loadDefault=False)
         startOffsetZero = bs.getLevelSpan()[0][0]
         endOffsetZero = bs.getLevelSpan()[-2][-1]
     endOffsetZero -= offset
@@ -2426,6 +2429,167 @@ class Test(unittest.TestCase):
 
         rawSegList = getRawSegments(tn)
         unused = str(rawSegList[0])
+
+    def testGrandSegmentHeadingFromLeftHand(self):
+        '''
+        A key and time signature in only the left hand of a keyboard part
+        go into the heading.
+        '''
+        from music21.braille.translate import keyboardPartsToBraille
+
+        score = stream.Score()
+        for pitchName in ('C5', 'C3'):
+            part = stream.PartStaff()
+            m = stream.Measure(number=1)
+            if pitchName == 'C3':
+                m.append(key.KeySignature(2))
+                m.append(meter.TimeSignature('4/4'))
+            m.append(note.Note(pitchName, quarterLength=4.0))
+            part.append(m)
+            score.insert(0, part)
+        brailleLines = keyboardPartsToBraille(score).splitlines()
+        self.assertEqual(brailleLines[0].strip('⠀'), '⠩⠩⠼⠙⠲')
+
+    def testYieldCombinedGroupingKeysSameHandInARow(self):
+        '''
+        Keys of one hand that come in a row are each yielded, paired with None.
+
+        AI-assisted (Claude).
+        '''
+        sig = Affinity.SIGNATURE
+        ttext = Affinity.TTEXT
+        notes = Affinity.NOTEGROUP
+        for handKeys, expected in (
+            ([(sig, 'right'), (notes, 'right'), (notes, 'left')],
+             [((sig, 'right'), None),
+              ((notes, 'right'), (notes, 'left'))]),
+            ([(sig, 'left'), (notes, 'right'), (notes, 'left')],
+             [(None, (sig, 'left')),
+              ((notes, 'right'), (notes, 'left'))]),
+            ([(sig, 'left'), (ttext, 'left'), (notes, 'right'), (notes, 'left')],
+             [(None, (sig, 'left')),
+              (None, (ttext, 'left')),
+              ((notes, 'right'), (notes, 'left'))]),
+            ([(sig, 'right'), (ttext, 'right'), (notes, 'right'), (notes, 'left')],
+             [((sig, 'right'), None),
+              ((ttext, 'right'), None),
+              ((notes, 'right'), (notes, 'left'))]),
+            ([(sig, 'right'), (sig, 'left'), (notes, 'right'), (notes, 'left')],
+             [((sig, 'right'), (sig, 'left')),
+              ((notes, 'right'), (notes, 'left'))]),
+        ):
+            bgs = BrailleGrandSegment()
+            for affinity, hand in handKeys:
+                bgs[SegmentKey(1, 0, affinity, hand)] = BrailleElementGrouping()
+            pairs = []
+            for rightKey, leftKey in bgs.yieldCombinedGroupingKeys():
+                right = None if rightKey is None else (rightKey.affinity, rightKey.hand)
+                left = None if leftKey is None else (leftKey.affinity, leftKey.hand)
+                pairs.append((right, left))
+            self.assertEqual(pairs, expected)
+
+    def testGrandSegmentHeadingFromRightHand(self):
+        '''
+        A key and time signature in only the right hand of a keyboard part
+        go into the heading.
+        '''
+        from music21.braille.translate import keyboardPartsToBraille
+
+        score = stream.Score()
+        for pitchName in ('C5', 'C3'):
+            part = stream.PartStaff()
+            m = stream.Measure(number=1)
+            if pitchName == 'C5':
+                m.append(key.KeySignature(2))
+                m.append(meter.TimeSignature('4/4'))
+            m.append(note.Note(pitchName, quarterLength=4.0))
+            part.append(m)
+            score.insert(0, part)
+        brailleLines = keyboardPartsToBraille(score).splitlines()
+        self.assertEqual(brailleLines[0].strip('⠀'), '⠩⠩⠼⠙⠲')
+
+    def testSplitMeasureBeamsLeftWhenTieFillsIt(self):
+        '''
+        Both halves of a split measure are beamed, including a left half that a
+        tied note extends to the end of the measure.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import tie
+
+        def sixteenths(m, names):
+            for name in names:
+                m.append(note.Note(name + '4', type='16th'))
+
+        def beamFlags(m):
+            return [(n.beamStart, n.beamContinue) for n in m.notes]
+
+        m = stream.Measure()
+        m.append(meter.TimeSignature('2/4'))
+        sixteenths(m, 'CDEF')
+        tiedNote = note.Note('G4')
+        tiedNote.tie = tie.Tie('start')
+        m.append(tiedNote)
+
+        left, right = splitMeasure(m)
+        self.assertEqual([n.name for n in left.notes], ['C', 'D', 'E', 'F', 'G'])
+        self.assertEqual(left.highestTime, 2.0)
+        self.assertEqual(beamFlags(left), [(True, False), (False, True), (False, True),
+                                           (False, True), (False, False)])
+        self.assertEqual(len(right), 0)
+
+        untied = stream.Measure()
+        untied.append(meter.TimeSignature('2/4'))
+        sixteenths(untied, 'CDEFGABC')
+        left, right = splitMeasure(untied)
+        self.assertEqual(beamFlags(left), [(True, False), (False, True), (False, True),
+                                           (False, True)])
+        self.assertEqual(beamFlags(right), [(True, False), (False, True), (False, True),
+                                            (False, True)])
+
+    def testOctaveClefsSetChordDirection(self):
+        for clefClass, descending in (
+            (clef.Treble8vbClef, True),
+            (clef.Treble8vaClef, True),
+            (clef.Bass8vbClef, False),
+            (clef.Bass8vaClef, False),
+        ):
+            seg = BrailleSegment()
+            seg.descendingChords = not descending
+            seg[SegmentKey(1, 0, Affinity.NOTEGROUP, None)].append(clefClass())
+            seg.addGroupingAttributes()
+            self.assertEqual(seg.descendingChords, descending)
+
+    def testBeamedNotesAtMeasureStart(self):
+        '''
+        A beam group that starts the measure has no rest before it, even when
+        the measure ends with a rest of the same value.  A rest just before a
+        group still continues the beam.
+        '''
+        m = stream.Measure()
+        m.append(meter.TimeSignature('3/8'))
+        notes = [note.Note(pitchName, quarterLength=0.25) for pitchName in 'CDEFG']
+        m.append(notes)
+        m.append(note.Rest(quarterLength=0.25))
+        notes[0].beams.fill('16th', 'start')
+        notes[1].beams.fill('16th', 'continue')
+        notes[2].beams.fill('16th', 'stop')
+        prepareBeamedNotes(m)
+        self.assertTrue(notes[0].beamStart)
+        self.assertFalse(notes[0].beamContinue)
+        self.assertTrue(notes[1].beamContinue)
+
+        m = stream.Measure()
+        m.append(meter.TimeSignature('3/8'))
+        m.append(note.Rest(quarterLength=0.25))
+        notes = [note.Note(pitchName, quarterLength=0.25) for pitchName in 'CDEFG']
+        m.append(notes)
+        notes[0].beams.fill('16th', 'start')
+        notes[1].beams.fill('16th', 'continue')
+        notes[2].beams.fill('16th', 'stop')
+        prepareBeamedNotes(m)
+        self.assertTrue(notes[0].beamStart)
+        self.assertTrue(notes[0].beamContinue)
 
 
 if __name__ == '__main__':

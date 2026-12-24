@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         abcFormat.translate.py
 # Purpose:      Translate ABC and music21 objects
@@ -7,8 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Dylan Nagler
 #
-# Copyright:    Copyright © 2010-2013 Michael Scott Asato Cuthbert and the music21
-#               Project
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -19,10 +17,12 @@ For basic importing of ABC files from a file or URL to a
 :class:`~music21.stream.Stream`, use the music21 converter
 module's :func:`~music21.converter.parse` function.
 '''
+from __future__ import annotations
 
 import copy
 import unittest
 import re
+import typing  # cannot import as t because of use of t as token throughout
 
 from music21 import articulations
 from music21 import bar
@@ -39,6 +39,9 @@ from music21 import stream
 from music21 import tempo
 from music21 import tie
 
+if typing.TYPE_CHECKING:
+    from music21 import abcFormat
+
 
 environLocal = environment.Environment('abcFormat.translate')
 
@@ -52,11 +55,15 @@ _abcArticulationsToM21 = {
 }
 
 
-def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
+def abcToStreamPart(
+    abcHandler: abcFormat.ABCHandler,
+    inputM21: stream.Part|None = None,
+    spannerBundle: spanner.SpannerBundle|None = None
+) -> stream.Part:
     '''
     Handler conversion of a single Part of a Score with multiple Parts.
     Results are added into the provided inputM21 object
-    or a newly created Part object
+    or a newly created Part object.
 
     The part object is then returned.
     '''
@@ -73,6 +80,9 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
 
     clefSet = None
     postTransposition = 0
+    dst: stream.Part|stream.Measure
+
+    mergedHandlers: list[abcFormat.ABCHandler] = []
 
     # need to call on entire handlers, as looks for special criteria,
     # like that at least 2 regular bars are used, not just double bars
@@ -82,7 +92,8 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
         barHandlers = abcHandler.splitByMeasure()
         # environLocal.printDebug(['barHandlers', len(barHandlers)])
         # merge loading metadata with each bar that precedes it
-        mergedHandlers = abcFormat.mergeLeadingMetaData(barHandlers)
+        mergedHandlers = typing.cast(list[abcFormat.ABCHandler],
+                                     abcFormat.mergeLeadingMetaData(barHandlers))
         # environLocal.printDebug(['mergedHandlers', len(mergedHandlers)])
     else:  # simply stick in a single list
         mergedHandlers = [abcHandler]
@@ -98,9 +109,12 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
 
     barCount = 0
     measureNumber = 1
+    lyricTargets: list[note.GeneralNote] = []
     # merged handler are ABCHandlerBar objects, defining attributes for barlines
 
     for mh in mergedHandlers:
+        if typing.TYPE_CHECKING:
+            assert isinstance(mh, abcFormat.ABCHandlerBar)
         # if "use measures" is True and the handler has notes; otherwise add to part
         # environLocal.printDebug(['abcToStreamPart', 'handler', 'left:', mh.leftBarToken,
         #    'right:', mh.rightBarToken, 'len(mh)', len(mh)])
@@ -109,7 +123,7 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
             # environLocal.printDebug(['abcToStreamPart', 'useMeasures',
             #    useMeasures, 'mh.hasNotes()', mh.hasNotes()])
             dst = stream.Measure()
-            # bar tokens are already extracted form token list and are available
+            # bar tokens are already extracted from token list and are available
             # as attributes on the handler object
             # may return None for a regular barline
 
@@ -120,7 +134,7 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
                     dst.leftBarline = bLeft
                 if mh.leftBarToken.isRepeatBracket():
                     # get any open spanners of RepeatBracket type
-                    rbSpanners = spannerBundle.getByClass('RepeatBracket'
+                    rbSpanners = spannerBundle.getByClass(spanner.RepeatBracket
                                                           ).getByCompleteStatus(False)
                     # this indication is most likely an opening, as ABC does
                     # not encode second ending boundaries
@@ -133,7 +147,7 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
                         # only append if created; otherwise, already stored
                         spannerBundle.append(rb)
                     else:  # close it here
-                        rb = rbSpanners[0]  # get RepeatBracket
+                        rb = typing.cast(spanner.RepeatBracket, rbSpanners[0])  # get RepeatBracket
                         rb.addSpannedElements(dst)
                         rb.completeStatus = True
                         # this returns 1 or 2 depending on the repeat
@@ -154,9 +168,9 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
                     # to close it now.
                     # presently, now r bar conditions start a repeat bracket
                     rbSpanners = spannerBundle.getByClass(
-                        'RepeatBracket').getByCompleteStatus(False)
+                        spanner.RepeatBracket).getByCompleteStatus(False)
                     if any(rbSpanners):
-                        rb = rbSpanners[0]  # get RepeatBracket
+                        rb = typing.cast(spanner.RepeatBracket, rbSpanners[0])
                         rb.addSpannedElements(dst)
                         rb.completeStatus = True
                         # this returns 1 or 2 depending on the repeat
@@ -168,7 +182,9 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
         # environLocal.printDebug([mh, 'dst', dst])
         # ql = 0  # might not be zero if there is a pickup
 
-        postTransposition, clefSet = parseTokens(mh, dst, p, useMeasures)
+        postTransposition, clefSet = parseTokens(
+            mh, dst, p, useMeasures, lyricTargets
+        )
 
         # append measure to part; in the case of trailing metadata
         # dst may be part, even though useMeasures is True
@@ -177,20 +193,19 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
             # must have a time signature in this bar, or defined recently
             # could use getTimeSignatures() on Stream
 
-            if barCount == 1 and dst.timeSignature is not None:  # easy case
-                # can only do this b/c ts is defined
-                if dst.barDurationProportion() < 1.0:
-                    dst.padAsAnacrusis()
-                    dst.number = 0
-                    # environLocal.printDebug([
-                    #    'incompletely filled Measure found on abc import; ',
-                    #    'interpreting as a anacrusis:', 'paddingLeft:', dst.paddingLeft])
+            # an incomplete first bar is a pickup, numbered 0
+            if (barCount == 1
+                    and dst.timeSignature is not None
+                    and dst.barDurationProportion() < 1.0):
+                dst.padAsAnacrusis()
+                dst.number = 0
             else:
                 dst.number = measureNumber
                 measureNumber += 1
             p.coreAppend(dst)
 
     p.coreElementsChanged()
+    matchChordTies(p)
 
     try:
         reBar(p, inPlace=True)
@@ -200,7 +215,10 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
     # following the metadata, or in the open stream
     if not clefSet and not p[clef.Clef]:
         if useMeasures:  # assume at start of measures
-            p.getElementsByClass(stream.Measure).first().clef = clef.bestClef(p, recurse=True)
+            m = p.getElementsByClass(stream.Measure).first()
+            if typing.TYPE_CHECKING:
+                assert m is not None
+            m.clef = clef.bestClef(p, recurse=True)
         else:
             p.insert(0, clef.bestClef(p, recurse=True))
 
@@ -213,7 +231,7 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
         try:
             p.makeBeams(inPlace=True)
         except (meter.MeterException, stream.StreamException) as e:
-            environLocal.warn(f'Error in beaming...ignoring: {e}')
+            environLocal.warn(f'Error in beaming. Ignoring: {e}')
 
     # copy spanners into topmost container; here, a part
     rm = []
@@ -233,9 +251,52 @@ def abcToStreamPart(abcHandler, inputM21=None, spannerBundle=None):
     return p
 
 
-def parseTokens(mh, dst, p, useMeasures):
+def matchChordTies(p: stream.Part) -> None:
     '''
-    parses all the tokens in a measure or part.
+    A tie in ABC joins notes of the same pitch, so a tie into or out of a chord
+    is applied only to the notes whose letter and octave its neighbor shares.  Keep the
+    tie on those notes and drop it from the rest.
+
+    AI-assisted (Claude).
+
+    >>> s = converter.parse('L:1/4\\n[CEG]-[CEA]', format='abc')
+    >>> [[n.tie for n in c.notes] for c in s[chord.Chord]]
+    [[<music21.tie.Tie start>, <music21.tie.Tie start>, None],
+     [<music21.tie.Tie stop>, <music21.tie.Tie stop>, None]]
+    '''
+    notes = list(p.recurse().notes)
+    for left, right in zip(notes, notes[1:]):
+        if not (isinstance(left, chord.Chord) or isinstance(right, chord.Chord)):
+            continue
+        leftNotes = left.notes if isinstance(left, chord.Chord) else (left,)
+        rightNotes = right.notes if isinstance(right, chord.Chord) else (right,)
+        leftDNNs = {n.pitch.diatonicNoteNum for n in leftNotes}
+        rightDNNs = {n.pitch.diatonicNoteNum for n in rightNotes}
+        for n in leftNotes:
+            if n.tie is None or n.pitch.diatonicNoteNum in rightDNNs:
+                continue
+            if n.tie.type == 'start':
+                n.tie = None
+            elif n.tie.type == 'continue':
+                n.tie = tie.Tie('stop')
+        for n in rightNotes:
+            if n.tie is None or n.pitch.diatonicNoteNum in leftDNNs:
+                continue
+            if n.tie.type == 'stop':
+                n.tie = None
+            elif n.tie.type == 'continue':
+                n.tie = tie.Tie('start')
+
+
+def parseTokens(
+    mh: abcFormat.ABCHandler,
+    dst: stream.Measure|stream.Part,
+    p: stream.Part,
+    useMeasures: bool,
+    lyricTargets: list[note.GeneralNote],
+) -> tuple[int, bool]:
+    '''
+    Parses all the tokens in a measure or part.
     '''
     # in case need to transpose due to clef indication
     from music21 import abcFormat
@@ -244,136 +305,223 @@ def parseTokens(mh, dst, p, useMeasures):
     clefSet = False
     for t in mh.tokens:
         if isinstance(t, abcFormat.ABCMetadata):
-            if t.isMeter():
-                ts = t.getTimeSignatureObject()
-                if ts is not None:  # can be None
-                    # should append at the right position
-                    if useMeasures:  # assume at start of measures
-                        dst.timeSignature = ts
-                    else:
-                        dst.coreAppend(ts)
-            elif t.isKey():
-                ks = t.getKeySignatureObject()
-                if useMeasures:  # assume at start of measures
-                    dst.keySignature = ks
-                else:
-                    dst.coreAppend(ks)
-                # check for clef information sometimes stored in key
-                clefObj, transposition = t.getClefObject()
-                if clefObj is not None:
-                    clefSet = False
-                    # environLocal.printDebug(['found clef in key token:', t,
-                    #     clefObj, transposition])
-                    if useMeasures:  # assume at start of measures
-                        dst.clef = clefObj
-                    else:
-                        dst.coreAppend(clefObj)
-                    postTransposition = transposition
-            elif t.isTempo():
-                mmObj = t.getMetronomeMarkObject()
-                dst.coreAppend(mmObj)
-
+            if t.tag == 'w':
+                addABCLyrics(t.data, lyricTargets)
+                lyricTargets.clear()
+            postTransposition, clefSet = metadataToM21Object(
+                t, dst, postTransposition, clefSet, useMeasures
+            )
         elif isinstance(t, abcFormat.ABCNote):
-            # add the attached chord symbol
-            if t.chordSymbols:
-                cs_name = t.chordSymbols[0]
-                cs_name = re.sub('"', '', cs_name).lstrip().rstrip()
-                cs_name = re.sub('[()]', '', cs_name)
-                cs_name = common.cleanedFlatNotation(cs_name)
-                try:
-                    if cs_name in ('NC', 'N.C.', 'No Chord', 'None'):
-                        cs = harmony.NoChord(cs_name)
-                    elif cs_name.startswith('>'):
-                        continue  # fingering diagram?  Appears in some pieces, ryans-Neumedia
-                    else:
-                        cs = harmony.ChordSymbol(cs_name)
-                    dst.coreAppend(cs, setActiveSite=False)
-                    dst.coreElementsChanged()
-                except ValueError:
-                    pass  # Exclude malformed chord
-
-            # as ABCChord is subclass of ABCNote, handle first
-            if isinstance(t, abcFormat.ABCChord):
-                # Skip an empty chord
-                if not t.subTokens:
-                    continue
-
-                # may have more than notes?
-                pitchNameList = []
-                accStatusList = []  # accidental display status list
-                for tSub in t.subTokens:
-                    # notes are contained as subTokens are already parsed
-                    if isinstance(tSub, abcFormat.ABCNote):
-                        pitchNameList.append(tSub.pitchName)
-                        accStatusList.append(tSub.accidentalDisplayStatus)
-                c = chord.Chord(pitchNameList)
-                c.duration.quarterLength = t.quarterLength
-                if t.activeTuplet:
-                    thisTuplet = copy.deepcopy(t.activeTuplet)
-                    if thisTuplet.durationNormal is None:
-                        thisTuplet.setDurationType(c.duration.type, c.duration.dots)
-                    c.duration.appendTuplet(thisTuplet)
-                # adjust accidental display for each contained pitch
-                for pIndex in range(len(c.pitches)):
-                    if c.pitches[pIndex].accidental is None:
-                        continue
-                    c.pitches[pIndex].accidental.displayStatus = accStatusList[pIndex]
-                dst.coreAppend(c)
-
-                # ql += t.quarterLength
-            else:
-                if t.isRest:
-                    n = note.Rest()
-                else:
-                    n = note.Note(t.pitchName)
-                    if n.pitch.accidental is not None:
-                        n.pitch.accidental.displayStatus = t.accidentalDisplayStatus
-
-                n.duration.quarterLength = t.quarterLength
-                if t.activeTuplet:
-                    thisTuplet = copy.deepcopy(t.activeTuplet)
-                    if thisTuplet.durationNormal is None:
-                        thisTuplet.setDurationType(n.duration.type, n.duration.dots)
-                    n.duration.appendTuplet(thisTuplet)
-
-                # start or end a tie at note n
-                if t.tie is not None:
-                    if t.tie in ('start', 'continue'):
-                        n.tie = tie.Tie(t.tie)
-                        n.tie.style = 'normal'
-                    elif t.tie == 'stop':
-                        n.tie = tie.Tie(t.tie)
-                # Was: Extremely Slow for large Opus files... why?
-                # Answer: some pieces didn't close all their spanners, so
-                # everything was in a Slur/Diminuendo, etc.
-                for span in t.applicableSpanners:
-                    span.addSpannedElements(n)
-
-                if t.inGrace:
-                    n = n.getGrace()
-
-                n.articulations = []
-                while any(t.articulations):
-                    tokenArticulationStr = t.articulations.pop()
-                    if tokenArticulationStr not in _abcArticulationsToM21:
-                        continue
-                    m21ArticulationClass = _abcArticulationsToM21[tokenArticulationStr]
-                    m21ArticulationObj = m21ArticulationClass()
-                    n.articulations.append(m21ArticulationObj)
-
-                dst.coreAppend(n, setActiveSite=False)
-
+            m21Note = parseABCNote(t, dst)
+            if m21Note is not None and not isinstance(m21Note, note.Rest) and not t.inGrace:
+                lyricTargets.append(m21Note)
         elif isinstance(t, abcFormat.ABCSlurStart):
+            if typing.TYPE_CHECKING:
+                assert t.slurObj is not None
             p.coreAppend(t.slurObj)
         elif isinstance(t, abcFormat.ABCCrescStart):
+            if typing.TYPE_CHECKING:
+                assert t.crescObj is not None
             p.coreAppend(t.crescObj)
         elif isinstance(t, abcFormat.ABCDimStart):
+            if typing.TYPE_CHECKING:
+                assert t.dimObj is not None
             p.coreAppend(t.dimObj)
     dst.coreElementsChanged()
     return postTransposition, clefSet
 
 
-def abcToStreamScore(abcHandler, inputM21=None):
+def addABCLyrics(lyricData: str, lyricTargets: list[note.GeneralNote]) -> None:
+    '''
+    Attach simple ``w:`` ABC lyric syllables to their corresponding notes.
+
+    AI-assisted implementation.
+    '''
+    lyricTargetIndex = 0
+    for lyricWord in lyricData.split():
+        if lyricWord in ('*', '-'):
+            lyricTargetIndex += 1
+            continue
+
+        syllables = lyricWord.split('-')
+        for syllableIndex, syllable in enumerate(syllables):
+            if not syllable:
+                lyricTargetIndex += 1
+                continue
+            if lyricTargetIndex >= len(lyricTargets):
+                return
+            prefix = '-' if syllableIndex else ''
+            suffix = '-' if syllableIndex < len(syllables) - 1 else ''
+            lyricTargets[lyricTargetIndex].addLyric(prefix + syllable + suffix)
+            lyricTargetIndex += 1
+
+
+def parseABCNote(
+    t: abcFormat.ABCNote,
+    dst: stream.Measure|stream.Part,
+) -> note.GeneralNote|None:
+    '''
+    Parse an ABCNote object and add it to the destination stream.
+    '''
+    from music21 import abcFormat
+
+    n: note.GeneralNote
+    cs: harmony.ChordSymbol|harmony.NoChord
+
+    # add the attached chord symbol
+    if t.chordSymbols:
+        cs_name = t.chordSymbols[0]
+        cs_name = re.sub('"', '', cs_name).lstrip().rstrip()
+        cs_name = re.sub('[()]', '', cs_name)
+        cs_name = common.cleanedFlatNotation(cs_name)
+        try:
+            if cs_name in ('NC', 'N.C.', 'No Chord', 'None'):
+                cs = harmony.NoChord(cs_name)
+            elif cs_name.startswith('>'):
+                return None  # fingering diagram?  Appears in some pieces, ryans-Neumedia
+            else:
+                cs = harmony.ChordSymbol(cs_name)
+            dst.coreAppend(cs, setActiveSite=False)
+            dst.coreElementsChanged()
+        except ValueError:
+            pass  # Exclude malformed chord
+
+    # as ABCChord is subclass of ABCNote, handle first
+    if isinstance(t, abcFormat.ABCChord):
+        # Skip an empty chord
+        if not t.subTokens:
+            return None
+
+        # may have more than notes?
+        pitchNameList: list[str] = []
+        accStatusList = []  # accidental display status list
+        for tSub in t.subTokens:
+            # notes are contained as subTokens are already parsed
+            if isinstance(tSub, abcFormat.ABCNote):
+                pn = tSub.pitchName
+                if typing.TYPE_CHECKING:
+                    assert pn is not None
+                pitchNameList.append(pn)
+                accStatusList.append(tSub.accidentalDisplayStatus)
+        c = chord.Chord(pitchNameList)
+        c.duration.quarterLength = t.quarterLength
+        if t.activeTuplet:
+            thisTuplet = copy.deepcopy(t.activeTuplet)
+            if thisTuplet.durationNormal is None:
+                thisTuplet.setDurationType(c.duration.type, c.duration.dots)
+            c.duration.appendTuplet(thisTuplet)
+        # adjust accidental display for each contained pitch
+        for pIndex in range(len(c.pitches)):
+            acc = c.pitches[pIndex].accidental
+            if acc is not None:
+                acc.displayStatus = accStatusList[pIndex]
+        if t.tie is not None:
+            c.tie = tie.Tie(t.tie)
+        dst.coreAppend(c)
+        return c
+
+        # ql += t.quarterLength
+    else:
+        if t.isRest:
+            n = note.Rest()
+        else:
+            n = note.Note(t.pitchName)
+            if n.pitch.accidental is not None:
+                n.pitch.accidental.displayStatus = t.accidentalDisplayStatus
+
+        n.duration.quarterLength = t.quarterLength
+        if t.activeTuplet:
+            thisTuplet = copy.deepcopy(t.activeTuplet)
+            if thisTuplet.durationNormal is None:
+                thisTuplet.setDurationType(n.duration.type, n.duration.dots)
+            n.duration.appendTuplet(thisTuplet)
+
+        # start or end a tie at note n
+        if t.tie is not None:
+            if t.tie in ('start', 'continue'):
+                n.tie = tie.Tie(t.tie)
+                n.tie.style = 'normal'
+            elif t.tie == 'stop':
+                n.tie = tie.Tie(t.tie)
+        # Was: Extremely Slow for large Opus files. Why?
+        # Answer: some pieces didn't close all their spanners, so
+        # everything was in a Slur/Diminuendo, etc.
+        for span in t.applicableSpanners:
+            span.addSpannedElements(n)
+
+        if t.inGrace:
+            n = n.getGrace()
+
+        n.articulations = []
+        while any(t.articulations):
+            tokenArticulationStr = t.articulations.pop()
+            if tokenArticulationStr not in _abcArticulationsToM21:
+                continue
+            m21ArticulationClass = _abcArticulationsToM21[tokenArticulationStr]
+            m21ArticulationObj = m21ArticulationClass()
+            n.articulations.append(m21ArticulationObj)
+
+        dst.coreAppend(n, setActiveSite=False)
+        return n
+
+
+def metadataToM21Object(
+    t: abcFormat.ABCMetadata,
+    dst: stream.Measure|stream.Part,
+    postTransposition: int,
+    clefSet: bool,
+    useMeasures: bool,
+) -> tuple[int, bool]:
+    '''
+    Parse a single ABCMetadata token, that does not represent what
+    music21 considers metadata, such as a time signature, key signature,
+    clef, or tempo, and put it in dst.
+
+    This function uses coreAppend operations, so if called separately,
+    dst.coreElementsChanged() should be called before accessing the stream.
+
+    Returns the changed transposition and whether clef was set.
+    '''
+    if t.isMeter():
+        ts = t.getTimeSignatureObject()
+        if ts is not None:  # can be None
+            # should append at the right position
+            if useMeasures:  # assume at start of measures
+                dst.timeSignature = ts
+            else:
+                dst.coreAppend(ts)
+    elif t.isKey():
+        ks = t.getKeySignatureObject()
+        if ks is not None and useMeasures:
+            # assume at start of measures
+            dst.keySignature = ks
+        elif ks is not None:
+            dst.coreAppend(ks)
+        # check for clef information sometimes stored in key
+        clefObj, transposition = t.getClefObject()
+        if clefObj is not None and transposition is not None:
+            # "and transposition is not None" for type checking.
+            clefSet = False
+            # environLocal.printDebug(['found clef in key token:', t,
+            #     clefObj, transposition])
+            if useMeasures:  # assume at start of measures
+                dst.clef = clefObj
+            else:
+                dst.coreAppend(clefObj)
+            postTransposition = transposition
+    elif t.isTempo():
+        mmObj = t.getMetronomeMarkObject()
+        if typing.TYPE_CHECKING:
+            assert mmObj is not None
+        dst.coreAppend(mmObj)
+
+    return postTransposition, clefSet
+
+
+def abcToStreamScore(
+    abcHandler: abcFormat.ABCHandler,
+    inputM21: stream.Score|None = None
+) -> stream.Score:
     '''
     Given an abcHandler object, build into a
     multi-part :class:`~music21.stream.Score` with metadata.
@@ -400,7 +548,15 @@ def abcToStreamScore(abcHandler, inputM21=None):
     titleCount = 0
     for t in abcHandler.tokens:
         if isinstance(t, abcFormat.ABCMetadata):
-            if t.isTitle():
+            if t.isVersion():
+                v = t.data.replace('abc-version', '').strip()
+                versionMatch = re.match(r'(\d+).(\d+).?(\d+)?', v)
+                if versionMatch is not None:
+                    abcHandler.abcVersion = abcHandler.returnAbcVersionFromMatch(
+                        versionMatch
+                    )
+
+            elif t.isTitle():
                 if titleCount == 0:  # first
                     md.add('title', t.data)
                     # environLocal.printDebug(['got metadata title', t.data])
@@ -451,11 +607,18 @@ def abcToStreamScore(abcHandler, inputM21=None):
     s.coreElementsChanged()
     return s
 
-def abcToStreamOpus(abcHandler, inputM21=None, number=None):
-    '''Convert a multi-work stream into one or more complete works packed into an Opus Stream.
+def abcToStreamOpus(
+    abcHandler: abcFormat.ABCHandler,
+    inputM21: stream.Opus|None = None,
+    number: int|None = None
+) -> stream.Opus:
+    '''
+    Convert a multi-work stream into one or more complete works packed into an Opus Stream.
 
     If a `number` argument is given, and a work is defined by
-    that number, that work is returned.
+    that number, an Opus containing just that single work is returned.
+
+    * Changed in v11: always returns an Opus even if only a single number is given.
     '''
     if inputM21 is None:
         opus = stream.Opus()
@@ -468,8 +631,8 @@ def abcToStreamOpus(abcHandler, inputM21=None, number=None):
     if abcHandler.definesReferenceNumbers():
         abcDict = abcHandler.splitByReferenceNumber()
         if number is not None and number in abcDict:
-            # get number from dictionary; set to new score
-            opus = abcToStreamScore(abcDict[number])  # return a score, not an opus
+            # get the single requested work, but still wrap it in an Opus
+            opus.append(abcToStreamScore(abcDict[number]))
         else:  # build entire opus into an opus stream
             scoreList = []
             for key, value in sorted(abcDict.items()):
@@ -489,7 +652,17 @@ def abcToStreamOpus(abcHandler, inputM21=None, number=None):
     return opus
 
 
-def reBar(music21Part, *, inPlace=False):
+@typing.overload
+def reBar(music21Part: stream.Part, *, inPlace: typing.Literal[True]) -> None:
+    ...
+
+
+@typing.overload
+def reBar(music21Part: stream.Part, *, inPlace: typing.Literal[False] = False) -> stream.Part:
+    ...
+
+
+def reBar(music21Part: stream.Part, *, inPlace: bool = False) -> stream.Part|None:
     # noinspection PyShadowingNames,SpellCheckingInspection
     '''
     Re-bar overflow measures using the last known time signature.
@@ -505,18 +678,18 @@ def reBar(music21Part, *, inPlace=False):
     to the last time signature, in this case 2/4. The default is to reBar in place.
     The measure numbers are updated accordingly.
 
-    (NOTE: reBar is called automatically in abcToStreamPart, hence not demonstrated below...)
+    (NOTE: reBar is called automatically in abcToStreamPart, hence not demonstrated below.)
 
     The key signature and clef are assumed to be the same in the second measure after the
     split, so both are omitted. If the time signature is not the same in the second measure,
     the new time signature is indicated, and the measure following returns to the last time
     signature, except in the case that a new time signature is indicated.
 
-    >>> music21Part.measure(15).show('text')
+    >>> music21Part.measure(16).show('text')
     {0.0} <music21.note.Note A>
     {1.0} <music21.note.Note A>
 
-    >>> music21Part.measure(16).show('text')
+    >>> music21Part.measure(17).show('text')
     {0.0} <music21.note.Note A>
     {0.5} <music21.note.Note B->
     {1.0} <music21.note.Note A>
@@ -542,7 +715,7 @@ def reBar(music21Part, *, inPlace=False):
     {0.0} <music21.meter.TimeSignature 1/8>
     {0.0} <music21.note.Note E>
 
-    Changed in v.5: inPlace is False by default, and a keyword only argument.
+    * Changed in v5: inPlace is False by default, and a keyword only argument.
     '''
     if not inPlace:
         music21Part = copy.deepcopy(music21Part)
@@ -566,9 +739,9 @@ def reBar(music21Part, *, inPlace=False):
             if lastTimeSignature.barDuration.quarterLength != m2.highestTime:
                 try:
                     m2.timeSignature = m2.bestTimeSignature()
-                except exceptions21.StreamException as e:
-                    raise ABCTranslateException(
-                        f'Problem with measure {music21Measure.number} ({music21Measure!r}): {e}')
+                except meter.MeterException:
+                    pass
+            if m2.timeSignature is not None:
                 if measureIndex != len(allMeasures) - 1:
                     if allMeasures[measureIndex + 1].timeSignature is None:
                         allMeasures[measureIndex + 1].timeSignature = lastTimeSignature
@@ -709,13 +882,13 @@ class Test(unittest.TestCase):
         for n in s.flatten().notesAndRests:
             match.append(n.quarterLength)
         shouldFind = [
-            1 / 3, 1 / 3, 1 / 3,
-            1 / 5, 1 / 5, 1 / 5, 1 / 5, 1 / 5,
-            1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6,
-            1 / 7, 1 / 7, 1 / 7, 1 / 7, 1 / 7, 1 / 7, 1 / 7,
-            2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3,
-            1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12,
-            1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12,
+            1/3, 1/3, 1/3,
+            1/5, 1/5, 1/5, 1/5, 1/5,
+            1/6, 1/6, 1/6, 1/6, 1/6, 1/6,
+            1/7, 1/7, 1/7, 1/7, 1/7, 1/7, 1/7,
+            2/3, 2/3, 2/3, 2/3, 2/3, 2/3,
+            1/12, 1/12, 1/12, 1/12, 1/12, 1/12,
+            1/12, 1/12, 1/12, 1/12, 1/12, 1/12,
             2
         ]
         self.assertEqual(match, [common.opFrac(x) for x in shouldFind])
@@ -768,6 +941,22 @@ class Test(unittest.TestCase):
         self.assertEqual(n1.getOffsetBySite(m1) + m1.paddingLeft, 3.75)
         self.assertEqual(m1.notesAndRests[1].beat, 4.75)
 
+    def testMeasureNumbersWithAndWithoutPickup(self):
+        '''
+        A full first measure is 1, with or without a meter; a pickup is 0.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        def numbers(text):
+            s = converter.parse(text, format='abc')
+            return [m.number for m in s.parts[0].getElementsByClass(stream.Measure)]
+
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc|d e f g|\n'), [0, 1])
+
     def testOpusImport(self):
         from music21 import corpus
         from music21 import abcFormat
@@ -787,24 +976,47 @@ class Test(unittest.TestCase):
         self.assertEqual(len(op), 8)
 
     def testLyrics(self):
-        # TODO(msc) -- test better
-
         from music21 import abcFormat
-        from music21.abcFormat import testFiles
-
-        tf = testFiles.sicutRosa
         af = abcFormat.ABCFile()
-        s = abcToStreamScore(af.readstr(tf))
+        s = abcToStreamScore(af.readstr('''
+X:1
+T:Lyrics
+M:4/4
+L:1/4
+K:C
+C D E F|G A B c|
+w:hel-lo world * one two three four
+'''))
         assert s is not None
 
-        # s.show()
-#         self.assertEqual(len(s.parts), 3)
-#         self.assertEqual(len(s.parts[0].notesAndRests), 6)
-#         self.assertEqual(len(s.parts[1].notesAndRests), 20)
-#         self.assertEqual(len(s.parts[2].notesAndRests), 6)
-#
-        # s.show()
-        # s.show('midi')
+        notes = s.parts[0].recurse().notes
+        self.assertEqual(notes[0].lyric, 'hel')
+        self.assertEqual(notes[0].lyrics[0].syllabic, 'begin')
+        self.assertEqual(notes[1].lyric, 'lo')
+        self.assertEqual(notes[1].lyrics[0].syllabic, 'end')
+        self.assertEqual(notes[2].lyric, 'world')
+        self.assertEqual(notes[3].lyrics, [])
+        self.assertEqual([m21Note.lyric for m21Note in notes[4:]],
+                         ['one', 'two', 'three', 'four'])
+
+    def testLyricsIgnoreSyllablesAfterLastNote(self):
+        '''AI-assisted regression coverage for surplus lyric syllables.'''
+        from music21 import abcFormat
+        af = abcFormat.ABCFile()
+        s = abcToStreamScore(af.readstr('''
+X:1
+T:Lyrics with extra words
+M:4/4
+L:1/4
+K:C
+C D|
+w:first second third
+'''))
+        assert s is not None
+
+        notes = s.parts[0].recurse().notes
+        self.assertEqual([m21Note.lyric for m21Note in notes],
+                         ['first', 'second'])
 
     def testMultiWorkImported(self):
 
@@ -886,9 +1098,9 @@ class Test(unittest.TestCase):
         score = harmony.realizeChordSymbolDurations(score)
 
         self.assertEqual(8, score.getElementsByClass(harmony.ChordSymbol)
-                            .last().quarterLength)
+                         .last().quarterLength)
         self.assertEqual(4, score.getElementsByClass(harmony.ChordSymbol)
-                            .first().quarterLength)
+                         .first().quarterLength)
 
     def testAbcKeyImport(self):
         from music21 import abcFormat
@@ -980,21 +1192,21 @@ class Test(unittest.TestCase):
         s = converter.parse(testFiles.fullRiggedShip)
         mmStream = s.flatten().getElementsByClass(tempo.TempoIndication)
         self.assertEqual(len(mmStream), 1)
-        self.assertEqual(str(mmStream[0]), '<music21.tempo.MetronomeMark Quarter=100.0>')
+        self.assertEqual(str(mmStream[0]), '<music21.tempo.MetronomeMark Quarter=100>')
 
         s = converter.parse(testFiles.aleIsDear)
         mmStream = s.flatten().getElementsByClass(tempo.TempoIndication)
         # this is a two-part pieces, and this is being added for each part
         # not sure if this is a problem
         self.assertEqual(len(mmStream), 2)
-        self.assertEqual(str(mmStream[0]), '<music21.tempo.MetronomeMark Quarter=211.0>')
+        self.assertEqual(str(mmStream[0]), '<music21.tempo.MetronomeMark Quarter=211>')
 
         s = converter.parse(testFiles.theBeggerBoy)
         mmStream = s[tempo.TempoIndication]
         # this is a two-part pieces, and this is being added for each part
         # not sure if this is a problem
         self.assertEqual(len(mmStream), 1)
-        self.assertEqual(str(mmStream[0]), '<music21.tempo.MetronomeMark maestoso Quarter=90.0>')
+        self.assertEqual(str(mmStream[0]), '<music21.tempo.MetronomeMark maestoso Quarter=90>')
 
         # s.show()
 
@@ -1073,10 +1285,55 @@ class Test(unittest.TestCase):
         ties = [n.tie.type for n in notes.flatten().notesAndRests]
         self.assertListEqual(ties, ['start', 'continue', 'stop'])
 
+    def testChordTiesTranslate(self):
+        from music21 import converter
+        s = converter.parse('L:1/4\n[CE]-[CE] [CEG]-[CEA]-[CEA]', format='abc')
+        chords = list(s[chord.Chord])
+
+        def ties(c: chord.Chord) -> list[str|None]:
+            return [n.tie.type if n.tie else None for n in c.notes]
+
+        self.assertEqual(ties(chords[0]), ['start', 'start'])
+        self.assertEqual(ties(chords[1]), ['stop', 'stop'])
+        # only the pitches the next chord shares are tied
+        self.assertEqual(ties(chords[2]), ['start', 'start', None])
+        self.assertEqual(ties(chords[3]), ['continue', 'continue', 'start'])
+        self.assertEqual(ties(chords[4]), ['stop', 'stop', 'stop'])
+
+    def testChordTiesMatchSpelling(self):
+        from music21 import converter
+        s = converter.parse('L:1/4\n[^CE]-[_DE] [^CE]-|[CE]', format='abc')
+        chords = list(s[chord.Chord])
+
+        def ties(c: chord.Chord) -> list[str|None]:
+            return [n.tie.type if n.tie else None for n in c.notes]
+
+        # enharmonic C# and D- are not tied
+        self.assertEqual(ties(chords[0]), [None, 'start'])
+        self.assertEqual(ties(chords[1]), [None, 'stop'])
+        # same letter and octave across a barline: both tied
+        self.assertEqual(ties(chords[2]), ['start', 'start'])
+        self.assertEqual(ties(chords[3]), ['stop', 'stop'])
+
+    def testReBarKeepsOverflowWithNoBestTimeSignature(self):
+        from music21 import converter
+        s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd e5/4 |', format='abc')
+        measures = s.parts.first().getElementsByClass(stream.Measure)
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4])
+        self.assertEqual([n.name for n in measures[1].notes], ['E'])
+        self.assertEqual(measures[1].highestTime, 0.625)
+        self.assertEqual([n.name for n in measures[3].notes], ['E'])
+
+        s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd | abcdef |', format='abc')
+        measures = s.parts.first().getElementsByClass(stream.Measure)
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4, 5])
+        self.assertEqual([n.name for n in measures[4].notes], ['E', 'F'])
+        self.assertEqual(measures[4].timeSignature.ratioString, '1/4')
+
     def xtestMergeScores(self):
         from music21 import corpus
         unused = corpus.parse('josquin/laDeplorationDeLaMorteDeJohannesOckeghem')
-        # this was getting incorrect Clefs...
+        # this was getting incorrect Clefs
 
 
 if __name__ == '__main__':

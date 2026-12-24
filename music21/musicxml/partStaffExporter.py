@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         musicxml/partStaffExporter.py
 # Purpose:      Change music21 PartStaff objects to single musicxml parts
@@ -6,13 +5,15 @@
 # Authors:      Jacob Tyler Walls
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2020-22 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2020-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 A mixin to ScoreExporter that includes the capabilities for producing a single
 MusicXML `<part>` from multiple music21 `PartStaff` objects.
 '''
+from __future__ import annotations
+
 import typing as t
 import unittest
 import warnings
@@ -23,23 +24,25 @@ from music21.common.types import M21ObjType
 from music21.key import KeySignature
 from music21.layout import StaffGroup
 from music21.meter import TimeSignature
-from music21 import stream  # for typing
+from music21 import stream
+
 from music21.musicxml import helpers
 from music21.musicxml.xmlObjects import MusicXMLExportException, MusicXMLWarning
+
 
 def addStaffTags(
     measure: Element,
     staffNumber: int,
-    tagList: t.List[str]
+    tagList: list[str]
 ):
     '''
     For a <measure> tag `measure`, add a <staff> grandchild to any instance of
     a child tag of a type in `tagList`.
 
-    >>> from xml.etree.ElementTree import fromstring as El
+    >>> from xml.etree.ElementTree import fromstring as EL
     >>> from music21.musicxml.partStaffExporter import addStaffTags
     >>> from music21.musicxml.helpers import dump
-    >>> elem = El("""
+    >>> elem = EL("""
     ...     <measure number="1">
     ...        <note>
     ...          <rest measure="yes" />
@@ -82,8 +85,8 @@ def addStaffTags(
             mxStaff = Element('staff')
             mxStaff.text = str(staffNumber)
             helpers.insertBeforeElements(tag, mxStaff,
-                                                 tagList=['beam', 'notations', 'lyric', 'play',
-                                                          'sound'])
+                                         tagList=['beam', 'notations', 'lyric', 'play',
+                                                  'sound'])
 
 
 class PartStaffExporterMixin:
@@ -149,7 +152,7 @@ class PartStaffExporterMixin:
             self.setEarliestAttributesAndClefsPartStaff(group)
             self.cleanUpSubsequentPartStaffs(group)
 
-    def joinableGroups(self) -> t.List[StaffGroup]:
+    def joinableGroups(self) -> list[StaffGroup]:
         # noinspection PyShadowingNames
         '''
         Returns a list of :class:`~music21.layout.StaffGroup` objects that
@@ -234,7 +237,7 @@ class PartStaffExporterMixin:
             from music21.musicxml.m21ToXml import XMLExporterBase
             assert isinstance(self, XMLExporterBase)
         staffGroups = list(s.getElementsByClass(StaffGroup)) if (s := self.stream) else []
-        joinableGroups: t.List[StaffGroup] = []
+        joinableGroups: list[StaffGroup] = []
         # Joinable groups must consist of only PartStaffs with Measures
         # and exist in self.stream
         for sg in staffGroups:
@@ -253,7 +256,7 @@ class PartStaffExporterMixin:
 
         # Deduplicate joinable groups (ex: bracket and brace enclose same PartStaffs)
         permutations = set()
-        deduplicatedGroups: t.List[StaffGroup] = []
+        deduplicatedGroups: list[StaffGroup] = []
         for jg in joinableGroups:
             containedParts = tuple(jg)
             if containedParts not in permutations:
@@ -264,13 +267,18 @@ class PartStaffExporterMixin:
         joinable_components_list = flattenList(deduplicatedGroups)
         if len(set(joinable_components_list)) != len(joinable_components_list):
             warnings.warn(
-                MusicXMLWarning('Got overlapping StaffGroups; will not merge ANY groups.'))
+                MusicXMLWarning(
+                    'Got overlapping StaffGroups; will not merge ANY groups.'
+                ),
+                stacklevel=2,
+            )
             return []
 
         # Finally, store a reference to earlier siblings (if any) on PartExporters
         for group in deduplicatedGroups:
             prior_part_staff = None
             for part_staff in group:
+                assert isinstance(part_staff, stream.PartStaff)
                 for part_exporter in self.partExporterList:
                     if part_exporter.stream is not part_staff:
                         continue
@@ -293,7 +301,7 @@ class PartStaffExporterMixin:
         >>> root = SX.parse()
         >>> m1 = root.find('part/measure')
         >>> SX.dump(m1)
-        <measure number="1">
+        <measure implicit="no" number="1">
         ...
           <note>
             <pitch>
@@ -320,7 +328,7 @@ class PartStaffExporterMixin:
           </note>
         </measure>
         '''
-        initialPartStaffRoot: t.Optional[Element] = None
+        initialPartStaffRoot: Element|None = None
         for i, ps in enumerate(group):
             staffNumber: int = i + 1  # 1-indexed
             thisPartStaffRoot: Element = self.getRootForPartStaff(ps)
@@ -372,7 +380,7 @@ class PartStaffExporterMixin:
                                    target: Element,
                                    source: Element,
                                    staffNum: int
-                                   ) -> t.Dict[int, t.List[Element]]:
+                                   ) -> dict[int, list[Element]]:
         '''
         Move elements from subsequent PartStaff's measures into `target`: the <part>
         element representing the initial PartStaff that will soon represent the merged whole.
@@ -385,12 +393,12 @@ class PartStaffExporterMixin:
         DIVIDER_COMMENT = '========================= Measure [NNN] =========================='
         PLACEHOLDER = '[NNN]'
 
-        def makeDivider(inner_sourceNumber: t.Union[int, str]) -> Element:
+        def makeDivider(inner_sourceNumber: int|str) -> Element[t.Any]:
             return Comment(DIVIDER_COMMENT.replace(PLACEHOLDER, str(inner_sourceNumber)))
 
         sourceMeasures = iter(source.findall('measure'))
         sourceMeasure = None  # Set back to None when disposed of
-        insertions: t.Dict[int, t.List[Element]] = {}
+        insertions: dict[int, list[Element]] = {}
 
         # Walk through <measures> of the target <part>, compare measure numbers
         for i, targetMeasure in enumerate(target):
@@ -405,33 +413,33 @@ class PartStaffExporterMixin:
             targetNumber = targetMeasure.get('number')
             sourceNumber = sourceMeasure.get('number')
 
+            # Gap in measure numbers in target: record necessary insertions until gap is closed
+            while (sourceNumber is not None
+                   and targetNumber is not None
+                   and helpers.measureNumberComesBefore(sourceNumber, targetNumber)):
+                if i not in insertions:
+                    insertions[i] = []
+                sourceNumber = t.cast(str, sourceNumber)
+                insertions[i] += [makeDivider(sourceNumber), sourceMeasure]
+                try:
+                    sourceMeasure = next(sourceMeasures)
+                except StopIteration:
+                    return insertions
+                sourceNumber = sourceMeasure.get('number')
+
             # 99% of the time we expect identical sets of measure numbers
             # So walking through each should yield the same numbers, whether ints or strings
             if targetNumber == sourceNumber:
-                # No gaps found: move all contents
                 self.moveMeasureContents(sourceMeasure, targetMeasure, staffNum)
                 sourceMeasure = None
                 continue
 
             # Or, gap in measure numbers in the subsequent part: keep iterating through target
             if (sourceNumber is not None
-                   and targetNumber is not None
-                   and helpers.measureNumberComesBefore(targetNumber, sourceNumber)):
+                    and targetNumber is not None
+                    and helpers.measureNumberComesBefore(targetNumber, sourceNumber)):
                 continue  # sourceMeasure is not None!
 
-            # Or, gap in measure numbers in target: record necessary insertions until gap is closed
-            while (sourceNumber is not None
-                   and targetNumber is not None
-                   and helpers.measureNumberComesBefore(sourceNumber, targetNumber)):
-                if i not in insertions:
-                    insertions[i] = []
-                if t.TYPE_CHECKING:
-                    assert isinstance(sourceNumber, str)
-                insertions[i] += [makeDivider(sourceNumber), sourceMeasure]
-                try:
-                    sourceMeasure = next(sourceMeasures)
-                except StopIteration:
-                    return insertions
             raise MusicXMLExportException(
                 'joinPartStaffs() was unable to order the measures '
                 f'{targetNumber}, {sourceNumber}')  # pragma: no cover
@@ -448,8 +456,7 @@ class PartStaffExporterMixin:
             idx = len(target)
             if idx not in insertions:
                 insertions[idx] = []
-            if t.TYPE_CHECKING:
-                assert isinstance(sourceNumber, str)
+            sourceNumber = t.cast(str, sourceNumber)
 
             insertions[idx] += [makeDivider(sourceNumber), remaining]
         return insertions
@@ -475,7 +482,7 @@ class PartStaffExporterMixin:
         >>> root = SX.parse()
         >>> m1 = root.find('part/measure')
         >>> SX.dump(m1)
-        <measure number="1">
+        <measure implicit="no" number="1">
           <attributes>
             <divisions>10080</divisions>
             <key number="1">
@@ -509,7 +516,7 @@ class PartStaffExporterMixin:
         >>> root = SX.parse()
         >>> m1 = root.find('part/measure')
         >>> SX.dump(m1)
-        <measure number="1">
+        <measure implicit="no" number="1">
             <attributes>
             <divisions>10080</divisions>
             <key>
@@ -538,14 +545,14 @@ class PartStaffExporterMixin:
         </measure>
         '''
 
-        def isMultiAttribute(m21Class: t.Type[M21ObjType],
+        def isMultiAttribute(m21Class: type[M21ObjType],
                              comparison: str = '__eq__') -> bool:
             '''
             Return True if any first instance of m21Class in any subsequent staff
             in this StaffGroup does not compare to the first instance of that class
             in the earliest staff where found (not necessarily the first) using `comparison`.
             '''
-            initialM21Instance: t.Optional[M21ObjType] = None
+            initialM21Instance: M21ObjType|None = None
             # noinspection PyShadowingNames
             for ps in group:  # ps okay to reuse.
                 if initialM21Instance is None:
@@ -563,18 +570,17 @@ class PartStaffExporterMixin:
         multiKey: bool = isMultiAttribute(KeySignature)
         multiMeter: bool = isMultiAttribute(TimeSignature, comparison='ratioEqual')
 
-        initialPartStaffRoot: t.Optional[Element] = None
-        mxAttributes: t.Optional[Element] = None
+        initialPartStaffRoot: Element|None = None
+        mxAttributes: Element|None = None
         for i, ps in enumerate(group):
             staffNumber: int = i + 1  # 1-indexed
 
             # Initial PartStaff in group: find earliest mxAttributes, set clef #1 and <staves>
             if initialPartStaffRoot is None:
                 initialPartStaffRoot = self.getRootForPartStaff(ps)
-                mxAttributes = initialPartStaffRoot.find('measure/attributes')
-                clef1: t.Optional[Element] = mxAttributes.find('clef') if mxAttributes else None
-                if clef1 is not None:
-                    clef1.set('number', '1')
+                if (mxAttributes := initialPartStaffRoot.find('measure/attributes')) is not None:
+                    if (clef1 := mxAttributes.find('clef')) is not None:
+                        clef1.set('number', '1')
 
                 mxStaves = Element('staves')
                 mxStaves.text = str(len(group))
@@ -582,22 +588,22 @@ class PartStaffExporterMixin:
                     mxAttributes,
                     mxStaves,
                     tagList=['part-symbol', 'instruments', 'clef', 'staff-details',
-                                'transpose', 'directive', 'measure-style']
+                             'transpose', 'directive', 'measure-style']
                 )
 
                 if multiKey and mxAttributes is not None:
                     key1 = mxAttributes.find('key')
-                    if key1:
+                    if key1 is not None:
                         key1.set('number', '1')
                 if multiMeter and mxAttributes is not None:
                     meter1 = mxAttributes.find('time')
-                    if meter1:
+                    if meter1 is not None:
                         meter1.set('number', '1')
 
             # Subsequent PartStaffs in group: set additional clefs on mxAttributes
             else:
                 thisPartStaffRoot: Element = self.getRootForPartStaff(ps)
-                oldClef: t.Optional[Element] = thisPartStaffRoot.find('measure/attributes/clef')
+                oldClef: Element|None = thisPartStaffRoot.find('measure/attributes/clef')
                 if oldClef is not None and mxAttributes is not None:
                     clefsInMxAttributesAlready = mxAttributes.findall('clef')
                     if len(clefsInMxAttributesAlready) >= staffNumber:
@@ -627,10 +633,7 @@ class PartStaffExporterMixin:
                     )
 
                 if multiMeter:
-                    oldMeter: t.Optional[Element] = thisPartStaffRoot.find(
-                        'measure/attributes/time'
-                    )
-                    if oldMeter:
+                    if (oldMeter := thisPartStaffRoot.find('measure/attributes/time')) is not None:
                         oldMeter.set('number', str(staffNumber))
                         helpers.insertBeforeElements(
                             mxAttributes,
@@ -638,8 +641,7 @@ class PartStaffExporterMixin:
                             tagList=['staves']
                         )
                 if multiKey:
-                    oldKey: t.Optional[Element] = thisPartStaffRoot.find('measure/attributes/key')
-                    if oldKey:
+                    if (oldKey := thisPartStaffRoot.find('measure/attributes/key')) is not None:
                         oldKey.set('number', str(staffNumber))
                         helpers.insertBeforeElements(
                             mxAttributes,
@@ -670,7 +672,7 @@ class PartStaffExporterMixin:
             partStaffRoot: Element = self.getRootForPartStaff(ps)
             # Remove PartStaff from export list
             # noinspection PyAttributeOutsideInit
-            self.partExporterList: t.List[music21.musicxml.m21ToXml.PartExporter] = [
+            self.partExporterList: list[music21.musicxml.m21ToXml.PartExporter] = [
                 pex for pex in self.partExporterList if pex.xmlRoot != partStaffRoot
             ]
 
@@ -678,17 +680,17 @@ class PartStaffExporterMixin:
     def moveMeasureContents(measure: Element, otherMeasure: Element, staffNumber: int):
         # noinspection PyShadowingNames
         '''
-        Move the child elements of `measure` into `otherMeasure`;
-        create voice numbers if needed;
-        bump voice numbers if they conflict;
-        account for <backup> and <forward> tags;
-        skip <print> tags;
-        set "number" on midmeasure clef changes;
-        replace existing <barline> tags.
+        Move the child elements of `measure` into `otherMeasure`.
+        Create voice numbers if needed.
+        Bump voice numbers if they conflict.
+        Account for <backup> and <forward> tags.
+        Skip <print> tags.
+        Set "number" on mid-measure clef changes.
+        Replace existing <barline> tags.
 
-        >>> from xml.etree.ElementTree import fromstring as El
-        >>> measure = El('<measure><note /></measure>')
-        >>> otherMeasure = El('<measure><note /></measure>')
+        >>> from xml.etree.ElementTree import fromstring as EL
+        >>> measure = EL('<measure><note /></measure>')
+        >>> otherMeasure = EL('<measure><note /></measure>')
         >>> SX = musicxml.m21ToXml.ScoreExporter
         >>> SX.moveMeasureContents(measure, otherMeasure, 2)
         >>> SX().dump(otherMeasure)
@@ -701,12 +703,12 @@ class PartStaffExporterMixin:
           </note>
         </measure>
 
-        >>> SX.moveMeasureContents(El('<junk />'), otherMeasure, 2)
+        >>> SX.moveMeasureContents(EL('<junk />'), otherMeasure, 2)
         Traceback (most recent call last):
         music21.musicxml.xmlObjects.MusicXMLExportException:
             moveMeasureContents() called on <Element 'junk'...
 
-        Only one <barline> should be exported per merged measure:
+        Only one `<barline>` should be exported per merged measure:
 
         >>> from music21.musicxml import testPrimitive
         >>> s = converter.parse(testPrimitive.mixedVoices1a)
@@ -743,7 +745,12 @@ class PartStaffExporterMixin:
 
         # Create <backup>
         amountToBackup: int = 0
-        for dur in otherMeasure.findall('note/duration'):
+        for note in otherMeasure.findall('note'):
+            if note.find('chord') is not None:
+                continue
+            dur = note.find('duration')
+            if dur is None:
+                continue
             backupDurText = dur.text
             if backupDurText is not None:
                 amountToBackup += int(backupDurText)
@@ -773,9 +780,11 @@ class PartStaffExporterMixin:
                 for midMeasureClef in elem.findall('clef'):
                     midMeasureClef.set('number', str(staffNumber))
             if elem.tag == 'barline':
-                # Remove existing <barline>, if any
+                # Remove existing <barline> with the same direction, if any
+                thisBarlineLocation = elem.get('location')
                 for existingBarline in otherMeasure.findall('barline'):
-                    otherMeasure.remove(existingBarline)
+                    if existingBarline.get('location') == thisBarlineLocation:
+                        otherMeasure.remove(existingBarline)
             if elem.tag == 'note':
                 voice = elem.find('voice')
                 if voice is not None:
@@ -818,23 +827,23 @@ class PartStaffExporterMixin:
             <music21.stream.PartStaff unrelated> not found in self.partExporterList
         '''
         for pex in self.partExporterList:
-            if partStaff is pex.stream:
+            if partStaff is pex.stream and pex.xmlRoot is not None:
                 return pex.xmlRoot
 
         # now try derivations:
         for pex in self.partExporterList:
             for derived in pex.stream.derivation.chain():
-                if derived is partStaff:
+                if derived is partStaff and pex.xmlRoot is not None:
                     return pex.xmlRoot
 
         # now just match on id:
         for pex in self.partExporterList:
-            if partStaff.id == pex.stream.id:
+            if partStaff.id == pex.stream.id and pex.xmlRoot is not None:
                 return pex.xmlRoot
 
         for pex in self.partExporterList:
             for derived in pex.stream.derivation.chain():
-                if partStaff.id == derived.id:
+                if partStaff.id == derived.id and pex.xmlRoot is not None:
                     return pex.xmlRoot
 
         raise MusicXMLExportException(
@@ -894,6 +903,12 @@ class Test(unittest.TestCase):
         s.insert(0, layout.StaffGroup([ps1, ps2]))
         root = self.getET(s)
         notes = root.findall('.//note')
+
+        # since there are no voices in either PartStaff, the voice number of each note
+        # should be the same as the staff number.
+        for mxNote in notes:
+            self.assertEqual(mxNote.find('voice').text, mxNote.find('staff').text)
+
         forward = root.find('.//forward')
         backup = root.find('.//backup')
         amountToBackup = (
@@ -949,6 +964,62 @@ class Test(unittest.TestCase):
         # dump(root)
         self.assertEqual(len(measures), 2)
         self.assertEqual(len(notes), 12)
+
+    def testJoinPartStaffsD2(self):
+        '''
+        Add measures and voices and check for unique voice numbers across the StaffGroup.
+        '''
+        from music21 import layout
+        from music21 import note
+        s = stream.Score()
+        ps1 = stream.PartStaff()
+        m1 = stream.Measure()
+        ps1.insert(0, m1)
+        v1 = stream.Voice()
+        v2 = stream.Voice()
+        m1.insert(0, v1)
+        m1.insert(0, v2)
+        v1.repeatAppend(note.Note('C4'), 4)
+        v2.repeatAppend(note.Note('E4'), 4)
+        ps1.makeNotation(inPlace=True)  # makeNotation to freeze notation
+
+        ps2 = stream.PartStaff()
+        m2 = stream.Measure()
+        ps2.insert(0, m2)
+        v3 = stream.Voice()
+        v4 = stream.Voice()
+        m2.insert(0, v3)
+        m2.insert(0, v4)
+        v3.repeatAppend(note.Note('C3'), 4)
+        v4.repeatAppend(note.Note('G3'), 4)
+        ps2.makeNotation(inPlace=True)  # makeNotation to freeze notation
+
+        s.insert(0, ps2)
+        s.insert(0, ps1)
+        s.insert(0, layout.StaffGroup([ps1, ps2]))
+        root = self.getET(s)
+        measures = root.findall('.//measure')
+        notes = root.findall('.//note')
+        # from music21.musicxml.helpers import dump
+        # dump(root)
+        self.assertEqual(len(measures), 1)
+        self.assertEqual(len(notes), 16)
+
+        # check those voice and staff numbers
+        for mxNote in notes:
+            mxPitch = mxNote.find('pitch')
+            if mxPitch.find('step').text == 'C' and mxPitch.find('octave').text == '4':
+                self.assertEqual(mxNote.find('voice').text, '1')
+                self.assertEqual(mxNote.find('staff').text, '1')
+            elif mxPitch.find('step').text == 'E' and mxPitch.find('octave').text == '4':
+                self.assertEqual(mxNote.find('voice').text, '2')
+                self.assertEqual(mxNote.find('staff').text, '1')
+            elif mxPitch.find('step').text == 'C' and mxPitch.find('octave').text == '3':
+                self.assertEqual(mxNote.find('voice').text, '3')
+                self.assertEqual(mxNote.find('staff').text, '2')
+            elif mxPitch.find('step').text == 'G' and mxPitch.find('octave').text == '3':
+                self.assertEqual(mxNote.find('voice').text, '4')
+                self.assertEqual(mxNote.find('staff').text, '2')
 
     def testJoinPartStaffsE(self):
         '''
@@ -1066,6 +1137,123 @@ class Test(unittest.TestCase):
         ps1[stream.Measure].last().number = 0  # was measure 2
         root = self.getET(s)
         self.assertEqual(len(root.findall('part/measure/attributes/time')), 3)
+
+    def testBackupAmount(self):
+        '''
+        Regression test for chord members causing too-large backup amounts.
+        '''
+        from music21 import chord
+        from music21 import defaults
+        from music21 import layout
+
+        ps1 = stream.PartStaff(chord.Chord('C E G'))
+        ps2 = stream.PartStaff(chord.Chord('D F A'))
+        sg = layout.StaffGroup([ps1, ps2])
+        s = stream.Score([sg, ps1, ps2])
+
+        root = self.getET(s)
+        self.assertEqual(
+            root.findall('part/measure/backup/duration')[0].text,
+            str(defaults.divisionsPerQuarter)
+        )
+
+    def testForwardRepeatMarks(self):
+        '''
+        Regression test for losing forward repeat marks.
+        '''
+        from music21 import bar
+        from music21 import layout
+        from music21 import note
+
+        measureRH = stream.Measure(
+            [bar.Repeat(direction='start'), note.Note(type='whole')])
+        measureRH.storeAtEnd(bar.Repeat(direction='end'))
+        measureLH = stream.Measure(
+            [bar.Repeat(direction='start'), note.Note(type='whole')])
+        measureLH.storeAtEnd(bar.Repeat(direction='end'))
+
+        ps1 = stream.PartStaff(measureRH)
+        ps2 = stream.PartStaff(measureLH)
+        sg = layout.StaffGroup([ps1, ps2])
+        s = stream.Score([sg, ps1, ps2])
+
+        root = self.getET(s)
+        self.assertEqual(
+            [r.get('direction') for r in root.findall('.//repeat')],
+            ['forward', 'backward']
+        )
+
+    def testJoinPartStaffsMeasureMissingFromFirstStaff(self):
+        '''
+        A measure missing from the first PartStaff holds only the second staff;
+        the measures after it join both staves.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import layout
+        from music21 import note
+
+        both = ['1', '2']
+        for firstNumbers, staffNumbers in (
+            ([1, 2, 4, 5], [both, both, ['2'], both, both]),
+            ([2, 3], [['2'], both, both]),
+            ([1, 3, 5], [both, ['2'], both, ['2'], both]),
+        ):
+            with self.subTest(firstNumbers=firstNumbers):
+                ps1 = stream.PartStaff()
+                ps2 = stream.PartStaff()
+                secondNumbers = range(1, len(staffNumbers) + 1)
+                for ps, numbers in ((ps1, firstNumbers), (ps2, secondNumbers)):
+                    for number in numbers:
+                        ps.append(stream.Measure([note.Note(type='whole')], number=number))
+                sg = layout.StaffGroup([ps1, ps2])
+                s = stream.Score([sg, ps1, ps2])
+
+                root = self.getET(s)
+                measures = root.findall('part/measure')
+                self.assertEqual([m.get('number') for m in measures],
+                                 [str(number) for number in secondNumbers])
+                self.assertEqual(
+                    [[n.find('staff').text for n in m.findall('note')] for m in measures],
+                    staffNumbers
+                )
+
+    def testJoinPartStaffsMeasureMissingFromSecondStaff(self):
+        '''
+        A measure missing from the second PartStaff holds only the first staff;
+        every other measure joins both staves.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import layout
+        from music21 import note
+
+        both = ['1', '2']
+        for secondNumbers, staffNumbers in (
+            ([1, 2, 4, 5], [both, both, ['1'], both, both]),
+            ([2, 3], [['1'], both, both]),
+            ([1, 2], [both, both, ['1']]),
+            ([1, 3, 5], [both, ['1'], both, ['1'], both]),
+        ):
+            with self.subTest(secondNumbers=secondNumbers):
+                ps1 = stream.PartStaff()
+                ps2 = stream.PartStaff()
+                firstNumbers = range(1, len(staffNumbers) + 1)
+                for ps, numbers in ((ps1, firstNumbers), (ps2, secondNumbers)):
+                    for number in numbers:
+                        ps.insert((number - 1) * 4,
+                                  stream.Measure([note.Note(type='whole')], number=number))
+                sg = layout.StaffGroup([ps1, ps2])
+                s = stream.Score([sg, ps1, ps2])
+
+                root = self.getET(s)
+                measures = root.findall('part/measure')
+                self.assertEqual([m.get('number') for m in measures],
+                                 [str(number) for number in firstNumbers])
+                self.assertEqual(
+                    [[n.find('staff').text for n in m.findall('note')] for m in measures],
+                    staffNumbers
+                )
 
 
 if __name__ == '__main__':

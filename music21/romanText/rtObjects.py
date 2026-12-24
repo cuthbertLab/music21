@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         romanText/rtObjects.py
 # Purpose:      music21 objects for processing roman numeral analysis text files
@@ -6,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-2012, 2019 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2012, 2019 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -14,21 +13,31 @@ Translation routines for roman numeral analysis text files, as defined
 and demonstrated by Dmitri Tymoczko, Mark Gotham, Michael Scott Cuthbert,
 and Christopher Ariza in ISMIR 2019.
 '''
+from __future__ import annotations
+
 import fractions
-import io
+import pathlib
 import re
+import typing as t
 import unittest
 
 from music21 import common
+from music21.common.types import OffsetQL
 from music21 import exceptions21
 from music21 import environment
 from music21 import key
 from music21 import prebase
+
+if t.TYPE_CHECKING:
+    from music21 import meter
+
 environLocal = environment.Environment('romanText.rtObjects')
 
 # alternate endings might end with a, b, c for
 # nonzero or more for everything after the first number
-reMeasureTag = re.compile(r'm[0-9]+[a-b]*-*[0-9]*[a-b]*')
+# letterToNumDict in romanText/translate.py implies that reMeasureTag should
+#   match a-h (at least), not a-b
+reMeasureTag = re.compile(r'm[0-9]+[a-h]*-*[0-9]*[a-h]*')
 reVariant = re.compile(r'var[0-9]+')
 reVariantLetter = re.compile(r'var([A-Z]+)')
 
@@ -59,14 +68,11 @@ class RTHandlerException(exceptions21.Music21Exception):
     pass
 
 
-class RTFileException(exceptions21.Music21Exception):
-    pass
-
-
 # ------------------------------------------------------------------------------
 
 class RTToken(prebase.ProtoM21Object):
-    '''Stores each linear, logical entity of a RomanText.
+    '''
+    Stores each linear, logical entity of a RomanText.
 
     A multi-pass parsing procedure is likely necessary, as RomanText permits
     variety of groupings and markings.
@@ -89,58 +95,59 @@ class RTToken(prebase.ProtoM21Object):
     False
     '''
 
-    def __init__(self, src=''):
-        self.src = src  # store source character sequence
-        self.lineNumber = 0
+    def __init__(self, src: str = ''):
+        self.src: str = src  # store source character sequence
+        self.lineNumber: int = 0
 
-    def _reprInternal(self):
+    def _reprInternal(self) -> str:
         return repr(self.src)
 
-    def isComposer(self):
+    def isComposer(self) -> bool:
         return False
 
-    def isTitle(self):
+    def isTitle(self) -> bool:
         return False
 
-    def isPiece(self):
+    def isPiece(self) -> bool:
         return False
 
-    def isAnalyst(self):
+    def isAnalyst(self) -> bool:
         return False
 
-    def isProofreader(self):
+    def isProofreader(self) -> bool:
         return False
 
-    def isTimeSignature(self):
+    def isTimeSignature(self) -> bool:
         return False
 
-    def isKeySignature(self):
+    def isKeySignature(self) -> bool:
         return False
 
-    def isNote(self):
+    def isNote(self) -> bool:
         return False
 
-    def isForm(self):
-        '''Occasionally found in header.
+    def isForm(self) -> bool:
+        '''
+        Occasionally found in header.
         '''
         return False
 
-    def isMeasure(self):
+    def isMeasure(self) -> bool:
         return False
 
-    def isPedal(self):
+    def isPedal(self) -> bool:
         return False
 
-    def isWork(self):
+    def isWork(self) -> bool:
         return False
 
-    def isMovement(self):
+    def isMovement(self) -> bool:
         return False
 
-    def isVersion(self):
+    def isVersion(self) -> bool:
         return False
 
-    def isAtom(self):
+    def isAtom(self) -> bool:
         '''
         Atoms are any untagged data; generally only found inside a
         measure definition.
@@ -149,7 +156,8 @@ class RTToken(prebase.ProtoM21Object):
 
 
 class RTTagged(RTToken):
-    '''In romanText, some data elements are tags, that is a tag name, a colon,
+    '''
+    In romanText, some data elements are tags, that is a tag name, a colon,
     optional whitespace, and data. In non-RTTagged elements, there is just
     data.
 
@@ -169,11 +177,11 @@ class RTTagged(RTToken):
     False
     '''
 
-    def __init__(self, src=''):
+    def __init__(self, src: str = ''):
         super().__init__(src)
         # try to split off tag from data
-        self.tag = ''
-        self.data = ''
+        self.tag: str = ''
+        self.data: str = ''
         if ':' in src:
             iFirst = src.find(':')  # first index found at
             self.tag = src[:iFirst].strip()
@@ -182,8 +190,9 @@ class RTTagged(RTToken):
         else:  # we do not have a clear tag; perhaps store all as data
             self.data = src
 
-    def isComposer(self):
-        '''True is the tag represents a composer.
+    def isComposer(self) -> bool:
+        '''
+        True is the tag represents a composer.
 
         >>> rth = romanText.rtObjects.RTTagged('Composer: Claudio Monteverdi')
         >>> rth.isComposer()
@@ -199,8 +208,9 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isTitle(self):
-        '''True if tag represents a title, otherwise False.
+    def isTitle(self) -> bool:
+        '''
+        True if tag represents a title, otherwise False.
 
         >>> tag = romanText.rtObjects.RTTagged('Title: This is a title.')
         >>> tag.isTitle()
@@ -214,7 +224,7 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isPiece(self):
+    def isPiece(self) -> bool:
         '''
         True if tag represents a piece, otherwise False.
 
@@ -230,7 +240,7 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isAnalyst(self):
+    def isAnalyst(self) -> bool:
         '''
         True if tag represents an analyst, otherwise False.
 
@@ -246,8 +256,9 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isProofreader(self):
-        '''True if tag represents a proofreader, otherwise False.
+    def isProofreader(self) -> bool:
+        '''
+        True if tag represents a proofreader, otherwise False.
 
         >>> tag = romanText.rtObjects.RTTagged('Proofreader: This is a proofreader.')
         >>> tag.isProofreader()
@@ -261,8 +272,9 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isTimeSignature(self):
-        '''True if tag represents a time signature, otherwise False.
+    def isTimeSignature(self) -> bool:
+        '''
+        True if tag represents a time signature, otherwise False.
 
         >>> tag = romanText.rtObjects.RTTagged('TimeSignature: This is a time signature.')
         >>> tag.isTimeSignature()
@@ -278,7 +290,7 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isKeySignature(self):
+    def isKeySignature(self) -> bool:
         '''
         True if tag represents a key signature, otherwise False.
 
@@ -312,7 +324,6 @@ class RTTagged(RTToken):
         >>> tag.isKeySignature()
         False
 
-
         N.B.: this is not the same as a key definition found inside a
         Measure. These are represented by RTKey rtObjects, defined below, and are
         not RTTagged rtObjects, but RTAtom subclasses.
@@ -322,8 +333,9 @@ class RTTagged(RTToken):
         else:
             return False
 
-    def isNote(self):
-        '''True if tag represents a note, otherwise False.
+    def isNote(self) -> bool:
+        '''
+        True if tag represents a note, otherwise False.
 
         >>> tag = romanText.rtObjects.RTTagged('Note: This is a note.')
         >>> tag.isNote()
@@ -337,8 +349,9 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isForm(self):
-        '''True if tag represents a form, otherwise False.
+    def isForm(self) -> bool:
+        '''
+        True if tag represents a form, otherwise False.
 
         >>> tag = romanText.rtObjects.RTTagged('Form: This is a form.')
         >>> tag.isForm()
@@ -352,8 +365,9 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isPedal(self):
-        '''True if tag represents a pedal, otherwise False.
+    def isPedal(self) -> bool:
+        '''
+        True if tag represents a pedal, otherwise False.
 
         >>> tag = romanText.rtObjects.RTTagged('Pedal: This is a pedal.')
         >>> tag.isPedal()
@@ -367,8 +381,9 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isVersion(self):
-        '''True if tag defines the version of RomanText standard used,
+    def isVersion(self) -> bool:
+        '''
+        True if tag defines the version of RomanText standard used,
         otherwise False.
 
         Pieces without the tag are defined to conform to RomanText 1.0,
@@ -389,8 +404,9 @@ class RTTagged(RTToken):
         else:
             return False
 
-    def isWork(self):
-        '''True if tag represents a work, otherwise False.
+    def isWork(self) -> bool:
+        '''
+        True if tag represents a work, otherwise False.
 
         The "work" is not defined as a header tag, but is used to represent
         all tags, often placed after Composer, for the work or pieces designation.
@@ -420,8 +436,9 @@ class RTTagged(RTToken):
         else:
             return False
 
-    def isMovement(self):
-        '''True if tag represents a movement, otherwise False.
+    def isMovement(self) -> bool:
+        '''
+        True if tag represents a movement, otherwise False.
 
         >>> tag = romanText.rtObjects.RTTagged('Movement: This is a movement.')
         >>> tag.isMovement()
@@ -435,7 +452,7 @@ class RTTagged(RTToken):
             return True
         return False
 
-    def isSixthMinor(self):
+    def isSixthMinor(self) -> bool:
         '''
         True if tag represents a configuration setting for setting vi/vio/VI in minor
 
@@ -447,7 +464,7 @@ class RTTagged(RTToken):
         '''
         return self.tag.lower() in ('sixthminor', 'sixth minor')  # e.g. 'Sixth Minor: FLAT'
 
-    def isSeventhMinor(self):
+    def isSeventhMinor(self) -> bool:
         '''
         True if tag represents a configuration setting for setting vii/viio/VII in minor
 
@@ -461,7 +478,8 @@ class RTTagged(RTToken):
 
 
 class RTMeasure(RTToken):
-    '''In RomanText, measures are given one per line and always start with 'm'.
+    '''
+    In RomanText, measures are given one per line and always start with 'm'.
 
     For instance:
 
@@ -493,30 +511,28 @@ class RTMeasure(RTToken):
     ['a']
     >>> rtm.isMeasure()
     True
-
-
     '''
 
-    def __init__(self, src=''):
+    def __init__(self, src: str = ''):
         super().__init__(src)
         # try to split off tag from data
-        self.tag = ''  # the measure number or range
-        self.data = ''  # only chord, phrase, and similar definitions
-        self.number = []  # one or more measure numbers
-        self.repeatLetter = []  # one or more repeat letters
-        self.variantNumber = None  # a one-measure or short variant
+        self.tag: str = ''  # the measure number or range
+        self.data: str = ''  # only chord, phrase, and similar definitions
+        self.number: list[int] = []  # one or more measure numbers
+        self.repeatLetter: list[str] = []  # one or more repeat letters
+        self.variantNumber: int | None = None  # a one-measure or short variant
         # a longer-variant that
         # defines a different way of reading a large section
-        self.variantLetter = None
+        self.variantLetter: str | None = None
         # store boolean if this measure defines copying another range
-        self.isCopyDefinition = False
+        self.isCopyDefinition: bool = False
         # store processed tokens associated with this measure
-        self.atoms = []
+        self.atoms: list[RTAtom] = []
 
         if src:
             self._parseAttributes(src)
 
-    def _getMeasureNumberData(self, src):
+    def _getMeasureNumberData(self, src: str) -> tuple[list[int], list[str]]:
         '''
         Return the number of numbers as a list, as well as any repeat
         indications.
@@ -545,7 +561,7 @@ class RTMeasure(RTToken):
             repeatLetter.append(alphaStr)
         return number, repeatLetter
 
-    def _parseAttributes(self, src):
+    def _parseAttributes(self, src: str) -> None:
         # assume that we have already checked that this is a measure
         g = reMeasureTag.match(src)
         if g is None:  # not measure tag found
@@ -575,18 +591,19 @@ class RTMeasure(RTToken):
         if self.data.startswith('='):
             self.isCopyDefinition = True
 
-    def _reprInternal(self):
+    def _reprInternal(self) -> str:
         if len(self.number) == 1:
             numberStr = str(self.number[0])
         else:
             numberStr = f'{self.number[0]}-{self.number[1]}'
         return numberStr
 
-    def isMeasure(self):
+    def isMeasure(self) -> bool:
         return True
 
-    def getCopyTarget(self):
-        '''If this measure defines a copy operation, return two lists defining
+    def getCopyTarget(self) -> tuple[list[int], list[str]]:
+        '''
+        If this measure defines a copy operation, return two lists defining
         the measures to copy; the second list has the repeat data.
 
         >>> rtm = romanText.rtObjects.RTMeasure('m35-36 = m29-30')
@@ -607,7 +624,8 @@ class RTMeasure(RTToken):
 
 
 class RTAtom(RTToken):
-    '''In RomanText, definitions of chords, phrases boundaries, open/close
+    '''
+    In RomanText, definitions of chords, phrases boundaries, open/close
     parenthesis, beat indicators, etc. appear within measures (RTMeasure
     objects). These individual elements will be called Atoms, as they are data
     that is not tagged.
@@ -625,19 +643,20 @@ class RTAtom(RTToken):
     specifically for storing chords, beats, etc.
     '''
 
-    def __init__(self, src='', container=None):
+    def __init__(self, src: str = '', container: RTMeasure | None = None):
         # this stores the source
         super().__init__(src)
-        self.container = container
+        self.container: RTMeasure | None = container
 
-    def isAtom(self):
+    def isAtom(self) -> bool:
         return True
 
     # for lower level distinctions, use isinstance(), as each type has its own subclass.
 
 
 class RTChord(RTAtom):
-    r'''An RTAtom subclass that defines a chord.  Also contains a reference to
+    r'''
+    An RTAtom subclass that defines a chord.  Also contains a reference to
     the container.
 
     >>> chordIV = romanText.rtObjects.RTChord('IV')
@@ -645,17 +664,18 @@ class RTChord(RTAtom):
     <music21.romanText.rtObjects.RTChord 'IV'>
     '''
 
-    def __init__(self, src='', container=None):
+    def __init__(self, src: str = '', container: RTMeasure | None = None):
         super().__init__(src, container)
 
         # store offset within measure
-        self.offset = None
+        self.offset: OffsetQL | None = None
         # store a quarterLength duration
-        self.quarterLength = None
+        self.quarterLength: OffsetQL | None = None
 
 
 class RTNoChord(RTAtom):
-    r'''An RTAtom subclass that defines absence of a chord.  Also contains a
+    r'''
+    An RTAtom subclass that defines absence of a chord.  Also contains a
     reference to the container.
 
     >>> chordNC = romanText.rtObjects.RTNoChord('NC')
@@ -669,17 +689,18 @@ class RTNoChord(RTAtom):
      <music21.romanText.rtObjects.RTNoChord 'N.C.'>]
     '''
 
-    def __init__(self, src='', container=None):
+    def __init__(self, src: str = '', container: RTMeasure | None = None):
         super().__init__(src, container)
 
         # store offset within measure
-        self.offset = None
+        self.offset: OffsetQL | None = None
         # store a quarterLength duration
-        self.quarterLength = None
+        self.quarterLength: OffsetQL | None = None
 
 
 class RTBeat(RTAtom):
-    r'''An RTAtom subclass that defines a beat definition.  Also contains a
+    r'''
+    An RTAtom subclass that defines a beat definition.  Also contains a
     reference to the container.
 
     >>> beatFour = romanText.rtObjects.RTBeat('b4')
@@ -687,7 +708,7 @@ class RTBeat(RTAtom):
     <music21.romanText.rtObjects.RTBeat 'b4'>
     '''
 
-    def getBeatFloatOrFrac(self):
+    def getBeatFloatOrFrac(self) -> OffsetQL:
         '''
         Gets the beat number as a float or fraction. Time signature independent
 
@@ -720,10 +741,8 @@ class RTBeat(RTAtom):
         >>> RTB('b1.2').getBeatFloatOrFrac()
         Fraction(6, 5)
 
-
         A third digit of 0.5 adds 1/2 of 1/DENOM of before.  Here DENOM is 3 (in 5/3) so
         we add 1/6 to 5/3 to get 11/6:
-
 
         >>> RTB('b1.66').getBeatFloatOrFrac()
         Fraction(5, 3)
@@ -731,19 +750,17 @@ class RTBeat(RTAtom):
         >>> RTB('b1.66.5').getBeatFloatOrFrac()
         Fraction(11, 6)
 
-
-        Similarly 0.25 adds 1/4 of 1/DENOM... to get 21/12 or 7/4 or 1.75
+        Similarly 0.25 adds 1/4 of 1/DENOM, to get 21/12 or 7/4 or 1.75:
 
         >>> RTB('b1.66.25').getBeatFloatOrFrac()
         1.75
 
-        And 0.75 adds 3/4 of 1/DENOM to get 23/12
+        And 0.75 adds 3/4 of 1/DENOM to get 23/12:
 
         >>> RTB('b1.66.75').getBeatFloatOrFrac()
         Fraction(23, 12)
 
-
-        A weird way of writing 'b1.5'
+        A weird way of writing 'b1.5':
 
         >>> RTB('b1.33.5').getBeatFloatOrFrac()
         1.5
@@ -774,8 +791,9 @@ class RTBeat(RTAtom):
         beat = common.opFrac(mainBeat + fracPart + fracBeatFrac)
         return beat
 
-    def getOffset(self, timeSignature):
-        '''Given a time signature, return the offset position specified by this
+    def getOffset(self, timeSignature: meter.TimeSignature) -> OffsetQL:
+        '''
+        Given a time signature, return the offset position specified by this
         beat.
 
         >>> rtb = romanText.rtObjects.RTBeat('b1.5')
@@ -806,15 +824,18 @@ class RTBeat(RTAtom):
         try:
             post = timeSignature.getOffsetFromBeat(beat)
         except exceptions21.TimeSignatureException:
-            environLocal.printDebug(['bad beat specification: %s in a meter of %s' % (
-                                    self.src, timeSignature)])
+            environLocal.printDebug([
+                'bad beat specification: '
+                f'{self.src} in a meter of {timeSignature}'
+            ])
             post = 0.0
 
         return post
 
 
 class RTKeyTypeAtom(RTAtom):
-    '''RTKeyTypeAtoms contain utility functions for all Key-type tokens, i.e.
+    '''
+    RTKeyTypeAtoms contain utility functions for all Key-type tokens, i.e.
     RTKey, RTAnalyticKey, but not KeySignature.
 
     >>> gMinor = romanText.rtObjects.RTKeyTypeAtom('g;:')
@@ -823,9 +844,9 @@ class RTKeyTypeAtom(RTAtom):
     >>> gMinor.getKey()
     <music21.key.Key of g minor>
     '''
-    footerStrip = ';:'
+    footerStrip: str = ';:'
 
-    def getKey(self):
+    def getKey(self) -> key.Key:
         '''
         This returns a Key, not a KeySignature object
         '''
@@ -833,15 +854,17 @@ class RTKeyTypeAtom(RTAtom):
         myKey = key.convertKeyStringToMusic21KeyString(myKey)
         return key.Key(myKey)
 
-    def getKeySignature(self):
-        '''Get a KeySignature object.
+    def getKeySignature(self) -> key.KeySignature:
+        '''
+        Get a KeySignature object.
         '''
         myKey = self.getKey()
         return key.KeySignature(myKey.sharps)
 
 
 class RTKey(RTKeyTypeAtom):
-    '''An RTKey(RTAtom) defines both a change in KeySignature and a change
+    '''
+    An RTKey(RTAtom) defines both a change in KeySignature and a change
     in the analyzed Key.
 
     They are defined by ";:" after the Key.
@@ -870,7 +893,8 @@ class RTKey(RTKeyTypeAtom):
 
 
 class RTAnalyticKey(RTKeyTypeAtom):
-    '''An RTAnalyticKey(RTKeyTypeAtom) only defines a change in the key
+    '''
+    An RTAnalyticKey(RTKeyTypeAtom) only defines a change in the key
     being analyzed.  It does not in itself create a :class:`~music21.key.Key`
     object.
 
@@ -885,7 +909,6 @@ class RTAnalyticKey(RTKeyTypeAtom):
     <music21.romanText.rtObjects.RTAnalyticKey 'bb:'>
     >>> bMinor.getKey()
     <music21.key.Key of b- minor>
-
     '''
     footerStrip = ':'
 
@@ -909,7 +932,7 @@ class RTKeySignature(RTAtom):
     <music21.key.KeySignature of 3 sharps>
     '''
 
-    def getKeySignature(self):
+    def getKeySignature(self) -> key.KeySignature:
         numSharps = int(self.src[2:])
         return key.KeySignature(numSharps)
 
@@ -922,7 +945,7 @@ class RTOpenParens(RTAtom):
     <music21.romanText.rtObjects.RTOpenParens '('>
     '''
 
-    def __init__(self, src='(', container=None):  # pylint: disable=useless-super-delegation
+    def __init__(self, src: str = '(', container: RTMeasure | None = None):
         super().__init__(src, container)
 
 
@@ -934,7 +957,7 @@ class RTCloseParens(RTAtom):
     <music21.romanText.rtObjects.RTCloseParens ')'>
     '''
 
-    def __init__(self, src=')', container=None):  # pylint: disable=useless-super-delegation
+    def __init__(self, src: str = ')', container: RTMeasure | None = None):
         super().__init__(src, container)
 
 
@@ -951,7 +974,7 @@ class RTOptionalKeyOpen(RTAtom):
     <music21.key.Key of B- major>
     '''
 
-    def getKey(self):
+    def getKey(self) -> key.Key:
         # alter flat symbol
         if self.src == '?(b:':
             return key.Key('b')
@@ -979,7 +1002,7 @@ class RTOptionalKeyClose(RTAtom):
     <music21.key.Key of B- major>
     '''
 
-    def getKey(self):
+    def getKey(self) -> key.Key:
         # alter flat symbol
         if self.src in ('?)b:', '?)b'):
             return key.Key('b')
@@ -1009,7 +1032,7 @@ class RTPhraseBoundary(RTPhraseMarker):
     <music21.romanText.rtObjects.RTPhraseBoundary '||'>
     '''
 
-    def __init__(self, src='||', container=None):  # pylint: disable=useless-super-delegation
+    def __init__(self, src: str = '||', container: RTMeasure | None = None):
         super().__init__(src, container)
 
 
@@ -1020,7 +1043,7 @@ class RTEllisonStart(RTPhraseMarker):
     <music21.romanText.rtObjects.RTEllisonStart '|*'>
     '''
 
-    def __init__(self, src='|*', container=None):  # pylint: disable=useless-super-delegation
+    def __init__(self, src: str = '|*', container: RTMeasure | None = None):
         super().__init__(src, container)
 
 
@@ -1031,7 +1054,7 @@ class RTEllisonStop(RTPhraseMarker):
     <music21.romanText.rtObjects.RTEllisonStop '*|'>
     '''
 
-    def __init__(self, src='*|', container=None):  # pylint: disable=useless-super-delegation
+    def __init__(self, src: str = '*|', container: RTMeasure | None = None):
         super().__init__(src, container)
 
 
@@ -1047,10 +1070,10 @@ class RTRepeatStart(RTRepeat):
     '''
     >>> repeat = romanText.rtObjects.RTRepeatStart()
     >>> repeat
-    <music21.romanText.rtObjects.RTRepeatStart ...'||:'>
+    <music21.romanText.rtObjects.RTRepeatStart '||:'>
     '''
 
-    def __init__(self, src='||:', container=None):  # pylint: disable=useless-super-delegation
+    def __init__(self, src: str = '||:', container: RTMeasure | None = None):
         super().__init__(src, container)
 
 
@@ -1058,39 +1081,38 @@ class RTRepeatStop(RTRepeat):
     '''
     >>> repeat = romanText.rtObjects.RTRepeatStop()
     >>> repeat
-    <music21.romanText.rtObjects.RTRepeatStop ...':||'>
+    <music21.romanText.rtObjects.RTRepeatStop ':||'>
     '''
 
-    def __init__(self, src=':||', container=None):  # pylint: disable=useless-super-delegation
+    def __init__(self, src: str = ':||', container: RTMeasure | None = None):
         super().__init__(src, container)
 
 
 # ------------------------------------------------------------------------------
 
 class RTHandler:
-
     # divide elements of a character stream into rtObjects and handle
     # store in a list, and pass global information to components
-    def __init__(self):
+    def __init__(self) -> None:
         # tokens are ABC rtObjects in a linear stream
         # tokens are strongly divided between header and body, so can
         # divide here
-        self._tokens = []
-        self.currentLineNumber = 0
+        self._tokens: list[RTToken] = []
+        self.currentLineNumber: int = 0
 
-    def splitAtHeader(self, lines):
-        '''Divide string into header and non-header; this is done before
+    def splitAtHeader(self, lines: list[str]) -> tuple[list[str], list[str]]:
+        '''
+        Divide string into header and non-header; this is done before
         tokenization.
 
         >>> rth = romanText.rtObjects.RTHandler()
         >>> rth.splitAtHeader(['Title: s', 'Time Signature:', '', 'm1 g: i'])
         (['Title: s', 'Time Signature:', ''], ['m1 g: i'])
-
         '''
         # iterate over lines and find the first measure definition
         iStartBody = None
-        for i, l in enumerate(lines):
-            if reMeasureTag.match(l.strip()) is not None:
+        for i, line in enumerate(lines):
+            if reMeasureTag.match(line.strip()) is not None:
                 # found a measure definition
                 iStartBody = i
                 break
@@ -1099,11 +1121,12 @@ class RTHandler:
                                      + 'Dumping contexts: %s', lines)
         return lines[:iStartBody], lines[iStartBody:]
 
-    def tokenizeHeader(self, lines):
-        '''In the header, we only have :class:`~music21.romanText.base.RTTagged`
+    def tokenizeHeader(self, lines: list[str]) -> list[RTTagged]:
+        '''
+        In the header, we only have :class:`~music21.romanText.base.RTTagged`
         tokens. We can this process these all as the same class.
         '''
-        post = []
+        post: list[RTTagged] = []
         for i, line in enumerate(lines):
             line = line.strip()
             if line == '':
@@ -1115,11 +1138,12 @@ class RTHandler:
         self.currentLineNumber = len(lines) + 1
         return post
 
-    def tokenizeBody(self, lines):
-        '''In the body, we may have measure, time signature, or note
+    def tokenizeBody(self, lines: list[str]) -> list[RTToken]:
+        '''
+        In the body, we may have measure, time signature, or note
         declarations, as well as possible other tagged definitions.
         '''
-        post = []
+        post: list[RTToken] = []
         startLineNumber = self.currentLineNumber
         for i, line in enumerate(lines):
             currentLineNumber = startLineNumber + i
@@ -1141,15 +1165,22 @@ class RTHandler:
                     rtt = RTTagged(line)
                     rtt.lineNumber = currentLineNumber
                     post.append(rtt)
-            except Exception:
+            except Exception as exc:
                 import traceback
                 tracebackMessage = traceback.format_exc()
-                raise RTHandlerException('At line %s (%s) an exception was raised: \n%s' % (
-                    currentLineNumber, line, tracebackMessage))
+                raise RTHandlerException(
+                    f'At line {currentLineNumber} ({line}) an exception was raised:\n'
+                    f'{tracebackMessage}'
+                ) from exc
         return post
 
-    def tokenizeAtoms(self, line, container=None):
-        '''Given a line of data stored in measure consisting only of Atoms,
+    def tokenizeAtoms(
+        self,
+        line: str,
+        container: RTMeasure | None = None
+    ) -> list[RTAtom]:
+        '''
+        Given a line of data stored in measure consisting only of Atoms,
         tokenize and return a list.
 
         >>> rth = romanText.rtObjects.RTHandler()
@@ -1203,7 +1234,7 @@ class RTHandler:
          <music21.romanText.rtObjects.RTChord 'i'>,
          <music21.romanText.rtObjects.RTRepeatStop ':||'>]
         '''
-        post = []
+        post: list[RTAtom] = []
         # break by spaces
         for word in line.split(' '):
             word = word.strip()
@@ -1241,7 +1272,7 @@ class RTHandler:
                 post.append(RTChord(word, container))
         return post
 
-    def tokenize(self, src):
+    def tokenize(self, src: str) -> None:
         '''
         Walk the RT string, creating RT rtObjects along the way.
         '''
@@ -1252,7 +1283,7 @@ class RTHandler:
         self._tokens += self.tokenizeHeader(linesHeader)
         self._tokens += self.tokenizeBody(linesBody)
 
-    def process(self, src):
+    def process(self, src: str) -> None:
         '''
         Given an entire specification as a single source string, strSrc, tokenize it.
         This is usually provided in a file.
@@ -1260,8 +1291,9 @@ class RTHandler:
         self._tokens = []
         self.tokenize(src)
 
-    def definesMovements(self, countRequired=2):
-        '''Return True if more than one movement is defined in a RT file.
+    def definesMovements(self, countRequired: int = 2) -> bool:
+        '''
+        Return True if more than one movement is defined in a RT file.
 
         >>> rth = romanText.rtObjects.RTHandler()
         >>> rth.process('Movement: 1 \\n Movement: 2 \\n \\n m1')
@@ -1274,15 +1306,16 @@ class RTHandler:
         if not self._tokens:
             raise RTHandlerException('must create tokens first')
         count = 0
-        for t in self._tokens:
-            if t.isMovement():
+        for token in self._tokens:
+            if token.isMovement():
                 count += 1
                 if count >= countRequired:
                     return True
         return False
 
-    def definesMovement(self):
-        '''Return True if this handler has 1 or more movement.
+    def definesMovement(self) -> bool:
+        '''
+        Return True if this handler has 1 or more movement.
 
         >>> rth = romanText.rtObjects.RTHandler()
         >>> rth.process('Movement: 1 \\n \\n m1')
@@ -1293,7 +1326,7 @@ class RTHandler:
         '''
         return self.definesMovements(countRequired=1)
 
-    def splitByMovement(self, duplicateHeader=True):
+    def splitByMovement(self, duplicateHeader: bool = True) -> list[RTHandler]:
         # noinspection PyShadowingNames
         '''
         If we have movements defined, return a list of RTHandler rtObjects,
@@ -1320,17 +1353,17 @@ class RTHandler:
         >>> len(post[0]), len(post[1])
         (3, 3)
         '''
-        post = []
-        sub = []
-        for t in self._tokens:
-            if t.isMovement():
+        post: list[RTHandler] = []
+        sub: list[RTToken] = []
+        for token in self._tokens:
+            if token.isMovement():
                 # when finding a movement, we are ending a previous
                 # and starting a new; this may just have metadata
                 rth = RTHandler()
                 rth.tokens = sub
                 post.append(rth)
                 sub = []
-            sub.append(t)
+            sub.append(token)
 
         if sub:
             rth = RTHandler()
@@ -1338,7 +1371,7 @@ class RTHandler:
             post.append(rth)
 
         if duplicateHeader:
-            alt = []
+            alt: list[RTHandler] = []
             # if no movement in this first handler, assume it is header info
             if not post[0].definesMovement():
                 handlerHead = post[0]
@@ -1358,25 +1391,28 @@ class RTHandler:
     # --------------------------------------------------------------------------
     # access tokens
 
-    def _getTokens(self):
+    @property
+    def tokens(self) -> list[RTToken]:
+        '''
+        Get or set tokens for this Handler.
+        '''
         if not self._tokens:
             raise RTHandlerException('must process tokens before calling split')
         return self._tokens
 
-    def _setTokens(self, tokens):
-        '''Assign tokens to this Handler.
+    @tokens.setter
+    def tokens(self, tokens: list[RTToken]) -> None:
+        '''
+        Assign tokens to this Handler.
         '''
         self._tokens = tokens
 
-    tokens = property(_getTokens, _setTokens,
-                      doc='''Get or set tokens for this Handler.
-        ''')
-
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._tokens)
 
-    def __add__(self, other):
-        '''Return a new handler adding the tokens in both
+    def __add__(self, other: RTHandler) -> RTHandler:
+        '''
+        Return a new handler adding the tokens in both
         '''
         rth = self.__class__()  # will get the same class type
         rth.tokens = self._tokens + other._tokens
@@ -1390,19 +1426,20 @@ class RTFile(prebase.ProtoM21Object):
     Roman Text File access.
     '''
 
-    def __init__(self):
-        self.file = None
-        self.filename = None
+    def __init__(self) -> None:
+        self.file: t.IO[str] | None = None
+        self.filename: str | pathlib.Path | None = None
 
-    def open(self, filename):
+    def open(self, filename: str | pathlib.Path) -> None:
         '''
         Open a file for reading, trying a variety of encodings and then
         trying them again with an "ignore" flag if it is not possible.
         '''
+        encoding: str | None
         for encoding in ('utf-8', 'macintosh', 'latin-1', 'utf-16'):
             try:
                 # pylint: disable=consider-using-with
-                self.file = io.open(filename, encoding=encoding)
+                self.file = open(filename, encoding=encoding)
                 if self.file is not None:
                     break
             except UnicodeDecodeError:
@@ -1411,7 +1448,7 @@ class RTFile(prebase.ProtoM21Object):
             for encoding in ('utf-8', 'macintosh', 'latin-1', 'utf-16', None):
                 try:
                     # pylint: disable=consider-using-with
-                    self.file = io.open(filename, encoding=encoding, errors='ignore')
+                    self.file = open(filename, encoding=encoding, errors='ignore')
                     if self.file is not None:
                         break
                 except UnicodeDecodeError:
@@ -1422,27 +1459,32 @@ class RTFile(prebase.ProtoM21Object):
 
         self.filename = filename
 
-    def openFileLike(self, fileLike):
-        '''Assign a file-like object, such as those provided by StringIO, as an
+    def openFileLike(self, fileLike: t.IO[str]) -> None:
+        '''
+        Assign a file-like object, such as those provided by StringIO, as an
         open file object.
         '''
         self.file = fileLike  # already 'open'
 
-    def _reprInternal(self):
+    def _reprInternal(self) -> str:
         return ''
 
-    def close(self):
-        self.file.close()
+    def close(self) -> None:
+        openFile = t.cast('t.IO[str]', self.file)
+        openFile.close()
 
-    def read(self):
-        '''Read a file. Note that this calls readstr, which processes all tokens.
+    def read(self) -> RTHandler:
+        '''
+        Read a file. Note that this calls readstr, which processes all tokens.
 
         If `number` is given, a work number will be extracted if possible.
         '''
-        return self.readstr(self.file.read())
+        openFile = t.cast('t.IO[str]', self.file)
+        return self.readstr(openFile.read())
 
-    def readstr(self, strSrc):
-        '''Read a string and process all Tokens. Returns a ABCHandler instance.
+    def readstr(self, strSrc: str) -> RTHandler:
+        '''
+        Read a string and process all Tokens. Returns a ABCHandler instance.
         '''
         handler = RTHandler()
         # return the handler instance
@@ -1454,52 +1496,65 @@ class RTFile(prebase.ProtoM21Object):
 
 class Test(unittest.TestCase):
 
-    def testBasicA(self):
+    def testBasicA(self) -> None:
         from music21.romanText import testFiles
         for fileStr in testFiles.ALL:
             f = RTFile()
             unused_rth = f.readstr(fileStr)  # get a handler from a string
 
-    def testReA(self):
+    def testReA(self) -> None:
         # gets the index of the end of the measure indication
         g = reMeasureTag.match('m1 g: V b2 i')
+        assert g is not None, 'reMeasureTag did not match'
         self.assertEqual(g.end(), 2)
         self.assertEqual(g.group(0), 'm1')
 
         self.assertEqual(reMeasureTag.match('Time Signature: 2/2'), None)
 
         g = reMeasureTag.match('m3-4=m1-2')
+        assert g is not None, 'reMeasureTag did not match'
         self.assertEqual(g.end(), 4)
         self.assertEqual(g.start(), 0)
         self.assertEqual(g.group(0), 'm3-4')
 
         g = reMeasureTag.match('m123-432=m1120-24234')
+        assert g is not None, 'reMeasureTag did not match'
         self.assertEqual(g.group(0), 'm123-432')
 
         g = reMeasureTag.match('m231a IV6 b4 C: V')
+        assert g is not None, 'reMeasureTag did not match'
         self.assertEqual(g.group(0), 'm231a')
 
         g = reMeasureTag.match('m123b-432b=m1120a-24234a')
+        assert g is not None, 'reMeasureTag did not match'
         self.assertEqual(g.group(0), 'm123b-432b')
 
         g = reMeasureTag.match('m231var1 IV6 b4 C: V')
+        assert g is not None, 'reMeasureTag did not match'
         self.assertEqual(g.group(0), 'm231')
 
         # this only works if it starts the string
         g = reVariant.match('var1 IV6 b4 C: V')
+        assert g is not None, 'reVariant did not match'
         self.assertEqual(g.group(0), 'var1')
 
         g = reAnalyticKeyAtom.match('Bb:')
+        assert g is not None, 'reAnalyticKeyAtom did not match'
         self.assertEqual(g.group(0), 'Bb:')
         g = reAnalyticKeyAtom.match('F#:')
+        assert g is not None, 'reAnalyticKeyAtom did not match'
         self.assertEqual(g.group(0), 'F#:')
         g = reAnalyticKeyAtom.match('f#:')
+        assert g is not None, 'reAnalyticKeyAtom did not match'
         self.assertEqual(g.group(0), 'f#:')
         g = reAnalyticKeyAtom.match('b:')
+        assert g is not None, 'reAnalyticKeyAtom did not match'
         self.assertEqual(g.group(0), 'b:')
         g = reAnalyticKeyAtom.match('bb:')
+        assert g is not None, 'reAnalyticKeyAtom did not match'
         self.assertEqual(g.group(0), 'bb:')
         g = reAnalyticKeyAtom.match('g:')
+        assert g is not None, 'reAnalyticKeyAtom did not match'
         self.assertEqual(g.group(0), 'g:')
 
         # beats do not have a colon
@@ -1507,15 +1562,17 @@ class Test(unittest.TestCase):
         self.assertEqual(reKeyAtom.match('b2.5'), None)
 
         g = reBeatAtom.match('b2.5')
+        assert g is not None, 'reBeatAtom did not match'
         self.assertEqual(g.group(0), 'b2.5')
 
         g = reBeatAtom.match('bVII')
         self.assertEqual(g, None)
 
         g = reBeatAtom.match('b1.66.5')
+        assert g is not None, 'reBeatAtom did not match'
         self.assertEqual(g.group(0), 'b1.66.5')
 
-    def testMeasureAttributeProcessing(self):
+    def testMeasureAttributeProcessing(self) -> None:
         rtm = RTMeasure('m17var1 vi b2 IV b2.5 viio6/4 b3.5 I')
         self.assertEqual(rtm.data, 'vi b2 IV b2.5 viio6/4 b3.5 I')
         self.assertEqual(rtm.number, [17])
@@ -1554,7 +1611,7 @@ class Test(unittest.TestCase):
         self.assertEqual(rtm.variantNumber, None)
         self.assertTrue(rtm.isCopyDefinition)
 
-    def testTokenDefinition(self):
+    def testTokenDefinition(self) -> None:
         # test that we are always getting the right number of tokens
         from music21.romanText import testFiles
 
@@ -1562,24 +1619,24 @@ class Test(unittest.TestCase):
         rth.process(testFiles.mozartK279)
 
         count = 0
-        for t in rth._tokens:
-            if t.isMovement():
+        for token in rth._tokens:
+            if token.isMovement():
                 count += 1
         self.assertEqual(count, 3)
 
         rth.process(testFiles.riemenschneider001)
         count = 0
-        for t in rth._tokens:
-            if t.isMeasure():
-                # print(t.src)
+        for token in rth._tokens:
+            if token.isMeasure():
+                # print(token.src)
                 count += 1
         # 21, 2 variants, and one pickup
         self.assertEqual(count, 21 + 2 + 1)
 
         count = 0
-        for t in rth._tokens:
-            if t.isMeasure():
-                for a in t.atoms:
+        for token in rth._tokens:
+            if isinstance(token, RTMeasure):
+                for a in token.atoms:
                     if isinstance(a, RTAnalyticKey):
                         count += 1
         self.assertEqual(count, 1)

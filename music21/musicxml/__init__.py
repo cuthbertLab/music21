@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         musicxml/__init__.py
 # Purpose:      Access to musicxml library
@@ -6,14 +5,20 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010-2016 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-2016 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
+
 __all__ = [
-    'archiveTools', 'lilypondTestSuite', 'm21ToXml',
+    'archiveTools',
+    'lilypondTestSuite',
+    'm21ToXml',
     'partStaffExporter',
-    'test_m21ToXml', 'test_xmlToM21',
-    'xmlObjects', 'xmlToM21',
+    'test_m21ToXml',
+    'test_xmlToM21',
+    'xmlObjects',
+    'xmlToM21',
 ]
 
 from music21.musicxml import archiveTools

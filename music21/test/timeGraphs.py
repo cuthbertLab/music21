@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:          timeGraphs.py
 # Purpose:       time how long it takes to run music21 commands
@@ -6,10 +5,13 @@
 # Authors:       Michael Scott Asato Cuthbert
 #                Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2020 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2020 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 # pragma: no cover
+from __future__ import annotations
+
+import copy
 import cProfile
 import pstats
 # import time
@@ -20,7 +22,8 @@ import music21
 
 
 class Test:
-    '''Base class for timed tests that need music21 imported
+    '''
+    Base class for timed tests that need music21 imported
     '''
 
 
@@ -138,8 +141,8 @@ class TestMusicXMLOutputParts(Test):
 class TestCreateTimeSignature(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         # create 500 time signatures
@@ -150,8 +153,8 @@ class TestCreateTimeSignature(Test):
 class TestCreateDurations(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         # create 500 time signatures
@@ -163,8 +166,8 @@ class TestCreateDurations(Test):
 class TestParseABC(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         # create 500 time signatures
@@ -205,8 +208,8 @@ class TestGetContextByClassA(Test):
 class TestParseRNText(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         self.t.runParseMonteverdiRNText()
@@ -422,17 +425,44 @@ class TestRomantextParse(Test):
         self.converter.parse(self.tf.monteverdi_3_13)
 
 
+class TestDeepcopyNote(Test):
+    def __init__(self):
+        self.bach = music21.corpus.parse('bwv66.6')
+
+    def testFocus(self):
+        copy.deepcopy(self.bach)
+
+
+class TestRecursion(Test):
+    def __init__(self):
+        self.bach = music21.corpus.parse('bwv66.6')
+
+    def testFocus(self):
+        for _ in self.bach.recurse():
+            pass
+
+
+class TestChordifySchumann(Test):
+    def __init__(self):
+        self.schumann = music21.corpus.parse('schumann_robert/opus41no1/movement1')
+
+    def testFocus(self):
+        self.schumann.chordify()
+
+
 def main(TestClass):
+    MIN_FRACTION_TO_REPORT = 0.3
+
     t = TestClass()
     with cProfile.Profile() as pr:
         t.testFocus()
 
     stats = pstats.Stats(pr)
-    stats.sort_stats(pstats.SortKey.CUMULATIVE)
-    stats.print_stats(0.3)
+    stats.sort_stats(pstats.SortKey.TIME)
+    stats.print_stats(MIN_FRACTION_TO_REPORT)
 
 
 if __name__ == '__main__':
-    main(TestImportPiano)
+    main(TestChordifySchumann)
 
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         noteworthy/translate.py
 # Purpose:      translates Noteworthy Composer's NWCTXT format
@@ -6,7 +5,7 @@
 # Authors:      Jordi Bartolome
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-2012 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -30,14 +29,14 @@ Module to translate Noteworthy Composer's NWCTXT format to music21.
 # |Ending|Endings:1
 # |Ending|Endings:2,D
 #
-# ...as expression
+# As expression
 # |TempoVariance|Style:Fermata|Pause:3|Pos:-4
 #
-# ...as spanner
+# As spanner
 # |TempoVariance|Style:Accelerando|Pos:-6
 #
 #
-# ...beams:
+# Beams:
 # |Note|Dur:8th|Pos:0|Opts:Stem=Down,Beam=First
 # |Note|Dur:8th|Pos:0|Opts:Stem=Down,Beam
 # |Note|Dur:8th|Pos:0|Opts:Stem=Down,Beam
@@ -54,29 +53,38 @@ Module to translate Noteworthy Composer's NWCTXT format to music21.
 # low priority:
 # |MPC|Controller:vol|Style:Linear Sweep|TimeRes:Whole|SweepRes:1|
 #                        Pt1:0,127|Pt2:8,30|Pos:8|Wide:Y|Placement:BestFitForward
-#
-# Pos2? Dur2?
-# |Chord|Dur:8th|Pos:-4,n-3,b-2,#-1,x0,v1,2x|Opts:Stem=Down,Crescendo|Dur2:8th,DblDotted|Pos2:3x
+from __future__ import annotations
 
+import re
 import unittest
-import warnings
+
 from music21 import bar
+from music21 import base
 from music21 import chord
 from music21 import clef
 from music21 import common
 from music21 import duration
 from music21 import dynamics
+from music21 import environment
+from music21 import expressions
+from music21.exceptions21 import Music21Exception
+from music21 import instrument
+from music21 import interval
 from music21 import key
+from music21 import metadata
 from music21 import meter
 from music21 import note
 from music21 import pitch
 from music21 import repeat
 from music21 import spanner
 from music21 import stream
+from music21 import tempo
 from music21 import tie
-from music21.exceptions21 import Music21Exception
 
-from music21 import environment
+from music21.common.numberTools import opFrac
+from music21.common.types import OffsetQL
+from music21.noteworthy.dictionaries import dictionaries
+
 environLocal = environment.Environment('noteworthy.translate')
 
 
@@ -90,22 +98,26 @@ class NoteworthyTranslator:
     stores all the data about the current parse context (whether we're in a slur, tuplet, etc.)
     '''
 
-    def __init__(self):
-        self.currentPart = None
-        self.currentMeasure = None
+    def __init__(self) -> None:
+        self.currentPart: stream.Part|None = None
+        self.currentMeasure: stream.Measure = stream.Measure()
+        self.measureNumber = 0
+        self.currentEnding = 1
+        self.repeatedMeasures: list[stream.Measure] = []
         self.score = stream.Score()
 
         self.currentClef = 'TREBLE'
         self.currentKey = key.KeySignature(0)
 
-        self.withinSlur = False
-        self.beginningSlurNote = None
-        self.withinTie = False
+        self.openSlurs: list[tuple[note.GeneralNote, stream.Measure, OffsetQL, int]] = []
+        self.tiedSteps: dict[tuple[str, int], tuple[stream.Measure|None, OffsetQL]] = {}
+        self.positionMeasure: stream.Measure|None = None
+        self.measurePosition: OffsetQL = 0.0
 
         self.lyricPosition = 0
-        self.lyrics = []
+        self.lyrics: list[str] = []
 
-        self.activeAccidentals = {}
+        self.activeAccidentals: dict[str, str] = {}
 
     def parseFile(self, filePath):
         try:
@@ -125,8 +137,6 @@ class NoteworthyTranslator:
 
         Returns a :class:`~music21.stream.Score` object
 
-
-
         >>> data = []
         >>> data.append('!NoteWorthyComposer(2.0)\n')
         >>> data.append('|AddStaff|\n')
@@ -143,7 +153,6 @@ class NoteworthyTranslator:
                 {0.0} <music21.clef.BassClef>
                 {0.0} <music21.meter.TimeSignature 4/4>
                 {0.0} <music21.note.Note E>
-
         '''
         # Main
         for pi in dataList:
@@ -156,7 +165,13 @@ class NoteworthyTranslator:
             for attribute in sections[2:]:
                 try:
                     (name, value) = attribute.split(':', 1)
-                    attributes[name] = value
+                    if command == 'Chord' and (name in ('Dur', 'Pos')):
+                        if attributes.get(name) is None:
+                            attributes[name] = [value]
+                        else:
+                            attributes[name].append(value)
+                    else:
+                        attributes[name] = value
                 except ValueError:
                     if attribute.strip() == '':
                         pass
@@ -164,38 +179,51 @@ class NoteworthyTranslator:
                         raise NoteworthyTranslateException(
                             f'Cannot unpack value from {attribute} in {pi}')
 
-            if command == 'Note':
-                self.translateNote(attributes)
-                self.lyricPosition += 1
-            elif command == 'Clef':
-                self.createClef(attributes)
-            elif command == 'Rest':
-                self.translateRest(attributes)
-            elif command == 'Key':
-                self.createKey(attributes)
-            elif command == 'TimeSig':
-                self.createTimeSignature(attributes)
-            elif command == 'Chord':
-                self.translateChord(attributes)
-                self.lyricPosition += 1
-            elif command == 'AddStaff':
-                self.createPart()
-                self.currentKey = key.KeySignature(0)
-                self.activeAccidentals = {}
-                self.lyrics = []
-                self.lyricPosition = 0
-            elif command == 'Lyric1':
-                self.lyrics = self.createLyrics(attributes)
-            elif command == 'Bar':
-                self.createBarlines(attributes)
-            elif command == 'Flow':
-                self.createOtherRepetitions(attributes)
-            elif command == 'DynamicVariance':
-                self.createDynamicVariance(attributes)
-            elif command == 'Dynamic':
-                self.createDynamics(attributes)
+            try:
+                if command == 'AddStaff':
+                    self.createStaff(attributes)
+                elif command == 'Bar':
+                    self.createBarlines(attributes)
+                elif command == 'Chord':
+                    self.translateChord(attributes)
+                    self.lyricPosition += 1
+                elif command == 'Clef':
+                    self.createClef(attributes)
+                elif command == 'Dynamic':
+                    self.createDynamics(attributes)
+                elif command == 'DynamicVariance':
+                    self.createDynamicVariance(attributes)
+                elif command == 'Ending':
+                    self.createEnding(attributes)
+                elif command == 'Flow':
+                    self.createOtherRepetitions(attributes)
+                elif command == 'Key':
+                    self.createKey(attributes)
+                elif command == 'Lyric1':
+                    self.lyrics = self.createLyrics(attributes)
+                elif command == 'Note':
+                    self.translateNote(attributes)
+                    self.lyricPosition += 1
+                elif command == 'Rest':
+                    self.translateRest(attributes)
+                elif command == 'RestChord':
+                    self.translateRestChord(attributes)
+                    self.lyricPosition += 1
+                elif command == 'SongInfo':
+                    self.createSongInfo(attributes)
+                elif command == 'StaffInstrument':
+                    self.createStaffInstrument(attributes)
+                elif command == 'Tempo':
+                    self.createTempo(attributes)
+                elif command == 'Text':
+                    self.createText(attributes)
+                elif command == 'TimeSig':
+                    self.createTimeSignature(attributes)
+            except Exception as e:
+                print(f'Cannot create object from "{attributes}"')
+                raise NoteworthyTranslateException from e
 
-        # Add the last Stuff
+                # Add the last Stuff
         if self.currentMeasure:
             self.currentPart.append(self.currentMeasure)
 
@@ -212,26 +240,21 @@ class NoteworthyTranslator:
 
         DurationInfo is a string like:
 
-            Whole,Dotted,Slur
+            Whole,Dotted
 
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> n = note.Note()
+        >>> nwt.setDurationForObject(n, 'Half')
+        >>> n.duration
+        <music21.duration.Duration 2.0>
         '''
-        from music21 import noteworthy
-        dictionaries = noteworthy.dictionaries
-
         parts = durationInfo.split(',')
         lengthNote = parts[0]
-        thisNoteIsSlurred = False
         durationObject = duration.Duration(dictionaries['dictionaryNoteLength'][lengthNote])
 
         for kk in parts:
             if kk == 'Grace':
-                # Now it doesn't work, the function for grace notes have to be added here
-                warnings.warn('skipping grace note')
-                return
-            elif kk == 'Slur':
-                if self.withinSlur is False:
-                    self.beginningSlurNote = generalNote
-                thisNoteIsSlurred = True
+                durationObject = durationObject.getGraceDuration()
             elif kk == 'Dotted':
                 durationObject.dots = 1
             elif kk == 'DblDotted':
@@ -243,35 +266,44 @@ class NoteworthyTranslator:
 
         generalNote.duration = durationObject
 
-        # if Slur
-        if self.withinSlur is True and thisNoteIsSlurred is False:
-            music21SlurObj = spanner.Slur(self.beginningSlurNote, generalNote)
-            self.currentMeasure.append(music21SlurObj)
-            self.withinSlur = False
-        elif thisNoteIsSlurred is True:
-            self.withinSlur = True
-        else:
-            self.withinSlur = False
-
     def setTieFromPitchInfo(self, noteOrChord, pitchInfo):
         '''
-        sets the tie status for a noteOrChord from the pitchInfo
+        Sets the ties of a note or chord, about to go at the current position,
+        from its Pos info.  A position ending in ``^`` is tied to the note on
+        the same staff line or space, under whatever clef, that starts where
+        the tied note ends, whatever group or voice it comes in.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> c = chord.Chord('C5 E5')
+        >>> nwt.setTieFromPitchInfo(c, '1^,3')
+        >>> [n.tie for n in c]
+        [<music21.tie.Tie start>, None]
+        >>> nwt.appendSimultaneous([(c, '4th')])
+        >>> c = chord.Chord('C5 E5')
+        >>> nwt.setTieFromPitchInfo(c, '1,3')
+        >>> [n.tie for n in c]
+        [<music21.tie.Tie stop>, None]
         '''
-        thisNoteBeginsATie = False
-        thisNoteIsTied = False
-
-        if pitchInfo[-1] == '^':
-            if self.withinTie is False:
-                thisNoteBeginsATie = True
-            thisNoteIsTied = True
-            self.withinTie = True
-
-        # if Tied
-        if thisNoteBeginsATie:
-            noteOrChord.tie = tie.Tie('start')
-        if self.withinTie is True and thisNoteIsTied is False:
-            noteOrChord.tie = tie.Tie('stop')
-            self.withinTie = False
+        offset = self.currentPosition()
+        end = opFrac(offset + noteOrChord.quarterLength)
+        notes = list(noteOrChord) if isinstance(noteOrChord, chord.Chord) else [noteOrChord]
+        for n, posInfo in zip(notes, pitchInfo.split(',')):
+            tiedOn = posInfo.endswith('^')
+            step = self.getStepAndOctaveFromPosition(int(re.search(r'-?\d+', posInfo).group()))
+            tiedFrom = False
+            if step in self.tiedSteps:
+                tiedMeasure, tiedEnd = self.tiedSteps.pop(step)
+                tiedFrom = ((tiedMeasure is None or tiedMeasure is self.currentMeasure)
+                            and tiedEnd == offset)
+            if tiedFrom and tiedOn:
+                n.tie = tie.Tie('continue')
+            elif tiedOn:
+                n.tie = tie.Tie('start')
+            elif tiedFrom:
+                n.tie = tie.Tie('stop')
+            if tiedOn:
+                self.tiedSteps[step] = (self.currentMeasure, end)
 
     def getPitchFromPositionInfo(self, posInfo):
         # noinspection PyShadowingNames
@@ -300,31 +332,23 @@ class NoteworthyTranslator:
         returns a list of pitch objects given the Pos:... info
         for a chord.
 
-
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentClef = 'BASS'
         >>> pList = nwt.getMultiplePitchesFromPositionInfo('1,b3,5^')
         >>> pList
         [<music21.pitch.Pitch E3>, <music21.pitch.Pitch G-3>, <music21.pitch.Pitch B3>]
         '''
-        # from music21 import noteworthy
-        # dictionaries = noteworthy.dictionaries
-        pos = posInfo.rstrip('^')  # remove any tie
-        # What does this do???
-        pos = pos.rstrip('x')
-        pos = pos.rstrip('X')
-        pos = pos.rstrip('z')
         pitchList = []
 
-        for thisPos in pos.split(','):
-            p = self.getOnePitchFromPosition(thisPos)
+        for thisPos in posInfo.split(','):
+            p = self.getPitchFromPositionInfo(thisPos)
             pitchList.append(p)
         return pitchList
 
     def getOnePitchFromPosition(self, pos):
         # noinspection PyShadowingNames
         '''
-        get one pitch from a position...
+        Get one pitch from a position:
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentClef = 'BASS'
@@ -377,46 +401,39 @@ class NoteworthyTranslator:
         >>> (step, octave)
         ('G', 3)
         '''
-        from music21 import noteworthy
-        dictionaries = noteworthy.dictionaries
-
-        octave = 4
         currentClef = self.currentClef
-        dictionary = ''
-
-        minPosition = 1
         if currentClef == 'TREBLE8dw':
             octave = 4
             minPosition = 1
-            dictionary = 'dictionaryTreble'
+            dictionary = dictionaries['dictionaryTreble']
         elif currentClef == 'TREBLE8up':
             octave = 6
             minPosition = 1
-            dictionary = 'dictionaryTreble'
-        elif currentClef == 'BASS':
+            dictionary = dictionaries['dictionaryTreble']
+        elif currentClef in ('BASS', 'PERCUSSION'):
             octave = 3
             minPosition = -1
-            dictionary = 'dictionaryBass'
+            dictionary = dictionaries['dictionaryBass']
         elif currentClef == 'BASS8dw':
             octave = 2
             minPosition = -1
-            dictionary = 'dictionaryBass'
+            dictionary = dictionaries['dictionaryBass']
         elif currentClef == 'BASS8up':
             octave = 4
             minPosition = -1
-            dictionary = 'dictionaryBass'
+            dictionary = dictionaries['dictionaryBass']
         elif currentClef == 'ALTO':
             octave = 4
             minPosition = 0
-            dictionary = 'dictionaryAlto'
+            dictionary = dictionaries['dictionaryAlto']
         elif currentClef == 'TENOR':
             octave = 3
             minPosition = -5
-            dictionary = 'dictionaryTenor'
+            dictionary = dictionaries['dictionaryTenor']
         else:  # 'TREBLE':
             octave = 5
             minPosition = 1
-            dictionary = 'dictionaryTreble'
+            dictionary = dictionaries['dictionaryTreble']
 
         while positionNote < minPosition or positionNote > (minPosition + 6):
             if positionNote < minPosition:
@@ -425,15 +442,13 @@ class NoteworthyTranslator:
             if positionNote > (minPosition + 6):
                 positionNote = positionNote - 7
                 octave = octave + 1
-        noteName = dictionaries[dictionary][positionNote]
+        noteName = dictionary[positionNote]
 
         return (noteName, octave)
 
     def translateNote(self, attributes):
         r'''
         Translation of a music21 note from a NWC note.
-
-
 
         >>> measure = stream.Measure()
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
@@ -448,25 +463,27 @@ class NoteworthyTranslator:
         >>> nwt.translateNote({'Dur': 'Half', 'Pos': '-3'})
         >>> measure[1]
         <music21.note.Note F#>
-
         '''
         durationInfo = attributes['Dur']
         pitchInfo = attributes['Pos']
 
-        n = note.Note()   # note!
+        p = self.getPitchFromPositionInfo(pitchInfo)
+
+        if self.currentClef == 'PERCUSSION':
+            n = note.Unpitched()
+            n.displayStep = p.step
+            n.displayOctave = p.octave
+        else:
+            n = note.Note(p)   # note!
 
         # durationInfo
         self.setDurationForObject(n, durationInfo)
 
         # pitchInfo
         self.setTieFromPitchInfo(n, pitchInfo)
-        n.pitch = self.getPitchFromPositionInfo(pitchInfo)
 
-        # if Lyrics
-        if self.lyrics and self.lyricPosition < len(self.lyrics):
-            n.addLyric(self.lyrics[self.lyricPosition])
-
-        self.currentMeasure.append(n)
+        self.addCurrentLyric(n)
+        self.appendSimultaneous([(n, durationInfo)])
 
     def translateChord(self, attributes):
         r'''
@@ -476,39 +493,227 @@ class NoteworthyTranslator:
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentMeasure = measure
-        >>> nwt.translateChord({'Dur': 'Half', 'Pos': '1,3,#5'})
+        >>> nwt.translateChord({'Dur': ['Half'], 'Pos': ['1,3,#5']})
         >>> measure[0]
         <music21.chord.Chord C5 E5 G#5>
 
         Chords also inherit accidentals:
-        >>> nwt.translateChord({'Dur': 'Half', 'Pos': '1,3,5'})
+        >>> nwt.translateChord({'Dur': ['Half'], 'Pos': ['1,3,5']})
         >>> measure[1]
         <music21.chord.Chord C5 E5 G#5>
-
         '''
-        durationInfo = attributes['Dur']
-        pitchInfo = attributes['Pos']
+        groups = list(zip(attributes['Dur'], attributes['Pos']))
+        if 'Dur2' in attributes:
+            groups.append((attributes['Dur2'], attributes['Pos2']))
+        chords = [(self.createChord(durationInfo, pitchInfo), durationInfo)
+                  for durationInfo, pitchInfo in groups]
+        self.addCurrentLyric(chords[0][0])
+        self.appendSimultaneous(chords)
 
-        c = chord.Chord()   # note!
+    def translateRestChord(self, attributes: dict[str, str]) -> None:
+        '''
+        Translation of a NWC rest chord: a rest and the chord sounding with it.
 
-        # durationInfo
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> nwt.translateRestChord({'Dur': 'Half', 'Dur2': '4th', 'Pos2': '-1,1'})
+        >>> nwt.currentMeasure.show('text', addEndTimes=True)
+        {0.0 - 2.0} <music21.stream.Voice 0>
+            {0.0 - 2.0} <music21.note.Rest half>
+        {0.0 - 1.0} <music21.stream.Voice 1>
+            {0.0 - 1.0} <music21.chord.Chord A4 C5>
+
+        * New in v11.
+        '''
+        c = self.createChord(attributes['Dur2'], attributes['Pos2'])
+        r = note.Rest()
+        self.setDurationForObject(r, attributes['Dur'])
+        self.addCurrentLyric(c)
+        self.appendSimultaneous([(r, attributes['Dur']), (c, attributes['Dur2'])])
+
+    def createChord(self, durationInfo: str, pitchInfo: str) -> chord.Chord:
+        '''
+        Returns a chord from the Dur and Pos info of one group of NWC chord notes.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.createChord('8th', '-1,1^')
+        <music21.chord.Chord A4 C5>
+
+        * New in v11.
+        '''
+        c = chord.Chord()
         self.setDurationForObject(c, durationInfo)
-
-        # pitchInfo
-        self.setTieFromPitchInfo(c, pitchInfo)
         c.pitches = self.getMultiplePitchesFromPositionInfo(pitchInfo)
+        self.setTieFromPitchInfo(c, pitchInfo)
+        return c
 
-        # if Lyrics
+    def addCurrentLyric(self, generalNote: note.GeneralNote) -> None:
+        '''
+        Gives a note or chord the current lyric syllable, if there is one.
+
+        * New in v11.
+        '''
         if self.lyrics and self.lyricPosition < len(self.lyrics):
-            c.addLyric(self.lyrics[self.lyricPosition])
+            generalNote.addLyric(self.lyrics[self.lyricPosition])
 
-        self.currentMeasure.append(c)
+    def appendSimultaneous(self, notesAndDurInfo: list[tuple[note.GeneralNote, str]]) -> None:
+        '''
+        Places notes, chords or rests, each with its Dur info, at the current
+        position in the measure, and moves the position on by the shortest of
+        them.  When more than one starts together, or a voice is still
+        sounding, each goes in a voice that is free at that position.  Slurs
+        in the Dur info are set with :meth:`setSlurs`.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> nwt.appendSimultaneous([(note.Note('C5', type='half'), 'Half'),
+        ...                         (note.Note('A4'), '4th')])
+        >>> nwt.appendSimultaneous([(note.Note('B4'), '4th')])
+        >>> nwt.currentMeasure.show('text')
+        {0.0} <music21.stream.Voice 0>
+            {0.0} <music21.note.Note C>
+        {0.0} <music21.stream.Voice 1>
+            {0.0} <music21.note.Note A>
+            {1.0} <music21.note.Note B>
+
+        When a slur starts, it continues until the first non-slurred note.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> nwt.appendSimultaneous([(note.Note('C5', type='half'), 'Half'),
+        ...                         (note.Note('A4'), '4th,Slur')])
+        >>> nwt.appendSimultaneous([(note.Note('B4'), '4th,Slur')])
+        >>> nwt.appendSimultaneous([(note.Note('D5'), '4th')])
+        >>> nwt.currentMeasure.getElementsByClass(spanner.Slur).first()
+        <music21.spanner.Slur <music21.note.Note A><music21.note.Note D>>
+
+        * New in v11.
+        '''
+        measure = self.currentMeasure
+        offset = self.currentPosition()
+
+        voices = list(measure.voices)
+        if not voices and len(notesAndDurInfo) > 1:
+            firstVoice = stream.Voice(id=0)
+            notes = [(n.offset, n) for n in measure.getElementsByClass(note.GeneralNote)]
+            measure.remove([n for unused, n in notes])
+            for noteOffset, n in notes:
+                firstVoice.insert(noteOffset, n)
+            measure.insert(0, firstVoice)
+            voices.append(firstVoice)
+        freeVoices = sorted((v for v in voices if v.highestTime <= offset),
+                            key=lambda v: -v.highestTime)
+        for gn, unused_durationInfo in notesAndDurInfo:
+            if not voices:
+                measure.insert(offset, gn)
+            else:
+                if freeVoices:
+                    voice = freeVoices.pop(0)
+                else:
+                    voice = stream.Voice(id=len(voices))
+                    measure.insert(0, voice)
+                    voices.append(voice)
+                voice.insert(offset, gn)
+        self.setSlurs([(gn, 'Slur' in durationInfo.split(','))
+                       for gn, durationInfo in notesAndDurInfo])
+        self.measurePosition = opFrac(
+            offset + min(gn.quarterLength for gn, unused in notesAndDurInfo)
+        )
+
+    def setSlurs(self, notesAndIsSlurred: list[tuple[note.GeneralNote, bool]]) -> None:
+        '''
+        Starts, continues or ends slurs at the notes, chords or rests just
+        placed together at the current position.  Each comes paired with True
+        if its Dur info has Slur, otherwise False.
+
+        A slurred note is slurred to the next note that starts once it has
+        ended, in any voice.  When a chord has two groups (Dur and Dur2), a
+        slur from the first group goes to the first group of the next chord,
+        and a slur from the second group goes to its second group.  If the
+        next notes have no such group, or it is a rest, the slur goes to the
+        first slurred note, or else to the first note that is not a rest.
+        Multiple slurred notes in a row will be placed in a single slur.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> nwt.setSlurs([(note.Note('C5'), True), (note.Note('E5'), True)])
+        >>> nwt.measurePosition = 1.0
+        >>> nwt.setSlurs([(note.Note('D5'), False), (note.Note('F5'), False)])
+        >>> for sl in nwt.currentMeasure.getElementsByClass(spanner.Slur):
+        ...     sl
+        <music21.spanner.Slur <music21.note.Note C><music21.note.Note D>>
+        <music21.spanner.Slur <music21.note.Note E><music21.note.Note F>>
+
+        * New in v11.
+        '''
+        offset = self.currentPosition()
+        ended = [openSlur for openSlur in self.openSlurs
+                 if openSlur[1] is not self.currentMeasure or openSlur[2] <= offset]
+        fallback = min(range(len(notesAndIsSlurred)),
+                       key=lambda i: (not notesAndIsSlurred[i][1], notesAndIsSlurred[i][0].isRest))
+
+        def landing(group: int) -> int:
+            '''
+            Returns the index of the note where a slur from this group ends.
+            '''
+            if group < len(notesAndIsSlurred) and not notesAndIsSlurred[group][0].isRest:
+                return group
+            return fallback
+
+        for i, (gn, slurred) in enumerate(notesAndIsSlurred):
+            arriving = [openSlur for openSlur in ended if landing(openSlur[3]) == i]
+            end = opFrac(offset + gn.quarterLength)
+            if slurred and arriving:
+                start = arriving.pop(0)[0]
+                self.openSlurs = [openSlur for openSlur in self.openSlurs
+                                  if openSlur[0] is not start]
+                self.openSlurs.append((start, self.currentMeasure, end, i))
+            elif slurred:
+                self.openSlurs.append((gn, self.currentMeasure, end, i))
+            for start, unused_measure, unused_end, unused_group in arriving:
+                self.currentMeasure.append(spanner.Slur(start, gn))
+                self.openSlurs = [openSlur for openSlur in self.openSlurs
+                                  if openSlur[0] is not start]
+
+    def currentPosition(self) -> OffsetQL:
+        '''
+        Returns the offset in the current measure where the next note, chord,
+        rest, clef or other object goes: the end of the measure's contents
+        when first used in a measure, then the position moved on by
+        :meth:`appendSimultaneous`.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> nwt.appendSimultaneous([(note.Note(type='half'), 'Half'), (note.Note(), '4th')])
+        >>> nwt.currentPosition()
+        1.0
+
+        * New in v11.
+        '''
+        if self.positionMeasure is not self.currentMeasure:
+            self.positionMeasure = self.currentMeasure
+            self.measurePosition = self.currentMeasure.highestTime
+        return self.measurePosition
+
+    def insertAtPosition(self, element: base.Music21Object) -> None:
+        '''
+        Inserts a clef, key, dynamic or other object into the current measure
+        at the current position.
+
+        >>> nwt = noteworthy.translate.NoteworthyTranslator()
+        >>> nwt.currentMeasure = stream.Measure()
+        >>> nwt.appendSimultaneous([(note.Note(type='half'), 'Half'), (note.Note(), '4th')])
+        >>> nwt.insertAtPosition(dynamics.Dynamic('p'))
+        >>> nwt.currentMeasure.getElementsByClass(dynamics.Dynamic).first().offset
+        1.0
+
+        * New in v11.
+        '''
+        self.currentMeasure.insert(self.currentPosition(), element)
 
     def translateRest(self, attributes):
         r'''
         Translation of a music21 rest.  Adds the rest to the given measure.
-
-
 
         >>> measureIn = stream.Measure()
         >>> measureIn.append(note.Note('C#4', type='half'))
@@ -521,23 +726,19 @@ class NoteworthyTranslator:
         {0.0} <music21.note.Note C#>
         {2.0} <music21.note.Rest dotted-eighth>
         {2.75} <music21.note.Rest quarter>
-
         '''
         durationInfo = attributes['Dur']
 
         r = note.Rest()
         self.setDurationForObject(r, durationInfo)
-        self.currentMeasure.append(r)
+        self.appendSimultaneous([(r, durationInfo)])
 
     def createClef(self, attributes):
         r'''
         Add a new clef to the current measure and return the currentClef.
 
-
         Clef lines should look like: \|Clef\|Type:ClefType  or
         \|Clef\|Type:ClefType\|OctaveShift:Octave Down (or Up)
-
-
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentMeasure = stream.Measure()
@@ -550,18 +751,18 @@ class NoteworthyTranslator:
         >>> nwt.currentMeasure.show('text')
         {0.0} <music21.clef.TrebleClef>
         {0.0} <music21.clef.Bass8vbClef>
-
-
-
+        >>> nwt.createClef({'Type' : 'Percussion'})
+        >>> nwt.currentMeasure.show('text')
+        {0.0} <music21.clef.TrebleClef>
+        {0.0} <music21.clef.Bass8vbClef>
+        {0.0} <music21.clef.PercussionClef>
 
         If no clef can be found then it raises a NoteworthyTranslate exception
-
 
         >>> nwt.createClef({'Type' : 'OrangeClef'})
         Traceback (most recent call last):
         music21.noteworthy.translate.NoteworthyTranslateException: Did
             not find a proper clef in type, OrangeClef
-
         '''
         currentClef = None
         if 'OctaveShift' in attributes:
@@ -578,36 +779,42 @@ class NoteworthyTranslator:
         cl = attributes['Type']
         if cl == 'Treble':
             if octaveShift == 0:
-                self.currentMeasure.append(clef.TrebleClef())
+                self.insertAtPosition(clef.TrebleClef())
                 currentClef = 'TREBLE'
             elif octaveShift == -1:
-                self.currentMeasure.append(clef.Treble8vbClef())
+                self.insertAtPosition(clef.Treble8vbClef())
                 currentClef = 'TREBLE8dw'
             elif octaveShift == 1:
-                self.currentMeasure.append(clef.Treble8vaClef())
+                self.insertAtPosition(clef.Treble8vaClef())
                 currentClef = 'TREBLE8up'
 
         elif cl == 'Bass':
             if octaveShift == 0:
-                self.currentMeasure.append(clef.BassClef())
+                self.insertAtPosition(clef.BassClef())
                 currentClef = 'BASS'
             elif octaveShift == -1:
-                self.currentMeasure.append(clef.Bass8vbClef())
+                self.insertAtPosition(clef.Bass8vbClef())
                 currentClef = 'BASS8dw'
             elif octaveShift == 1:
-                self.currentMeasure.append(clef.Bass8vaClef())
+                self.insertAtPosition(clef.Bass8vaClef())
                 currentClef = 'BASS8up'
 
         elif cl == 'Alto':
             if octaveShift != 0:
                 raise NoteworthyTranslateException('cannot shift octaves on an alto clef')
-            self.currentMeasure.append(clef.AltoClef())
+            self.insertAtPosition(clef.AltoClef())
             currentClef = 'ALTO'
         elif cl == 'Tenor':
             if octaveShift != 0:
                 raise NoteworthyTranslateException('cannot shift octaves on a tenor clef')
-            self.currentMeasure.append(clef.TenorClef())
+            self.insertAtPosition(clef.TenorClef())
             currentClef = 'TENOR'
+        elif cl == 'Percussion':
+            c = clef.PercussionClef()
+            c.line = 2
+            self.insertAtPosition(c)
+            currentClef = 'PERCUSSION'
+
         if currentClef is None:
             raise NoteworthyTranslateException(f'Did not find a proper clef in type, {cl}')
         self.currentClef = currentClef
@@ -616,8 +823,6 @@ class NoteworthyTranslator:
         r'''
         Adds a new key signature to the given measure.
         Returns the number of sharps (negative for flats)
-
-
 
         >>> measureIn = stream.Measure()
         >>> measureIn.append(note.Rest(quarterLength=3.0))
@@ -631,21 +836,20 @@ class NoteworthyTranslator:
         {0.0} <music21.note.Rest dotted-half>
         {3.0} <music21.key.KeySignature of 4 sharps>
         '''
-        ke = attributes['Signature']
+
         currentSharps = 0
-        for a in range(len(ke)):
-            if ke[a] == '#':
-                currentSharps = currentSharps + 1
-            if ke[a] == 'b':
-                currentSharps = currentSharps - 1
+        for attribute in attributes['Signature']:
+            if attribute == '#':
+                currentSharps += 1
+            elif attribute == 'b':
+                currentSharps -= 1
         currentKey = key.KeySignature(currentSharps)
-        self.currentMeasure.append(currentKey)
+        self.insertAtPosition(currentKey)
         self.currentKey = currentKey
 
     def createTimeSignature(self, attributes):
         r'''
         Adding a time signature in the score.
-
 
         >>> measure = stream.Measure()
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
@@ -660,27 +864,26 @@ class NoteworthyTranslator:
         elif times == 'Common':
             times = '4/4'
 
-        self.currentMeasure.append(meter.TimeSignature(times))
+        m = meter.TimeSignature(times)
+        self.insertAtPosition(m)
 
     def createPart(self):
         '''
         Add a new part to the score.
         '''
-        if self.currentPart is None:
-            self.currentPart = stream.Part()
-            self.currentMeasure = stream.Measure()
-        else:
+        if self.currentPart is not None:
             self.currentPart.append(self.currentMeasure)
             self.score.insert(0, self.currentPart)
-            self.currentPart = stream.Part()
-            self.currentMeasure = stream.Measure()
+
+        self.currentPart = stream.Part()
+        self.currentMeasure = stream.Measure()
+        self.measureNumber = 0
 
     def createBarlines(self, attributes):
         r'''
-        Translates bar lines into music21.
-
-
-
+        Translates bar lines into music21.  Open ties that end at the bar
+        line carry over to the start of the next measure; other open ties
+        are dropped.
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentPart = stream.Part()
@@ -690,15 +893,27 @@ class NoteworthyTranslator:
         <music21.stream.Measure 0 offset=0.0>
         >>> nwt.currentMeasure.leftBarline
         <music21.bar.Repeat direction=start>
-
         '''
         self.activeAccidentals = {}
+        measureEnd = self.currentMeasure.highestTime
+        self.tiedSteps = {step: (None, 0.0)
+                          for step, (tiedMeasure, tiedEnd) in self.tiedSteps.items()
+                          if tiedMeasure is self.currentMeasure and tiedEnd == measureEnd}
 
         if 'Style' not in attributes:
             # pure barline
             self.currentPart.append(self.currentMeasure)
-            self.currentMeasure = stream.Measure()
+            self.currentMeasure = stream.Measure(number=self.measureNumber)
+            if len(self.repeatedMeasures) > 0:
+                self.repeatedMeasures.append(self.currentMeasure)
+            self.measureNumber += 1
             return
+
+        if len(self.repeatedMeasures) > 0:
+            rbSpanner = spanner.RepeatBracket(self.repeatedMeasures, number=self.currentEnding)
+            self.currentPart.append(rbSpanner)
+
+            self.repeatedMeasures = []
 
         style = attributes['Style']
 
@@ -738,16 +953,18 @@ class NoteworthyTranslator:
         else:
             raise NoteworthyTranslateException(f'cannot find a style {style} in our list')
 
+        self.currentMeasure.number = self.measureNumber
+        self.measureNumber += 1
+
     def createOtherRepetitions(self, attributes):
         r'''
         Repetitions like 'Coda', 'Segno' and some others.
-
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentMeasure = stream.Measure()
         >>> nwt.createOtherRepetitions({'Style' : 'ToCoda', 'Pos': '8',
         ...                             'Wide':'Y', 'Placement': 'BestFitForward'})
-        >>> 'Coda' in nwt.currentMeasure[0].classes
+        >>> isinstance(nwt.currentMeasure[0], repeat.Coda)
         True
         '''
         # DaCapoAlFine - Coda - Segno - ToCoda
@@ -766,12 +983,11 @@ class NoteworthyTranslator:
             g = repeat.Fine()
         else:
             raise NoteworthyTranslateException(f'Cannot get style from {str(attributes)}')
-        self.currentMeasure.append(g)
+        self.insertAtPosition(g)
 
     def createDynamicVariance(self, attributes):
         r'''
         Adding dynamics like "crescendo" to the measure.
-
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentMeasure = stream.Measure()
@@ -787,14 +1003,13 @@ class NoteworthyTranslator:
             g = dynamics.Diminuendo()
         else:
             pass
-            # raise NoteworthyTranslateException('Cannot get style from %s' % str(attributes))
+            # raise NoteworthyTranslateException(f'Cannot get style from {attributes}')
         if g is not None:
-            self.currentMeasure.append(g)
+            self.insertAtPosition(g)
 
     def createDynamics(self, attributes):
         r'''
         Adding dynamics like "fff", "pp", ... to the measure.
-
 
         >>> nwt = noteworthy.translate.NoteworthyTranslator()
         >>> nwt.currentMeasure = stream.Measure()
@@ -805,7 +1020,7 @@ class NoteworthyTranslator:
         # Dynamic case
         if 'Style' in attributes:
             g = dynamics.Dynamic(attributes['Style'])
-            self.currentMeasure.append(g)
+            self.insertAtPosition(g)
 
     def createLyrics(self, attributes):
         r'''
@@ -841,6 +1056,55 @@ class NoteworthyTranslator:
                     lyrics.append(ll)
         return lyrics
 
+    def createStaff(self, attributes):
+        self.createPart()
+        self.openSlurs = []
+        self.tiedSteps = {}
+        self.currentKey = key.KeySignature(0)
+        self.activeAccidentals = {}
+        self.lyrics = []
+        self.lyricPosition = 0
+        self.currentPart.partName = attributes.get('Name')
+        self.currentPart.partAbbreviation = attributes.get('Name')
+
+    def createStaffInstrument(self, attributes):
+        patch = int(attributes.get('Patch', 0))
+
+        staffInstru = instrument.instrumentFromMidiProgram(patch)
+        readTranspo = int(attributes.get('Trans', 0))
+        staffInstru.transposition = interval.Interval(readTranspo)
+        self.currentPart.append(staffInstru)
+
+    def createText(self, attributes):
+        text = attributes['Text']
+        # Rehearsal is associated to the score while TextExpression is staff-associated.
+        expr = expressions.TextExpression(text)
+        expr.placement = 'above' if int(attributes.get('Pos')) < 0 else 'below'
+        expr.style.relativeY = attributes.get('Pos')
+        self.insertAtPosition(expr)
+
+    def createSongInfo(self, attributes):
+        title = attributes.get('Title')
+        author = attributes.get('Author')
+        md = metadata.Metadata()
+        md.title = title
+        md.author = author
+        self.score.append(md)
+
+    def createEnding(self, attributes):
+        end = attributes['Endings']
+        if self.currentMeasure.leftBarline is None:
+            self.currentMeasure.leftBarline = bar.Barline()
+        self.repeatedMeasures = [self.currentMeasure]
+        endingType = end.split(',')[0]
+        self.currentEnding = int(endingType)
+
+    def createTempo(self, attributes):
+        tempo_value = attributes['Tempo']
+        mm = tempo.MetronomeMark(number=int(tempo_value))
+        self.currentMeasure.insert(0, mm)
+
+
 
 class NoteworthyTranslateException(Music21Exception):
     pass
@@ -856,6 +1120,270 @@ class Test(unittest.TestCase):
         self.assertEqual(str(myScore[note.Note].first().name), 'E')
         self.assertEqual(str(myScore[clef.Clef].first()),
                          '<music21.clef.BassClef>')
+
+    @staticmethod
+    def firstMeasureContents(lines: list[str]) -> list[tuple[float, float, str]]:
+        '''
+        The offset, length and pitches of each note and rest in the first measure.
+
+        AI-assisted (Claude).
+        '''
+        s = NoteworthyTranslator().parseList(['|AddStaff|', '|Clef|Type:Treble'] + lines)
+        m = s.parts.first().getElementsByClass(stream.Measure).first()
+        return sorted((float(e.getOffsetInHierarchy(m)), float(e.quarterLength),
+                       ' '.join(p.nameWithOctave for p in e.pitches) or 'rest')
+                      for e in m.recurse().notesAndRests)
+
+    def testChordWithTwoDurations(self):
+        self.assertEqual(self.firstMeasureContents([
+            '|Note|Dur:4th|Pos:0',
+            '|Chord|Dur:8th|Pos:-4,n-3,b-2,#-1,x0,v1,2x|Opts:Stem=Down,Crescendo'
+            + '|Dur2:8th,DblDotted|Pos2:3x',
+            '|Note|Dur:4th|Pos:-5',
+        ]), [
+            (0.0, 1.0, 'B4'),
+            (1.0, 0.5, 'E4 F4 G-4 A#4 B##4 C--5 D5'),
+            (1.0, 0.875, 'E5'),
+            (1.5, 1.0, 'D4'),
+        ])
+
+    def testRestChord(self):
+        self.assertEqual(self.firstMeasureContents([
+            '|Note|Dur:4th|Pos:0',
+            '|RestChord|Dur:Half|Opts:Stem=Up|Dur2:4th|Pos2:-1,1',
+            '|RestChord|Dur:4th|Dur2:4th|Pos2:-5',
+            '|Note|Dur:4th|Pos:0',
+        ]), [
+            (0.0, 1.0, 'B4'),
+            (1.0, 1.0, 'A4 C5'),
+            (1.0, 2.0, 'rest'),
+            (2.0, 1.0, 'D4'),
+            (2.0, 1.0, 'rest'),
+            (3.0, 1.0, 'B4'),
+        ])
+
+    def testNotesAfterGroupsFollowThePosition(self):
+        self.assertEqual(self.firstMeasureContents([
+            '|Chord|Dur:8th|Pos:-4|Dur2:8th,DblDotted|Pos2:3',
+            '|Note|Dur:4th|Pos:-5',
+            '|Note|Dur:4th|Pos:-4',
+        ]), [
+            (0.0, 0.5, 'E4'),
+            (0.0, 0.875, 'E5'),
+            (0.5, 1.0, 'D4'),
+            (1.5, 1.0, 'E4'),
+        ])
+        self.assertEqual(self.firstMeasureContents([
+            '|RestChord|Dur:Half|Dur2:4th|Pos2:-1,1',
+            '|Note|Dur:Half|Pos:0',
+            '|Note|Dur:4th|Pos:1',
+        ]), [
+            (0.0, 1.0, 'A4 C5'),
+            (0.0, 2.0, 'rest'),
+            (1.0, 2.0, 'B4'),
+            (3.0, 1.0, 'C5'),
+        ])
+        self.assertEqual(self.firstMeasureContents([
+            '|Note|Dur:4th,Triplet|Pos:0',
+            '|Note|Dur:4th,Triplet|Pos:1',
+            '|Note|Dur:4th,Triplet|Pos:2',
+            '|Chord|Dur:4th|Pos:-1|Dur2:Half|Pos2:3',
+        ]), [
+            (0.0, 2/3, 'B4'),
+            (2/3, 2/3, 'C5'),
+            (4/3, 2/3, 'D5'),
+            (2.0, 1.0, 'A4'),
+            (2.0, 2.0, 'E5'),
+        ])
+
+    @staticmethod
+    def parseTreble(lines: list[str]) -> stream.Score:
+        return NoteworthyTranslator().parseList(['|AddStaff|', '|Clef|Type:Treble'] + lines)
+
+    def testTiesFollowTheirPositions(self):
+        def ties(lines):
+            return sorted((n.pitch.nameWithOctave, float(c.getOffsetInHierarchy(s)),
+                           n.tie.type if n.tie else None)
+                          for s in [self.parseTreble(lines)]
+                          for c in s.recurse().getElementsByClass(chord.Chord)
+                          for n in c)
+
+        self.assertEqual(ties([
+            '|Chord|Dur:4th|Pos:1^|Dur2:4th|Pos2:3',
+            '|Chord|Dur:4th|Pos:1|Dur2:4th|Pos2:3',
+        ]), [('C5', 0.0, 'start'), ('C5', 1.0, 'stop'), ('E5', 0.0, None), ('E5', 1.0, None)])
+        self.assertEqual(ties([
+            '|Chord|Dur:4th|Pos:1^|Dur2:4th|Pos2:3^',
+            '|Chord|Dur:4th|Pos:1|Dur2:4th|Pos2:3',
+        ]), [('C5', 0.0, 'start'), ('C5', 1.0, 'stop'),
+             ('E5', 0.0, 'start'), ('E5', 1.0, 'stop')])
+
+    def testTiesFollowTheirPitches(self):
+        def ties(lines):
+            return [(float(n.getOffsetInHierarchy(s)), n.tie.type if n.tie else None)
+                    for s in [self.parseTreble(lines)]
+                    for n in s.recurse().notes]
+
+        self.assertEqual(ties([
+            '|Note|Dur:4th|Pos:-6^',
+            '|Clef|Type:Bass',
+            '|Note|Dur:4th|Pos:6',
+        ]), [(0.0, 'start'), (1.0, 'stop')])
+        self.assertEqual(ties([
+            '|TimeSig|Signature:4/4',
+            '|Note|Dur:Whole|Pos:#1^',
+            '|Bar|',
+            '|Note|Dur:Whole|Pos:1',
+        ]), [(0.0, 'start'), (4.0, 'stop')])
+        self.assertEqual(ties([
+            '|Note|Dur:4th|Pos:1^',
+            '|Note|Dur:4th|Pos:2',
+            '|Note|Dur:4th|Pos:1',
+        ]), [(0.0, 'start'), (1.0, None), (2.0, None)])
+        self.assertEqual(ties([
+            '|Note|Dur:Whole|Pos:1^',
+            '|Bar|',
+            '|Note|Dur:Whole|Pos:1',
+        ]), [(0.0, 'start'), (4.0, 'stop')])
+        self.assertEqual(ties([
+            '|Note|Dur:Whole|Pos:1^',
+            '|Bar|',
+            '|Note|Dur:Whole|Pos:2',
+            '|Bar|',
+            '|Note|Dur:Whole|Pos:1',
+        ]), [(0.0, 'start'), (4.0, None), (8.0, None)])
+        self.assertEqual(ties([
+            '|Chord|Dur:4th|Pos:1^|Dur2:Half|Pos2:3',
+            '|Bar|',
+            '|Note|Dur:4th|Pos:1',
+        ]), [(0.0, 'start'), (0.0, None), (2.0, None)])
+        self.assertEqual(ties([
+            '|Note|Dur:4th|Pos:1^',
+            '|AddStaff|',
+            '|Clef|Type:Treble',
+            '|Note|Dur:4th|Pos:1',
+        ]), [(0.0, 'start'), (0.0, None)])
+
+    def testSlursRunToTheNextNote(self):
+        def slurs(lines):
+            return [[repr(e) for e in sl.getSpannedElements()]
+                    for sl in self.parseTreble(lines).recurse().getElementsByClass(spanner.Slur)]
+
+        self.assertEqual(slurs([
+            '|RestChord|Dur:Half|Dur2:4th,Slur|Pos2:-1,1',
+            '|Note|Dur:4th|Pos:0',
+        ]), [['<music21.chord.Chord A4 C5>', '<music21.note.Note B>']])
+        self.assertEqual(slurs([
+            '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th|Pos2:3',
+            '|Chord|Dur:4th|Pos:1|Dur2:4th|Pos2:3',
+        ]), [['<music21.chord.Chord C5>', '<music21.chord.Chord C5>']])
+        self.assertEqual(slurs([
+            '|Chord|Dur:Half|Pos:1|Dur2:4th|Pos2:3',
+            '|Note|Dur:4th,Slur|Pos:2',
+            '|Note|Dur:4th|Pos:4',
+        ]), [['<music21.note.Note D>', '<music21.note.Note F>']])
+        self.assertEqual(slurs([
+            '|Chord|Dur:Half|Pos:1|Dur2:4th|Pos2:3',
+            '|Note|Dur:4th,Slur|Pos:2',
+            '|Bar|',
+            '|Note|Dur:4th|Pos:4',
+        ]), [['<music21.note.Note D>', '<music21.note.Note F>']])
+        self.assertEqual(slurs([
+            '|Chord|Dur:4th|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|Bar|',
+            '|Note|Dur:Whole|Pos:3',
+            '|Bar|',
+            '|Note|Dur:Whole|Pos:3',
+            '|Bar|',
+            '|Chord|Dur:4th|Pos:1|Dur2:4th|Pos2:3',
+        ]), [['<music21.chord.Chord E5>', '<music21.note.Note E>']])
+        self.assertEqual(slurs([
+            '|Note|Dur:4th,Slur|Pos:1',
+            '|AddStaff|',
+            '|Clef|Type:Treble',
+            '|Note|Dur:4th|Pos:1',
+        ]), [])
+
+    def testSlursRunToTheSameGroup(self):
+        '''
+        AI-assisted (Claude).
+        '''
+        def slurs(lines):
+            return [[repr(e) for e in sl.getSpannedElements()]
+                    for sl in self.parseTreble(lines).recurse().getElementsByClass(spanner.Slur)]
+
+        # each slurred group ends on the same group of the next chord
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|Chord|Dur:4th|Pos:2|Dur2:4th|Pos2:4',
+        ]), [['<music21.chord.Chord C5>', '<music21.chord.Chord D5>'],
+             ['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
+        # slurred groups in a row continue their own slurs
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|Chord|Dur:4th,Slur|Pos:2|Dur2:4th,Slur|Pos2:4',
+            '|Chord|Dur:4th|Pos:3|Dur2:4th|Pos2:5',
+        ]), [['<music21.chord.Chord C5>', '<music21.chord.Chord E5>'],
+             ['<music21.chord.Chord E5>', '<music21.chord.Chord G5>']])
+        # only the second group is slurred
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|Chord|Dur:4th|Pos:2|Dur2:4th|Pos2:4',
+        ]), [['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
+        # both groups end on a single note
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|Note|Dur:4th|Pos:2',
+        ]), [['<music21.chord.Chord C5>', '<music21.note.Note D>'],
+             ['<music21.chord.Chord E5>', '<music21.note.Note D>']])
+        # a slur skips the rest of a rest chord
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|RestChord|Dur:4th|Dur2:4th|Pos2:4',
+        ]), [['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
+        # both groups end on the chord of a rest chord
+        self.assertCountEqual(slurs([
+            '|Chord|Dur:4th,Slur|Pos:1|Dur2:4th,Slur|Pos2:3',
+            '|RestChord|Dur:4th|Dur2:4th|Pos2:4',
+        ]), [['<music21.chord.Chord C5>', '<music21.chord.Chord F5>'],
+             ['<music21.chord.Chord E5>', '<music21.chord.Chord F5>']])
+
+    def testDirectionsGoAtThePosition(self):
+        for line, className in (
+                ('|Dynamic|Style:p|Pos:-8', dynamics.Dynamic),
+                ('|Clef|Type:Bass', clef.BassClef),
+                ('|Key|Signature:F#', key.KeySignature),
+                ('|Text|Text:"dolce"|Pos:8', expressions.TextExpression)):
+            with self.subTest(line=line):
+                s = self.parseTreble([
+                    '|Chord|Dur:4th|Pos:-1|Dur2:Whole|Pos2:3',
+                    line,
+                    '|Note|Dur:4th|Pos:1',
+                ])
+                self.assertEqual(s.recurse().getElementsByClass(className).first().offset, 1.0)
+                self.assertEqual(s.recurse().getElementsByClass(note.Note).first().offset, 1.0)
+
+    def testRestChordFromBinary(self):
+        '''
+        Reads a rest chord from a version 1.75 file: object type 18,
+        visibility, ten data bytes (the rest's duration first, the number of
+        notes ninth), then a quarter note at staff position 0.
+        '''
+        import struct
+        from music21.noteworthy import binaryTranslate
+        for restDuration, dumped, restLength in (
+                (1, '|RestChord|Dur:Half|Dur2:4th|Pos2:0', 2.0),
+                (2, '|RestChord|Dur:4th|Dur2:4th|Pos2:0', 1.0)):
+            data = struct.pack('<hB10s', 18, 0, bytes([restDuration, 0, 0, 0, 0, 0, 0, 0, 1, 0]))
+            data += struct.pack('<hB6sbB', 8, 0, bytes([2, 0, 0, 0, 0, 0]), 0, 5)
+            nwcc = binaryTranslate.NWCConverter()
+            nwcc.version = 175
+            nwcc.fileContents = data
+            restChord = binaryTranslate.NWCObject(parserParent=nwcc)
+            restChord.parse()
+            self.assertEqual(restChord.dumpMethod(restChord), dumped)
+            self.assertEqual(self.firstMeasureContents([dumped]),
+                             [(0.0, 1.0, 'B4'), (0.0, restLength, 'rest')])
 
     def testKeySignatureAtBeginning(self):
         '''
@@ -903,9 +1431,7 @@ class TestExternal(unittest.TestCase):
         complete = nwcTranslatePath / 'NWCTEXT_Really_complete_example_file.nwctxt'
         # 'Part_OWeisheit.nwctxt' #
 
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', Warning)
-            myScore = NoteworthyTranslator().parseFile(complete)
+        myScore = NoteworthyTranslator().parseFile(complete)
         if self.show:
             myScore.show()
 

@@ -10,7 +10,9 @@ the BSD license (see below).
 About the Authors
 -----------------------
 
-**Michael Cuthbert**, the creator of `music21`, is Associate Professor of Music at M.I.T.
+**Michael Cuthbert**, the creator of `music21`, is co-founder and chief music officer of
+`Artusi`_ and former tenured professor of music at M.I.T. where he created the Mellon-Funded
+Digital Humanities lab and taught computational music theory and musicology.
 He received his A.B. *summa cum laude*, A.M. and Ph.D. degrees from Harvard University.
 Cuthbert spent 2004-05 at the American Academy as a Rome Prize winner in Medieval Studies,
 2009-10 as Fellow at Harvard's Villa I Tatti Center for Italian Renaissance Studies
@@ -18,11 +20,7 @@ in Florence, and 2012-13 at the Radcliffe Institute.
 
 Prior to joining the M.I.T. faculty, Cuthbert was on the faculties of Smith
 and Mount Holyoke Colleges.  He has worked extensively on computer-aided musical analysis,
-fourteenth-century music, and the music of the past forty years.  He has published
-on computer-aided treatment of fragments and palimpsests of the late Middle Ages and
-on set analysis of Sub-Saharan African Rhythm and the music of John Zorn. In addition to
-work on music21, Cuthbert is currently writing a book on sacred music in Italy during the
-age of the Black Death and Great Papal Schism.
+fourteenth-century music, and the music since 1960.
 
 **Christopher Ariza** is Emeritus Lead Programmer of `music21` and was
 Visiting Assistant Professor of Music
@@ -34,12 +32,16 @@ and papers on algorithmic composition and generative music systems.
 Ariza received his A.B.
 degree from Harvard University and his M.A. and Ph.D. degrees from New York University.
 
-**Benjamin Hogue** is Former Lead Programmer of `music21` for 2013.
+**Benjamin Hogue** is Former Lead Programmer of `music21` for 2013, working
+on percussion representation.
 
-**Josiah Wolf Oberholtzer** is Former Lead Programmer of `music21` for 2014-15.
+**Joséphine Wolf Oberholtzer** is Former Lead Programmer of `music21` for 2014-15. Her work
+included the extremely efficient tree representation for fast context searching.
 
 Additional contributions by many MIT students and visitors and the
 Open Source software community.
+
+.. _Artusi: https://www.artusimusic.com/
 
 
 Acknowledgements
@@ -48,11 +50,11 @@ Acknowledgements
 Funding
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The music21 project was made possible by generous research funding
+`music21` was made possible by generous research funding
 from the **Seaver Institute** and
 the **National Endowment for the Humanities**/Digging into Data research fund.
 
-In addition, we acknowledge consistent support from `M.I.T.`_, the
+In addition, we acknowledge previous support from `M.I.T.`_, the
 `School of Humanities Arts and Social Sciences`_, and the
 `Music and Theater Arts`_ section.
 
@@ -76,10 +78,10 @@ working on other music and technology projects, in particular:
   contributing to the knowledge of music since 1984, and
   publishers of *Computing in Musicology*.
 
-.. _David Huron: https://www.musiccognition.osu.edu/people/david-huron/
+.. _David Huron: https://music.osu.edu/people/david-huron
 .. _Humdrum: https://www.humdrum.org
 .. _Michael Good: https://www.musicxml.com
-.. _Center for Computer-Assisted Research in the Humanities: http://www.ccarh.org/
+.. _Center for Computer-Assisted Research in the Humanities: https://www.ccarh.org/
 
 Contributors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -90,6 +92,10 @@ to this project.  Their contributions and generosity are greatly appreciated.
 * Thomas Bonte, Nicholas Froment, and Werner Schweer of `MuseScore`_ for their
    support and for their contributions to the open source music notation projects,
    including the Bach Goldberg Variations and the Handel Arias included.
+
+* `Jacob Walls`_, contributed greatly to the type-safety, speed, and test coverage
+   of `music21`.  If your music21 program "just works" without needing to guess what
+   any argument goes where, Jacob is to thank.
 
 * `Donald Byrd`_, researcher on University of Indiana who created
    a schema for computer-aided musicology (along with the source of all sorts of
@@ -119,10 +125,10 @@ to this project.  Their contributions and generosity are greatly appreciated.
 * Walter B. Hewlett and Craig Sapp of Stanford's CCARH for support.
 
 * `Justin London` compiled and maintained the list of Second-Viennese
-   row forms now available in serial.py.
+   row forms that form the original backbone of serial.py.
 
 * `McGill University`_ ELVIS project for including the MEI parser. Special thanks to Julie
-   Cumming, Andrew Hankinson, and especially Christopher Antila for contributing.
+   Cumming, Andrew Hankinson, Ichiro Fujinaga, and especially Christopher Antila for contributing.
 
 * `Manuel Op de Coul`_ has kindly gave permission to use the Scala
    scale archive of nearly 4000 scales in music21.
@@ -137,16 +143,17 @@ to this project.  Their contributions and generosity are greatly appreciated.
 * `Project Gutenberg`_ houses public domain music, including the quartets of Beethoven,
   Haydn, and Mozart, in musicxml format which we have been able to include in music21.
 
-.. _Donald Byrd: https://homes.luddy.indiana.edu/donbyrd/CMNExtremes.htm
+.. _Donald Byrd: https://web.archive.org/web/20220610200930/https://homes.luddy.indiana.edu/donbyrd/CMNExtremes.htm
+.. _Jacob Walls: https://jacobtylerwalls.com/
 .. _Laura E. Conrad: http://www.serpentpublications.org/drupal7/
 .. _MuseScore: https://musescore.com/
 .. _Bryen Travis: http://www.bachcentral.com/
-.. _Ewa Dahlig-Turek: http://www.esac-data.org
+.. _Ewa Dahlig-Turek: https://www.esac-data.org
 .. _Seymour Shlien: https://ifdo.ca/~seymour/runabc/esac/esacdatabase.html
 .. _Manuel Op de Coul: https://www.huygens-fokker.org/scala
 .. _John Chambers: http://trillian.mit.edu/~jc/music/book
-.. _Jack Campin: http://www.campin.me.uk/
-.. _McGill University: https://hcommons.org/deposits/item/hc:12359/
+.. _Jack Campin: https://web.archive.org/web/20090226015201/http://www.campin.me.uk/
+.. _McGill University: https://works.hcommons.org/records/c6ew2-tth07
 .. _Project Gutenberg: https://www.gutenberg.org/browse/categories/4
 
 
@@ -174,7 +181,7 @@ Licensing and Copyright
 The `music21` Toolkit
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Music21 is Copyright © 2006-2021, Michael Scott Cuthbert and cuthbertLab.
+Music21 is Copyright © 2006-2024 Michael Scott Asato Cuthbert.
 Music21 code (excluding content encoded in the corpus) is
 free and open-source software, licensed under the BSD License.
 
@@ -190,12 +197,13 @@ may not be used for commercial uses
 or have other restrictions: please see the licenses embedded in individual
 compositions or directories for more details.
 
-To the best of our knowledge, the music (if not the encodings)
-in the corpus are either out of copyright
-in the United States and/or are licensed for non-commercial use.  We also
-aim to have all files out of copyright in the EU and Canada as well.
-These works, along with any works linked
-to in the virtual corpus, may or may not be free in your jurisdiction.
-If you believe this message to be in
-error regarding one or more works please contact Michael Cuthbert at
-the address provided on the contact page.
+To the best of our knowledge, each piece of music in the corpus is
+either out of copyright in the United States or is licensed for use, though there may be
+restrictions on commercial use.
+The encodings may be under copyright but have been licensed for use, though there may be
+restrictions on commercial use.
+We aim to have all files be available for similar use in the EU, Canada, and most of
+the rest of the world as well. However, there may be works that are not free in your
+jurisdiction and you should consult your own legal guidance to be sure.
+If you believe this message to be in error regarding one
+or more works please contact Michael Scott Asato Cuthbert at michael.asato.cuthbert@gmail.com.

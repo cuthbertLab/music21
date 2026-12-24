@@ -1,16 +1,16 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         noteGrouping.py
 # Purpose:      Transcribes note groupings into Braille
 # Authors:      Jose Cabal-Ugaz
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2012, 2016 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2012-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
-import unittest
+from __future__ import annotations
 
 from collections import OrderedDict
+import unittest
 
 from music21 import clef
 from music21 import dynamics
@@ -24,7 +24,7 @@ environRules = environment.Environment('braille/noteGrouping.py')
 
 class NoteGroupingTranscriber:
     '''
-    Object that can transcribe note groupings...
+    Object that can transcribe note groupings.
     '''
     def __init__(self, brailleElementGrouping=None):
         self.showLeadingOctave = True
@@ -32,7 +32,7 @@ class NoteGroupingTranscriber:
         self._upperFirstInFingering = None
         self._showClefSigns = None
 
-        # duplicate of reset...
+        # duplicate of reset
         self.previousNote = None
         self.previousElement = None
         self.trans = []
@@ -86,7 +86,7 @@ class NoteGroupingTranscriber:
         should the highest be listed first (default True) or last?
 
         If not set but self.brailleElementGrouping.upperFirstInNoteFingering
-        is set, uses that instead. (note the slight difference in names... NoteFingering)
+        is set, uses that instead. (note the slight difference in names: NoteFingering)
 
         >>> ngt = braille.noteGrouping.NoteGroupingTranscriber()
         >>> ngt.upperFirstInFingering
@@ -118,7 +118,6 @@ class NoteGroupingTranscriber:
         transcribe a group of notes, possibly excluding certain attributes.
 
         Returns a (unicode) string of brailleElementGrouping transcribed.
-
         '''
         self.reset()
         if brailleElementGrouping is not None:
@@ -235,7 +234,7 @@ class NoteGroupingTranscriber:
         1. self.previousElement exists
         2. the last character in the current transcription (self.trans) fits the criteria for
            basic.yieldDots()
-        3. one of these three.  PreviousElement was...:
+        3. one of these three.  PreviousElement was:
             a. a Dynamic.
             b. a Clef and clef signs are being transcribed
             c. a TextExpression not ending in "."
@@ -258,9 +257,9 @@ class NoteGroupingTranscriber:
                 and self.showClefSigns)
             or (isinstance(prev, expressions.TextExpression)
                 # TE is an abbreviation, no extra dot 3 necessary
-                and prev.content[-1] != '.')):
+                and not prev.content.endswith('.'))):
             for dot in basic.yieldDots(self.trans[-1][0]):
-                self.trans.insert(-1, dot)  # insert one before the end, not append...
+                self.trans.insert(-1, dot)  # insert one before the end, not append
                 prev.editorial.brailleEnglish.append(f'Dot 3 {dot}')
                 return True  # only append max one dot.
 
@@ -280,7 +279,23 @@ def transcribeNoteGrouping(brailleElementGrouping, showLeadingOctave=True):
 
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
-    pass
+
+    def testTranscribeGroupWithTextExpression(self):
+        '''
+        A note after a TextExpression, including an empty one, is transcribed
+        after the word sign and the expression's text.
+        '''
+        from music21 import note
+        from music21.braille.segment import BrailleElementGrouping
+
+        for content, expected in (('', '⠐⠹⠜⠐⠱'),
+                                  ('dolce', '⠐⠹⠜⠙⠕⠇⠉⠑⠐⠱'),
+                                  ('dim.', '⠐⠹⠜⠙⠊⠍⠄⠐⠱')):
+            grouping = BrailleElementGrouping([note.Note('C4'),
+                                               expressions.TextExpression(content),
+                                               note.Note('D4')])
+            ngt = NoteGroupingTranscriber()
+            self.assertEqual(ngt.transcribeGroup(grouping), expected)
 
 
 if __name__ == '__main__':

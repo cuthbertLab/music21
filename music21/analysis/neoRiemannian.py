@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         analysis/neoRiemannian.py
 # Purpose:      Neo-Riemannian Chord Transformations
@@ -7,7 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Mark Gotham
 #
-# Copyright:    Copyright © 2017-19 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2017-19 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -15,14 +14,16 @@ This module defines the L, P, and R objects and their
 related transformations as called on a :class:`~music21.chord.Chord`,
 according to Neo-Riemannian theory.
 '''
+from __future__ import annotations
+
 import copy
 import unittest
 
 from music21 import exceptions21
 from music21 import chord
 from music21.analysis import enharmonics
-
 from music21 import environment
+
 environLocal = environment.Environment('analysis.neoRiemannian')
 
 # TODO: change doctests from passing on exceptions to raising them and trapping them.
@@ -96,7 +97,7 @@ def L(c, raiseException=True):
         transposeInterval = 'm2'
         changingPitch = c.fifth
     else:
-        if raiseException is True:
+        if raiseException:
             raise LRPException('Cannot perform L on this chord: not a major or minor triad')
         return c
 
@@ -133,7 +134,7 @@ def P(c, raiseException=True):
         transposeInterval = 'A1'
         changingPitch = c.third
     else:
-        if raiseException is True:
+        if raiseException:
             raise LRPException('Cannot perform P on this chord: not a Major or Minor triad')
         return c
 
@@ -170,7 +171,7 @@ def R(c, raiseException=True):
         transposeInterval = '-M2'
         changingPitch = c.root()
     else:
-        if raiseException is True:
+        if raiseException:
             raise LRPException('Cannot perform R on this chord: not a Major or Minor triad')
         return c
 
@@ -357,7 +358,7 @@ def LRP_combinations(c,
     '''
 
     if not c.isMajorTriad() and not c.isMinorTriad():  # First to avoid doing anything else if fail
-        if raiseException is True:
+        if raiseException:
             raise LRPException(
                 f'Cannot perform transformations on chord {c}: not a major or minor triad')
         return c
@@ -434,7 +435,7 @@ def completeHexatonic(c, simplifyEnharmonics=False, raiseException=True):
             hexatonicList.append(lastChord)
         return hexatonicList
     else:
-        if raiseException is True:
+        if raiseException:
             raise LRPException(
                 'Cannot perform transformations on this chord: not a major or minor triad')
 

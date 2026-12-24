@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         graph/plots.py
 # Purpose:      Classes for plotting music21 graphs based on Streams.
@@ -7,8 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Evan Lynch
 #
-# Copyright:    Copyright © 2009-2022 Michael Scott Asato Cuthbert,
-#               and the music21 Project
+# Copyright:    Copyright © 2009-2023 Michael Scott Asato Cuthbert,
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -19,20 +17,26 @@ object subclasses combine a Graph object with the PlotStreamMixin to give
 reusable approaches to graphing data and structures in
 :class:`~music21.stream.Stream` objects.
 '''
+from __future__ import annotations
+
 import collections
+import numbers
 import os
 import pathlib
-import unittest
-import numbers
 import typing as t
+import unittest
 
+from music21.analysis import correlate
+from music21.analysis import discrete
+from music21.analysis import reduction
+from music21.analysis import windowed
 from music21 import base
-# from music21 import common
 from music21 import chord
 from music21 import common
 from music21 import corpus
 from music21 import converter
 from music21 import dynamics
+from music21 import environment
 from music21 import features
 from music21 import note
 from music21 import prebase
@@ -42,12 +46,7 @@ from music21.graph import axis
 from music21.graph import primitives
 from music21.graph.utilities import (GraphException, PlotStreamException)
 
-from music21.analysis import correlate
-from music21.analysis import discrete
-from music21.analysis import reduction
-from music21.analysis import windowed
 
-from music21 import environment
 environLocal = environment.Environment('graph.plot')
 
 # Graph uses setattr, which PyLint can't infer from currently
@@ -63,9 +62,9 @@ class PlotStreamMixin(prebase.ProtoM21Object):
     This Mixin adds Stream extracting and Axis holding features to any
     class derived from Graph.
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {'x': axis.Axis, 'y': axis.Axis}
+    axesClasses: dict[str, type[axis.Axis]] = {'x': axis.Axis, 'y': axis.Axis}
 
-    def __init__(self, streamObj=None, recurse=True, *args, **keywords):
+    def __init__(self, streamObj=None, recurse=True, **keywords):
         # if not isinstance(streamObj, music21.stream.Stream):
         if streamObj is not None and not hasattr(streamObj, 'elements'):  # pragma: no cover
             raise PlotStreamException(f'non-stream provided as argument: {streamObj}')
@@ -136,11 +135,15 @@ class PlotStreamMixin(prebase.ProtoM21Object):
                 allAxesList.append(getattr(self, axisName))
         return allAxesList
 
-    def run(self):
+    def run(self, *, callProcess: bool = True, **keywords):
         '''
         main routine to extract data, set axis labels, run process() on the underlying
         Graph object, and if self.doneAction is not None, either write or show the graph.
         '''
+        if t.TYPE_CHECKING:
+            from music21.graph.primitives import Graph
+            assert isinstance(self, Graph) and isinstance(self, PlotStreamMixin)
+
         self.setAxisKeywords()
         self.extractData()
         if hasattr(self, 'axisY') and self.axisY:
@@ -150,7 +153,8 @@ class PlotStreamMixin(prebase.ProtoM21Object):
             self.setTicks('x', self.axisX.ticks())
             self.setAxisLabel('x', self.axisX.label)
 
-        self.process()
+        if callProcess:
+            self.process()
 
     # --------------------------------------------------------------------------
     def setAxisKeywords(self):
@@ -229,9 +233,9 @@ class PlotStreamMixin(prebase.ProtoM21Object):
         >>> pl.processOneElement(c)
         [(5.0, 2, {}), (5.0, 4, {})]
         '''
-        elementValues: t.List[t.List[t.Any]] = [[] for _ in range(len(self.allAxes))]
-        formatDict: t.Dict[t.Any, t.Any] = {}
-        # should be two for most things...
+        elementValues: list[list[t.Any]] = [[] for _ in range(len(self.allAxes))]
+        formatDict: dict[t.Any, t.Any] = {}
+        # should be two for most things
 
         if not isinstance(el, chord.Chord):
             for i, thisAxis in enumerate(self.allAxes):
@@ -258,8 +262,8 @@ class PlotStreamMixin(prebase.ProtoM21Object):
 
     def postProcessElement(self,
                            el: base.Music21Object,
-                           formatDict: t.Dict[t.Any, t.Any],
-                           *values: t.List[numbers.Real]) -> None:
+                           formatDict: dict[t.Any, t.Any],
+                           *values: list[numbers.Real]) -> None:
         '''
         Any processing that needs to take place for each element, independent
         of what the axis is finding can go here.  For chords, a single
@@ -389,10 +393,12 @@ class PlotStreamMixin(prebase.ProtoM21Object):
 
 
 # ------------------------------------------------------------------------------
-
 class PlotStream(primitives.Graph, PlotStreamMixin):
-    def __init__(self, streamObj=None, *args, **keywords):
-        primitives.Graph.__init__(self, *args, **keywords)
+    '''
+    A generic stream plotter.
+    '''
+    def __init__(self, streamObj=None, **keywords):
+        primitives.Graph.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
         self.axisX = axis.OffsetAxis(self, 'x')
@@ -406,14 +412,14 @@ class Scatter(primitives.GraphScatter, PlotStreamMixin):
     Base class for 2D scatter plots.
     '''
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        primitives.GraphScatter.__init__(self, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        primitives.GraphScatter.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
 
 class ScatterPitchSpaceQuarterLength(Scatter):
-    r'''A scatter plot of pitch space and quarter length
-
+    r'''
+    A scatter plot of pitch space and quarter length
 
     >>> s = corpus.parse('bach/bwv324.xml')
     >>> p = graph.plot.ScatterPitchSpaceQuarterLength(s)
@@ -425,13 +431,13 @@ class ScatterPitchSpaceQuarterLength(Scatter):
     .. image:: images/ScatterPitchSpaceQuarterLength.*
         :width: 600
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.QuarterLengthAxis,
         'y': axis.PitchSpaceAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
         self.axisX.useLogScale = True
         # need more space for pitch axis labels
         if 'figureSize' not in keywords:
@@ -443,7 +449,8 @@ class ScatterPitchSpaceQuarterLength(Scatter):
 
 
 class ScatterPitchClassQuarterLength(ScatterPitchSpaceQuarterLength):
-    '''A scatter plot of pitch class and quarter length
+    '''
+    A scatter plot of pitch class and quarter length
 
     >>> s = corpus.parse('bach/bwv324.xml') #_DOCS_HIDE
     >>> p = graph.plot.ScatterPitchClassQuarterLength(s, doneAction=None) #_DOCS_HIDE
@@ -456,19 +463,20 @@ class ScatterPitchClassQuarterLength(ScatterPitchSpaceQuarterLength):
     .. image:: images/ScatterPitchClassQuarterLength.*
         :width: 600
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.QuarterLengthAxis,
         'y': axis.PitchClassAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
         if 'title' not in keywords:
             self.title = 'Pitch Class by Quarter Length Scatter'
 
 
 class ScatterPitchClassOffset(Scatter):
-    '''A scatter plot of pitch class and offset
+    '''
+    A scatter plot of pitch class and offset
 
     >>> s = corpus.parse('bach/bwv324.xml') #_DOCS_HIDE
     >>> p = graph.plot.ScatterPitchClassOffset(s, doneAction=None) #_DOCS_HIDE
@@ -481,13 +489,13 @@ class ScatterPitchClassOffset(Scatter):
     .. image:: images/ScatterPitchClassOffset.*
         :width: 600
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.OffsetAxis,
         'y': axis.PitchClassAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
 
         # need more space for pitch axis labels
         if 'figureSize' not in keywords:
@@ -506,7 +514,7 @@ class ScatterPitchSpaceDynamicSymbol(Scatter):
     >>> s.insert(0.0, dynamics.Dynamic('pp')) #_DOCS_HIDE
     >>> s.insert(2.0, dynamics.Dynamic('ff')) #_DOCS_HIDE
     >>> p = graph.plot.ScatterPitchSpaceDynamicSymbol(s, doneAction=None) #_DOCS_HIDE
-    >>> #_DOCS_SHOW s = converter.parse('/Desktop/schumann/opus41no1/movement2.xml')
+    >>> #_DOCS_SHOW s = corpus.parse('schumann_robert/opus41no1/movement2.xml')
     >>> #_DOCS_SHOW p = graph.plot.ScatterPitchSpaceDynamicSymbol(s)
     >>> p.run()
 
@@ -515,13 +523,13 @@ class ScatterPitchSpaceDynamicSymbol(Scatter):
     '''
     # string name used to access this class
     figureSizeDefault = (12, 6)
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.PitchSpaceAxis,
         'y': axis.DynamicsAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
 
         self.axisX.showEnharmonic = False
         # need more space for pitch axis labels
@@ -554,22 +562,25 @@ class Histogram(primitives.GraphHistogram, PlotStreamMixin):
     '''
     Base class for histograms that plot one axis against its count
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.Axis,
         'y': axis.CountingAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        primitives.GraphHistogram.__init__(self, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        primitives.GraphHistogram.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
         if 'alpha' not in keywords:
             self.alpha = 1.0
 
-    def run(self):
+    def run(self, *, callProcess: bool = True, **keywords):
         '''
         Override run method to remap X data into individual bins.
         '''
+        if t.TYPE_CHECKING:
+            assert hasattr(self, 'axisX') and hasattr(self, 'axisY')
+
         self.setAxisKeywords()
         self.extractData()
         self.setTicks('y', self.axisY.ticks())
@@ -578,7 +589,8 @@ class Histogram(primitives.GraphHistogram, PlotStreamMixin):
         self.setAxisLabel('y', self.axisY.label)
         self.setAxisLabel('x', self.axisX.label)
 
-        self.process()
+        if callProcess:
+            self.process()
 
     def remapXTicksData(self):
         '''
@@ -616,8 +628,8 @@ class Histogram(primitives.GraphHistogram, PlotStreamMixin):
 
 
 class HistogramPitchSpace(Histogram):
-    '''A histogram of pitch space.
-
+    '''
+    A histogram of pitch space.
 
     >>> s = corpus.parse('bach/bwv324.xml') #_DOCS_HIDE
     >>> p = graph.plot.HistogramPitchSpace(s, doneAction=None) #_DOCS_HIDE
@@ -630,13 +642,13 @@ class HistogramPitchSpace(Histogram):
     .. image:: images/HistogramPitchSpace.*
         :width: 600
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **Histogram.axesClasses,
         'x': axis.PitchSpaceAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
         self.axisX.showEnharmonic = False
         # need more space for pitch axis labels
         if 'figureSize' not in keywords:
@@ -659,23 +671,22 @@ class HistogramPitchClass(Histogram):
 
     .. image:: images/HistogramPitchClass.*
         :width: 600
-
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **Histogram.axesClasses,
         'x': axis.PitchClassAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
         self.axisX.showEnharmonic = False
         if 'title' not in keywords:
             self.title = 'Pitch Class Histogram'
 
 
 class HistogramQuarterLength(Histogram):
-    '''A histogram of pitch class
-
+    '''
+    A histogram of pitch class.
 
     >>> s = corpus.parse('bach/bwv324.xml') #_DOCS_HIDE
     >>> p = graph.plot.HistogramQuarterLength(s, doneAction=None) #_DOCS_HIDE
@@ -687,15 +698,14 @@ class HistogramQuarterLength(Histogram):
 
     .. image:: images/HistogramQuarterLength.*
         :width: 600
-
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **Histogram.axesClasses,
         'x': axis.QuarterLengthAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
         self.axisX = axis.QuarterLengthAxis(self, 'x')
         self.axisX.useLogScale = False
         if 'title' not in keywords:
@@ -711,22 +721,22 @@ class ScatterWeighted(primitives.GraphScatterWeighted, PlotStreamMixin):
 
     The count is stored as the Z axis, though it is represented as size.
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.Axis,
         'y': axis.Axis,
         'z': axis.CountingAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        primitives.GraphScatterWeighted.__init__(self, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        primitives.GraphScatterWeighted.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
         self.axisZ.countAxes = ('x', 'y')
 
 
 class ScatterWeightedPitchSpaceQuarterLength(ScatterWeighted):
-    '''A graph of event, sorted by pitch, over time
-
+    '''
+    A graph of event, sorted by pitch, over time.
 
     >>> s = corpus.parse('bach/bwv324.xml') #_DOCS_HIDE
     >>> p = graph.plot.ScatterWeightedPitchSpaceQuarterLength(s, doneAction=None) #_DOCS_HIDE
@@ -737,15 +747,15 @@ class ScatterWeightedPitchSpaceQuarterLength(ScatterWeighted):
     .. image:: images/ScatterWeightedPitchSpaceQuarterLength.*
         :width: 600
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **ScatterWeighted.axesClasses,
         'x': axis.QuarterLengthAxis,
         'y': axis.PitchSpaceAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
+    def __init__(self, streamObj=None, **keywords):
         super().__init__(
-            streamObj, *args, **keywords)
+            streamObj, **keywords)
         # need more space for pitch axis labels
         if 'figureSize' not in keywords:
             self.figureSize = (7, 7)
@@ -756,8 +766,8 @@ class ScatterWeightedPitchSpaceQuarterLength(ScatterWeighted):
 
 
 class ScatterWeightedPitchClassQuarterLength(ScatterWeighted):
-    '''A graph of event, sorted by pitch class, over time.
-
+    '''
+    A graph of event, sorted by pitch class, over time.
 
     >>> s = corpus.parse('bach/bwv324.xml') #_DOCS_HIDE
     >>> p = graph.plot.ScatterWeightedPitchClassQuarterLength(s, doneAction=None) #_DOCS_HIDE
@@ -767,17 +777,16 @@ class ScatterWeightedPitchClassQuarterLength(ScatterWeighted):
 
     .. image:: images/ScatterWeightedPitchClassQuarterLength.*
         :width: 600
-
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **ScatterWeighted.axesClasses,
         'x': axis.QuarterLengthAxis,
         'y': axis.PitchClassAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
+    def __init__(self, streamObj=None, **keywords):
         super().__init__(
-            streamObj, *args, **keywords)
+            streamObj, **keywords)
 
         # need more space for pitch axis labels
         if 'figureSize' not in keywords:
@@ -789,9 +798,10 @@ class ScatterWeightedPitchClassQuarterLength(ScatterWeighted):
 
 
 class ScatterWeightedPitchSpaceDynamicSymbol(ScatterWeighted):
-    '''A graph of dynamics used by pitch space.
+    '''
+    A graph of dynamics used by pitch space.
 
-    >>> #_DOCS_SHOW s = converter.parse('/Desktop/schumann/opus41no1/movement2.xml')
+    >>> #_DOCS_SHOW s = corpus.parse('schumann_robert/opus41no1/movement2.xml')
     >>> s = converter.parse('tinynotation: 4/4 C4 d E f', makeNotation=False) #_DOCS_HIDE
     >>> s.insert(0.0, dynamics.Dynamic('pp')) #_DOCS_HIDE
     >>> s.insert(2.0, dynamics.Dynamic('ff')) #_DOCS_HIDE
@@ -801,17 +811,16 @@ class ScatterWeightedPitchSpaceDynamicSymbol(ScatterWeighted):
 
     .. image:: images/ScatterWeightedPitchSpaceDynamicSymbol.*
         :width: 600
-
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **ScatterWeighted.axesClasses,
         'x': axis.PitchSpaceAxis,
         'y': axis.DynamicsAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
+    def __init__(self, streamObj=None, **keywords):
         super().__init__(
-            streamObj, *args, **keywords)
+            streamObj, **keywords)
 
         self.axisX.showEnharmonic = False
 
@@ -853,10 +862,10 @@ class WindowedAnalysis(primitives.GraphColorGrid, PlotStreamMixin):
         'minWindow', 'maxWindow', 'windowStep', 'windowType', 'compressLegend',
         'processorClass', 'graphLegend')
 
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {'x': axis.OffsetAxis}
-    processorClassDefault: t.Type[discrete.DiscreteAnalysis] = discrete.KrumhanslSchmuckler
+    axesClasses: dict[str, type[axis.Axis]] = {'x': axis.OffsetAxis}
+    processorClassDefault: type[discrete.DiscreteAnalysis] = discrete.KrumhanslSchmuckler
 
-    def __init__(self, streamObj=None, *args, **keywords):
+    def __init__(self, streamObj=None, **keywords):
         self.processorClass = self.processorClassDefault  # a discrete processor class.
         self._processor = None
 
@@ -867,7 +876,7 @@ class WindowedAnalysis(primitives.GraphColorGrid, PlotStreamMixin):
         self.windowType = 'overlap'
         self.compressLegend = True
 
-        primitives.GraphColorGrid.__init__(self, *args, **keywords)
+        primitives.GraphColorGrid.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
         self.axisX = axis.OffsetAxis(self, 'x')
@@ -877,12 +886,12 @@ class WindowedAnalysis(primitives.GraphColorGrid, PlotStreamMixin):
         if not self.processorClass:
             return None
         if not self._processor:
-            self._processor = self.processorClass(self.streamObj)  # pylint: disable=not-callable
+            self._processor = self.processorClass(self.streamObj)
         return self._processor
 
-    def run(self, *args, **keywords):
+    def run(self, *, callProcess: bool = True, **keywords):
         '''
-        actually create the graph...
+        Actually creates the graph.
         '''
         if self.title == 'Music21 Graph' and self.processor:
             self.title = (self.processor.name
@@ -903,7 +912,8 @@ class WindowedAnalysis(primitives.GraphColorGrid, PlotStreamMixin):
         self.setAxisLabel('x', f'Windows ({self.axisX.label} Span)')
 
         self.graphLegend = self._getLegend()
-        self.process()
+        if callProcess:
+            self.process()
 
         # uses self.processor
 
@@ -976,7 +986,6 @@ class WindowedKey(WindowedAnalysis):
     Stream plotting of windowed version of Krumhansl-Schmuckler analysis routine.
     See :class:`~music21.analysis.discrete.KrumhanslSchmuckler` for more details.
 
-
     >>> s = corpus.parse('bach/bwv66.6')
     >>> p = graph.plot.WindowedKey(s.parts[0])
     >>> p.doneAction = None #_DOCS_HIDE
@@ -996,7 +1005,6 @@ class WindowedKey(WindowedAnalysis):
     >>> p.processorClass = analysis.discrete.TemperleyKostkaPayne
     >>> p.doneAction = None #_DOCS_HIDE
     >>> p.run()
-
     '''
     processorClassDefault = discrete.KrumhanslSchmuckler
 
@@ -1014,7 +1022,6 @@ class WindowedAmbitus(WindowedAnalysis):
         :width: 600
 
     .. image:: images/legend-WindowedAmbitus.*
-
     '''
     processorClassDefault = discrete.Ambitus
 
@@ -1029,29 +1036,37 @@ class HorizontalBar(primitives.GraphHorizontalBar, PlotStreamMixin):
     If colorByPart is True, then each part will get its own color from
     `self.colors` (unless there are more parts than colors).
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.OffsetEndAxis,
         'y': axis.PitchSpaceAxis,
     }
 
-    def __init__(self, streamObj=None, *args, colorByPart=False, **keywords):
+    def __init__(
+        self,
+        streamObj: stream.Stream|None = None,
+        *,
+        colorByPart=False,
+        **keywords
+    ) -> None:
         self.colorByPart = colorByPart
-        self._partsToColor: t.Dict[stream.Part, str] = {}
+        self._partsToColor: dict[stream.Part, str] = {}
 
-        primitives.GraphHorizontalBar.__init__(self, *args, **keywords)
+        self.axisY: axis.PitchSpaceAxis
+
+        primitives.GraphHorizontalBar.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
         self.axisY.hideUnused = False
 
-    def run(self):
+    def run(self, *, callProcess: bool = True, **keywords):
         '''
         Optionally assign colors to Part objects and then do the normal run.
         '''
         if self.colorByPart:
             self.assignColorsToParts()
-        super().run()
+        super().run(callProcess=callProcess, **keywords)
 
-    def assignColorsToParts(self) -> t.Dict[stream.Part, str]:
+    def assignColorsToParts(self) -> dict[stream.Part, str]:
         '''
         Give a different color for each part, if self.colorByPart is True.
 
@@ -1076,8 +1091,8 @@ class HorizontalBar(primitives.GraphHorizontalBar, PlotStreamMixin):
 
     def postProcessElement(self,
                            el: base.Music21Object,
-                           formatDict: t.Dict[t.Any, t.Any],
-                           *values: t.List[numbers.Real]):
+                           formatDict: dict[t.Any, t.Any],
+                           *values: list[numbers.Real]):
         '''
         Assign colors to each element if colorByPart is True.
         '''
@@ -1115,6 +1130,8 @@ class HorizontalBar(primitives.GraphHorizontalBar, PlotStreamMixin):
             # sort these tuples, ignoring unhashable dict.
             v.sort(key=lambda point: (point[0], point[1]))
 
+
+        # seen_numericValues = set()
         for numericValue, label in yTicks:
             # make sure there is an entry for each yTick, regardless
             # of whether we have any data for it or not.
@@ -1124,6 +1141,18 @@ class HorizontalBar(primitives.GraphHorizontalBar, PlotStreamMixin):
                                 dictOfFormatDicts[numericValue]])
             else:
                 newData.append([label, [], {}])
+            # seen_numericValues.add(numericValue)
+
+        # # now find anything in pitchSpanDict that wasn't in the yTicks, for
+        # # instance, microtones!
+        # for numericValue, data_triplet in pitchSpanDict.items():
+        #     if numericValue not in seen_numericValues:
+        #         newData.append([
+        #             '',  # no label
+        #             data_triplet,
+        #             dictOfFormatDicts[numericValue],
+        #         ])
+
         self.data = newData
 
 
@@ -1139,15 +1168,14 @@ class HorizontalBarPitchClassOffset(HorizontalBar):
 
     .. image:: images/HorizontalBarPitchClassOffset.*
         :width: 600
-
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **HorizontalBar.axesClasses,
         'y': axis.PitchClassAxis,
     }
 
-    def __init__(self, streamObj=None, *args, colorByPart=False, **keywords):
-        super().__init__(streamObj, *args, colorByPart=colorByPart, **keywords)
+    def __init__(self, streamObj=None, *, colorByPart=False, **keywords):
+        super().__init__(streamObj, colorByPart=colorByPart, **keywords)
         self.axisY = axis.PitchClassAxis(self, 'y')
         self.axisY.hideUnused = False
 
@@ -1173,8 +1201,8 @@ class HorizontalBarPitchSpaceOffset(HorizontalBar):
         :width: 600
     '''
 
-    def __init__(self, streamObj=None, *args, colorByPart=False, **keywords):
-        super().__init__(streamObj, *args, colorByPart=colorByPart, **keywords)
+    def __init__(self, streamObj=None, *, colorByPart=False, **keywords):
+        super().__init__(streamObj, colorByPart=colorByPart, **keywords)
 
         if 'figureSize' not in keywords:
             self.figureSize = (10, 6)
@@ -1188,7 +1216,7 @@ class HorizontalBarWeighted(primitives.GraphHorizontalBarWeighted, PlotStreamMix
     A base class for plots of Scores with weighted (by height) horizontal bars.
     Many weighted segments represent a dynamic parameter of a Part.
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {'x': axis.OffsetAxis}
+    axesClasses: dict[str, type[axis.Axis]] = {'x': axis.OffsetAxis}
     keywordConfigurables = primitives.GraphHorizontalBarWeighted.keywordConfigurables + (
         'fillByMeasure',
         'normalizeByPart',
@@ -1196,13 +1224,13 @@ class HorizontalBarWeighted(primitives.GraphHorizontalBarWeighted, PlotStreamMix
         'segmentByTarget',
     )
 
-    def __init__(self, streamObj=None, *args, **keywords):
+    def __init__(self, streamObj=None, **keywords):
         self.fillByMeasure = False
         self.segmentByTarget = True
         self.normalizeByPart = False
         self.partGroups = None
 
-        primitives.GraphHorizontalBarWeighted.__init__(self, *args, **keywords)
+        primitives.GraphHorizontalBarWeighted.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
     def extractData(self):
@@ -1245,7 +1273,6 @@ class Dolan(HorizontalBarWeighted):
     Numerous parameters can be configured based on functionality encoded in
     the :class:`~music21.analysis.reduction.PartReduction` object.
 
-
     If the `fillByMeasure` parameter is True, and if measures are available, each part
     will segment by Measure divisions, and look for the target activity only once per
     Measure. If more than one target is found in the Measure, values will be averaged.
@@ -1271,11 +1298,10 @@ class Dolan(HorizontalBarWeighted):
 
     .. image:: images/Dolan.*
         :width: 600
-
     '''
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
 
         # self.fy = lambda n: n.pitch.pitchClass
         # self.fyTicks = self.ticksPitchClassUsage
@@ -1362,14 +1388,14 @@ class Plot3DBars(primitives.Graph3DBars, PlotStreamMixin):
     '''
     Base class for Stream plotting classes.
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         'x': axis.QuarterLengthAxis,
         'y': axis.PitchClassAxis,
         'z': axis.CountingAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        primitives.Graph3DBars.__init__(self, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        primitives.Graph3DBars.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, streamObj, **keywords)
 
         self.axisZ.countAxes = ('x', 'y')
@@ -1391,13 +1417,13 @@ class Plot3DBarsPitchSpaceQuarterLength(Plot3DBars):
     .. image:: images/Plot3DBarsPitchSpaceQuarterLength.*
         :width: 600
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {
+    axesClasses: dict[str, type[axis.Axis]] = {
         **Plot3DBars.axesClasses,
         'y': axis.PitchSpaceAxis,
     }
 
-    def __init__(self, streamObj=None, *args, **keywords):
-        super().__init__(streamObj, *args, **keywords)
+    def __init__(self, streamObj=None, **keywords):
+        super().__init__(streamObj, **keywords)
 
         # need more space for pitch axis labels
         if 'figureSize' not in keywords:
@@ -1414,15 +1440,15 @@ class MultiStream(primitives.GraphGroupedVerticalBar, PlotStreamMixin):
     Approaches to plotting and graphing multiple Streams.
     A base class from which Stream plotting Classes inherit.
 
-    Not yet integrated into the new 2017 system, unfortunately...
+    Not yet integrated into the 2017 system, unfortunately.
 
     Provide a list of Streams as an argument. Optionally
     provide an additional list of labels for each list.
     '''
-    axesClasses: t.Dict[str, t.Type[axis.Axis]] = {}
+    axesClasses: dict[str, type[axis.Axis]] = {}
 
-    def __init__(self, streamList, labelList=None, *args, **keywords):
-        primitives.GraphGroupedVerticalBar.__init__(self, *args, **keywords)
+    def __init__(self, streamList, labelList=None, **keywords):
+        primitives.GraphGroupedVerticalBar.__init__(self, **keywords)
         PlotStreamMixin.__init__(self, None)
 
         if labelList is None:
@@ -1468,11 +1494,11 @@ class Features(MultiStream):
     '''
     format = 'features'
 
-    def __init__(self, streamList, featureExtractors, labelList=None, *args, **keywords):
+    def __init__(self, streamList, featureExtractors, labelList=None, **keywords):
         if labelList is None:
             labelList = []
 
-        super().__init__(streamList, labelList, *args, **keywords)
+        super().__init__(streamList, labelList, **keywords)
 
         self.featureExtractors = featureExtractors
 
@@ -1489,7 +1515,7 @@ class Features(MultiStream):
         if 'title' not in keywords:
             self.title = None
 
-    def run(self):
+    def run(self, *, callProcess: bool = True, **keywords):
         # will use self.fx and self.fxTick to extract data
         self.setAxisKeywords()
 
@@ -1499,7 +1525,9 @@ class Features(MultiStream):
 
         self.setTicks('x', xTicks)
         self.setTicks('y', yTicks)
-        self.process()
+
+        if callProcess:
+            self.process()
 
     def extractData(self):
         if len(self.labelList) != len(self.streamList):
@@ -1568,7 +1596,7 @@ class TestExternalManual(unittest.TestCase):  # pragma: no cover
 
         a = corpus.parse('bach/bwv57.8')
         b = HorizontalBarPitchClassOffset(a.parts[0].measures(3, 6),
-                                              title='Bach (soprano voice, mm 3-6)')
+                                          title='Bach (soprano voice, mm 3-6)')
         b.run()
 
     def testScatterWeightedPitchSpaceQuarterLength(self):
@@ -1621,12 +1649,16 @@ class TestExternalManual(unittest.TestCase):  # pragma: no cover
         b.run()
 
     def testScatterPitchSpaceDynamicSymbol(self):
-        a = corpus.parse('schumann/opus41no1', 2)
-        b = ScatterPitchSpaceDynamicSymbol(a.parts[0].flatten(), title='Schumann (soprano voice)')
+        a = corpus.parse('schumann_robert/opus41no1', 2)
+        b = ScatterPitchSpaceDynamicSymbol(
+            a.parts[0].flatten(),
+            title='Robert Schumann (soprano voice)'
+        )
         b.run()
 
-        b = ScatterWeightedPitchSpaceDynamicSymbol(a.parts[0].flatten(),
-                                                       title='Schumann (soprano voice)')
+        b = ScatterWeightedPitchSpaceDynamicSymbol(
+            a.parts[0].flatten(),
+            title='Robert Schumann (soprano voice)')
         b.run()
 
     def testPlot3DPitchSpaceQuarterLengthCount(self):
@@ -1652,9 +1684,13 @@ class TestExternalManual(unittest.TestCase):  # pragma: no cover
             (ScatterPitchSpaceQuarterLength, None, None),
             (ScatterPitchClassQuarterLength, None, None),
             (ScatterPitchClassOffset, None, None),
-            (ScatterPitchSpaceDynamicSymbol,
-             corpus.getWork('schumann/opus41no1', 2),
-             'Schumann Opus 41 No 1'),
+            (
+                ScatterPitchSpaceDynamicSymbol,
+                corpus.getWork(
+                    'schumann_robert/opus41no1', 2
+                ),
+                'Robert Schumann Opus 41 No 1'
+            ),
 
             # offset based horizontal
             (HorizontalBarPitchSpaceOffset, None, None),
@@ -1663,8 +1699,8 @@ class TestExternalManual(unittest.TestCase):  # pragma: no cover
             (ScatterWeightedPitchSpaceQuarterLength, None, None),
             (ScatterWeightedPitchClassQuarterLength, None, None),
             (ScatterWeightedPitchSpaceDynamicSymbol,
-             corpus.getWork('schumann/opus41no1', 2),
-             'Schumann Opus 41 No 1'),
+             corpus.getWork('schumann_robert/opus41no1', 2),
+             'Robert Schumann Opus 41 No 1'),
 
 
             # 3d graphs
@@ -1701,28 +1737,8 @@ class TestExternalManual(unittest.TestCase):  # pragma: no cover
 class Test(unittest.TestCase):
 
     def testCopyAndDeepcopy(self):
-        '''
-        Test copying all objects defined in this module
-        '''
-        import copy
-        import sys
-        import types
-        for part in sys.modules[self.__module__].__dict__:
-            match = False
-            for skip in ['_', '__', 'Test', 'Exception']:
-                if part.startswith(skip) or part.endswith(skip):
-                    match = True
-            if match:
-                continue
-            name = getattr(sys.modules[self.__module__], part)
-            # noinspection PyTypeChecker
-            if callable(name) and not isinstance(name, types.FunctionType):
-                try:  # see if obj can be made w/ args
-                    obj = name()
-                except TypeError:
-                    continue
-                unused_a = copy.copy(obj)
-                unused_b = copy.deepcopy(obj)
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def testPitchSpaceDurationCount(self):
         a = corpus.parse('bach/bwv57.8')
@@ -1775,17 +1791,18 @@ class Test(unittest.TestCase):
                         minWindow=1, windowStep=windowStep,
                         doneAction=doneAction, dpi=300)
         b.run()
-        self.assertEqual(b.graphLegend.data,
+        self.assertEqual(
+            b.graphLegend.data,
             [
                 ['Major',
-                    [('C#', '#f0727a'), ('D', '#ffd752'), ('E', '#eeff9a'),
-                     ('F#', '#b9f0ff'), ('A', '#bb9aff'), ('B', '#ffb5ff')
-                     ]
+                 [('C#', '#f0727a'), ('D', '#ffd752'), ('E', '#eeff9a'),
+                  ('F#', '#b9f0ff'), ('A', '#bb9aff'), ('B', '#ffb5ff')
+                  ]
                  ],
                 ['Minor',
-                    [('c#', '#8c0e16'), ('', '#ffffff'), ('', '#ffffff'),
-                     ('f#', '#558caa'), ('', '#ffffff'), ('b', '#9b519b')
-                     ]
+                 [('c#', '#8c0e16'), ('', '#ffffff'), ('', '#ffffff'),
+                  ('f#', '#558caa'), ('', '#ffffff'), ('b', '#9b519b')
+                  ]
                  ]
             ]
         )

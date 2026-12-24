@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 '''
 Run tests of notebooks using nbval -- called from testDocumentation
 
@@ -6,21 +5,41 @@ Created on May 24, 2017
 
 @author: cuthbert
 '''
+from __future__ import annotations
+
+import pathlib  # for typing
 import sys
 import subprocess
+
 # noinspection PyPackageRequirements
-import pytest  # pylint: disable=unused-import,import-error
+try:
+    import pytest
+except ImportError:  # pragma: no cover
+    # fail here to get a better message than file-not-found below.
+    raise ImportError(
+        'Please install pytest -- in the music21 directory run "uv sync"'
+    )
+
 # noinspection PyPackageRequirements
-import nbval  # pylint: disable=unused-import,import-error
+try:
+    import nbval
+except ImportError:  # pragma: no cover
+    raise ImportError(
+        'Please install nbval -- in the music21 directory run "uv sync"'
+    )
 
 from music21 import environment
 from music21 import common
 
-# pytest --nbval usersGuide_15_key.ipynb --sanitize-with ../../nbval-sanitize.cfg -q
+if pytest is None or nbval is None:  # pragma: no cover
+    # this will never run, but it's important to use pytest and nbval variables
+    # or some modern code linters will remove the import pytest, import nbval lines.
+    raise ImportError('Please install pytest and nbval')
+
+# pytest --nbval usersGuide_15_key.ipynb --nbval-sanitize-with ../../nbval-sanitize.cfg -q
 skip = ['installJupyter.ipynb']
 
-
-def runAll():
+def getAllFiles() -> list[pathlib.Path]:
     sourcePath = common.getRootFilePath() / 'documentation' / 'source'
     goodFiles = []
     for innerDir in ('about', 'developerReference', 'installing', 'usersGuide'):
@@ -32,9 +51,10 @@ def runAll():
                 continue
 
             goodFiles.append(f)
+    return goodFiles
 
-
-    for f in goodFiles:
+def runAll():
+    for f in getAllFiles():
         print('Running: ', str(f))
         try:
             retVal = runOne(f)
@@ -44,6 +64,11 @@ def runAll():
         if retVal == 512:
             return None
 
+def findAndRun(filename: str):
+    allFiles = getAllFiles()
+    for f in allFiles:
+        if filename in str(f):
+            runOne(f)
 
 def runOne(nbFile):
     us = environment.UserSettings()
@@ -51,17 +76,19 @@ def runOne(nbFile):
     us['musescoreDirectPNGPath'] = '/skip' + str(museScore)
 
     # this config file changes 0x39f3a0 to 0xADDRESS.
-    sanitize_fn = str(common.getRootFilePath()
-                      / 'documentation'
-                      / 'docbuild'
-                      / 'nbval-sanitize.cfg'
-                      )
+    sanitize_fn = str(
+        common.getRootFilePath()
+        / 'documentation'
+        / 'docbuild'
+        / 'nbval-sanitize.cfg'
+    )
+
     try:
         retVal = subprocess.run(
             ['pytest',
              '--disable-pytest-warnings',
              '--nbval', str(nbFile),
-             '--sanitize-with', sanitize_fn,
+             '--nbval-sanitize-with', sanitize_fn,
              '-q'],
             check=False,
         )

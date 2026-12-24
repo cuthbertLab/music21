@@ -1,28 +1,29 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         fromCapellaXML.py
 # Purpose:      Module for importing capellaXML (.capx) files.
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2012 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2012-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 A beta version of a complete .capx to music21 converter.
 
 Currently only handles one <voice> per <staff> and does not deal with
-Slurs, Dynamics, Ornamentation, etc.
+slurs, dynamics, ornamentation, etc.
 
 Does not handle pickup notes, which are defined simply with an early barline
-(same as incomplete bars at the end).
+(the same as incomplete bars at the end).
 '''
-import xml.etree.ElementTree
-import unittest
-import zipfile
+from __future__ import annotations
 
-from io import StringIO
+import os
+import pathlib
 import typing as t
+import unittest
+import xml.etree.ElementTree as ET
+import zipfile
 
 from music21 import bar
 from music21 import chord
@@ -37,10 +38,6 @@ from music21 import note
 from music21 import pitch
 from music21 import stream
 from music21 import tie
-
-# from music21 import environment
-# _MOD = 'capella.fromCapellaXML.py'
-# environLocal = environment.Environment(_MOD)
 
 # capellaDynamics = {'r': 'ppp',
 #                   'q': 'pp',
@@ -89,87 +86,97 @@ class CapellaImporter:
     converted to musicxml, MIDI, lilypond, etc.)
 
     Note that Capella stores files closer to their printed versions -- that is to say,
-    Systems enclose all the parts for that system and have new clefs etc.
+    Systems enclose all the parts for that system and have new clefs, etc.
     '''
 
-    def __init__(self):
-        self.xmlText = None
-        self.zipFilename = None
-        self.mainDom = None
+    def __init__(self) -> None:
+        self.xmlText: str|bytes|None = None
+        self.zipFilename: str|None = None
+        self.mainDom: ET.Element|None = None
 
-    def scoreFromFile(self, filename, systemScore=False):
+    def scoreFromFile(
+        self,
+        filename: str|pathlib.Path,
+        systemScore: bool = False
+    ) -> stream.Score:
         '''
-        main program: opens a file given by filename and returns a complete
+        Main program: opens a file given by filename and returns a complete
         music21 Score from it.
 
         If systemScore is True then it skips the step of making Parts from Systems
         and Measures within Parts.
         '''
         self.readCapellaXMLFile(filename)
-        self.parseXMLText()
-        scoreObj = self.systemScoreFromScore(self.mainDom)
-        if systemScore is True:
+        mainDom = self.parseXMLText()
+        scoreObj = self.systemScoreFromScore(mainDom)
+        if systemScore:
             return scoreObj
         else:
             partScore = self.partScoreFromSystemScore(scoreObj)
             return partScore
 
-    def readCapellaXMLFile(self, filename):
+    def readCapellaXMLFile(self, filename: str|pathlib.Path) -> bytes:
         '''
         Reads in a .capx file at `filename`, stores it as self.zipFilename, unzips it,
         extracts the score.xml embedded file, sets self.xmlText to the contents.
 
-        Returns self.xmlText
+        Returns self.xmlText.
         '''
         self.zipFilename = str(filename)
         with zipfile.ZipFile(str(filename), 'r') as zipFileHandle:
-            xmlText = zipFileHandle.read('score.xml')
+            xmlText = common.readZipMember(zipFileHandle, 'score.xml',
+                                           CapellaImportException)
         self.xmlText = xmlText
         return xmlText
 
-    def parseXMLText(self, xmlText=None):
+    def parseXMLText(self, xmlText: str|bytes|None = None) -> ET.Element:
         '''
         Takes the string (or unicode string) in xmlText and parses it with `xml.etree`.
         Sets `self.mainDom` to the dom object and returns the dom object.
         '''
         if xmlText is None:
             xmlText = self.xmlText
+        if xmlText is None:
+            raise CapellaImportException(
+                'No XML text to parse; call readCapellaXMLFile first.')
         if not isinstance(xmlText, str):
             xmlText = xmlText.decode('utf-8')
-        it = xml.etree.ElementTree.iterparse(StringIO(xmlText))
-        for unused, el in it:
+        rootElement = ET.fromstring(xmlText)
+        for el in rootElement.iter():
             if '}' in el.tag:
                 el.tag = el.tag.split('}', 1)[1]  # strip all namespaces
-        self.mainDom = it.root
-        return self.mainDom
+        self.mainDom = rootElement
+        return rootElement
 
-    def domElementFromText(self, xmlText=None):
+    def domElementFromText(self, xmlText: str|None = None) -> ET.Element:
         '''
         Utility method, especially for the documentation examples/tests, which uses
         `xml.etree.ElementTree` to parse the string and returns its root object.
 
-        Not used by the main parser
+        Not used by the main parser.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> funnyTag = ci.domElementFromText(
-        ...    '<funny yes="definitely"><greg/>hi<greg><ha>ha</ha>' +
+        ...    '<funny yes="definitely"><greg/>hi<greg><ha>ha</ha>'
         ...    '<greg type="embedded"/></greg></funny>')
         >>> funnyTag
         <Element 'funny' at 0x...>
 
-        iter searches recursively
+        ``iter`` searches recursively:
 
         >>> len(list(funnyTag.iter('greg')))
         3
 
-        findall does not:
+        ``findall`` does not:
 
         >>> len(funnyTag.findall('greg'))
         2
         '''
-        return xml.etree.ElementTree.fromstring(xmlText)
+        if xmlText is None:
+            raise CapellaImportException('No XML text provided to parse.')
+        return ET.fromstring(xmlText)
 
-    def partScoreFromSystemScore(self, systemScore):
+    def partScoreFromSystemScore(self, systemScore: stream.Score) -> stream.Score:
         '''
         Take a :class:`~music21.stream.Score` object which is organized
         by Systems and return a new `Score` object which is organized by
@@ -178,7 +185,7 @@ class CapellaImporter:
         # this line is redundant currently, since all we have in systemScore
         # are Systems, but later there will be other things.
         systemStream = systemScore.getElementsByClass(layout.System)
-        partDictById = {}
+        partDictById: dict[str|int, dict[str, t.Any]] = {}
         for thisSystem in systemStream:
             # this line is redundant currently, since all we have in
             # thisSystem are Parts, but later there will be other things.
@@ -191,12 +198,12 @@ class CapellaImporter:
                     partDictById[thisPart.id] = {'part': newPart, 'number': j}
                 else:
                     newPart = partDictById[thisPart.id]['part']
-                for el in thisPart:  # no need for recurse...
+                for el in thisPart:  # no need for recurse
                     newPart.coreInsert(common.opFrac(el.offset + systemOffset), el)
                 newPart.coreElementsChanged()
         newScore = stream.Score()
         # ORDERED DICT
-        parts: t.List[t.Optional['music21.stream.Part']] = [None for i in range(len(partDictById))]
+        parts: list[stream.Part|None] = [None for i in range(len(partDictById))]
         for partId in partDictById:
             partDict = partDictById[partId]
             parts[partDict['number']] = partDict['part']
@@ -235,9 +242,13 @@ class CapellaImporter:
         newScore.coreElementsChanged()
         return newScore
 
-    def systemScoreFromScore(self, scoreElement, scoreObj=None):
+    def systemScoreFromScore(
+        self,
+        scoreElement: ET.Element,
+        scoreObj: stream.Score|None = None
+    ) -> stream.Score:
         '''
-        returns an :class:`~music21.stream.Score` object from a <score> tag.
+        Returns an :class:`~music21.stream.Score` object from a <score> tag.
 
         The Score object is not a standard music21 Score object which contains
         parts, then measures, then voices, but instead contains systems which
@@ -269,9 +280,13 @@ class CapellaImporter:
         scoreObj.coreElementsChanged()
         return scoreObj
 
-    def systemFromSystem(self, systemElement, systemObj=None):
+    def systemFromSystem(
+        self,
+        systemElement: ET.Element,
+        systemObj: layout.System|None = None
+    ) -> layout.System:
         r'''
-        returns a :class:`~music21.stream.System` object from a <system> tag.
+        Returns a :class:`~music21.stream.System` object from a <system> tag.
         The System object will contain :class:`~music21.stream.Part` objects
         which will have the notes, etc. contained in it.
 
@@ -310,7 +325,7 @@ class CapellaImporter:
                 raise CapellaImportException(
                     'No <voice> tag found in the <voices> tag for the <staff> tag for the '
                     + '<staves> element for this <system> element')
-            if len(voiceList) == 1:  # single voice staff... perfect!
+            if len(voiceList) == 1:  # single voice staff perfect!
                 thisVoiceElement = voiceList[0]
                 noteObjectsList = thisVoiceElement.findall('noteObjects')
                 if not noteObjectsList:
@@ -328,7 +343,11 @@ class CapellaImporter:
             systemObj.insert(0, partObj)
         return systemObj
 
-    def streamFromNoteObjects(self, noteObjectsElement, streamObj=None):
+    def streamFromNoteObjects(
+        self,
+        noteObjectsElement: ET.Element,
+        streamObj: stream.Stream|None = None
+    ) -> stream.Stream:
         # noinspection PyShadowingNames
         r'''
         Converts a <noteObjects> tag into a :class:`~music21.stream.Stream` object
@@ -376,18 +395,20 @@ class CapellaImporter:
         >>> streamObj.highestTime
         4.0
         '''
+        s: stream.Stream
         if streamObj is None:
             s = stream.Stream()
         else:
             s = streamObj
 
-        mapping = {'clefSign': self.clefFromClefSign,
-                   'keySign': self.keySignatureFromKeySign,
-                   'timeSign': self.timeSignatureFromTimeSign,
-                   'rest': self.restFromRest,
-                   'chord': self.chordOrNoteFromChord,
-                   'barline': self.barlineListFromBarline,
-                   }
+        mapping: dict[str, t.Callable[[ET.Element], t.Any]] = {
+            'clefSign': self.clefFromClefSign,
+            'keySign': self.keySignatureFromKeySign,
+            'timeSign': self.timeSignatureFromTimeSign,
+            'rest': self.restFromRest,
+            'chord': self.chordOrNoteFromChord,
+            'barline': self.barlineListFromBarline,
+        }
 
         for d in noteObjectsElement:
             el = None
@@ -407,7 +428,7 @@ class CapellaImporter:
         s.coreElementsChanged()
         return s
 
-    def restFromRest(self, restElement):
+    def restFromRest(self, restElement: ET.Element) -> note.Rest:
         # noinspection PyShadowingNames
         '''
         Returns a :class:`~music21.rest.Rest` object from a <rest> tag.
@@ -425,14 +446,13 @@ class CapellaImporter:
         r.duration = self.durationFromDuration(durationList[0])
         return r
 
-    def chordOrNoteFromChord(self, chordElement):
+    def chordOrNoteFromChord(self, chordElement: ET.Element) -> note.Note|chord.Chord:
         # noinspection PyShadowingNames
         '''
-        returns a :class:`~music21.note.Note` or :class:`~music21.chord.Chord`
+        Returns a :class:`~music21.note.Note` or :class:`~music21.chord.Chord`
         from a chordElement -- a `Note`
         is returned if the <chord> has one <head> element, a `Chord` is
         returned if there are multiple <head> elements.
-
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> chordElement = ci.domElementFromText(
@@ -443,10 +463,10 @@ class CapellaImporter:
         >>> n.duration
         <music21.duration.Duration 4.0>
 
-        This one is an actual chord
+        This one is an actual chord:
 
         >>> chordElement = ci.domElementFromText(
-        ...        '<chord><duration base="1/8"/>' +
+        ...        '<chord><duration base="1/8"/>'
         ...        '<heads><head pitch="G4"/><head pitch="A5"/></heads></chord>')
         >>> c = ci.chordOrNoteFromChord(chordElement)
         >>> c
@@ -463,10 +483,10 @@ class CapellaImporter:
 
         notesList = self.notesFromHeads(headsList[0])
 
-        noteOrChord = None
         if not notesList:
             raise CapellaImportException('Malformed chord!')
 
+        noteOrChord: note.Note|chord.Chord
         if len(notesList) == 1:
             noteOrChord = notesList[0]  # a Note object
         else:
@@ -476,15 +496,14 @@ class CapellaImporter:
 
         lyricsList = chordElement.findall('lyric')
         if lyricsList:
-            lyricsList = self.lyricListFromLyric(lyricsList[0])
-            noteOrChord.lyrics = lyricsList
+            noteOrChord.lyrics = self.lyricListFromLyric(lyricsList[0])
 
         return noteOrChord
 
-    def notesFromHeads(self, headsElement):
+    def notesFromHeads(self, headsElement: ET.Element) -> list[note.Note]:
         # noinspection PyShadowingNames
         '''
-        returns a list of :class:`~music21.note.Note` elements for each <head> in <heads>
+        Returns a list of :class:`~music21.note.Note` elements for each <head> in <heads>.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> headsElement = ci.domElementFromText(
@@ -492,18 +511,18 @@ class CapellaImporter:
         >>> ci.notesFromHeads(headsElement)
         [<music21.note.Note B->, <music21.note.Note C>]
         '''
-        notes = []
+        notes: list[note.Note] = []
         headDomList = headsElement.findall('head')
         for headElement in headDomList:
             notes.append(self.noteFromHead(headElement))
         return notes
 
-    def noteFromHead(self, headElement):
+    def noteFromHead(self, headElement: ET.Element) -> note.Note:
         # noinspection PyShadowingNames
         '''
-        return a :class:`~music21.note.Note` object from a <head> element.  This will become
+        Return a :class:`~music21.note.Note` object from a <head> element.  This will become
         part of Chord._notes if there are multiple, but in any case, it needs to be a Note
-        not a Pitch for now, because it could have Tie information
+        not a Pitch for now, because it could have Tie information.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> headElement = ci.domElementFromText(
@@ -522,7 +541,7 @@ class CapellaImporter:
         noteNameWithOctave = headElement.attrib['pitch']
         n = note.Note()
         n.nameWithOctave = noteNameWithOctave
-        n.octave = n.octave - 1  # capella octaves are 1 off...
+        n.octave = n.pitch.octave - 1  # capella octaves are 1 off
 
         alters = headElement.findall('alter')
         if len(alters) > 1:
@@ -542,16 +561,16 @@ class CapellaImporter:
 
         return n
 
-    def accidentalFromAlter(self, alterElement):
+    def accidentalFromAlter(self, alterElement: ET.Element) -> pitch.Accidental:
         '''
-        return a :class:`~music21.pitch.Accidental` object from an <alter> tag.
+        Return a :class:`~music21.pitch.Accidental` object from an <alter> tag.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> alter = ci.domElementFromText('<alter step="-1"/>')
         >>> ci.accidentalFromAlter(alter)
         <music21.pitch.Accidental flat>
 
-        The only known display type is "suppress"
+        The only known display type is "suppress".
 
         >>> alter = ci.domElementFromText('<alter step="2" display="suppress"/>')
         >>> accidentalObject = ci.accidentalFromAlter(alter)
@@ -571,25 +590,24 @@ class CapellaImporter:
             acc.displayType = 'never'
         return acc
 
-    def tieFromTie(self, tieElement):
+    def tieFromTie(self, tieElement: ET.Element) -> tie.Tie|None:
         '''
-        returns a :class:`~music21.tie.Tie` element from a <tie> tag
+        Returns a :class:`~music21.tie.Tie` element from a <tie> tag.
 
-        if begin == 'true' then Tie.type = start
-
+        If begin == 'true' then Tie.type = start.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> tieEl = ci.domElementFromText('<tie begin="true"/>')
         >>> ci.tieFromTie(tieEl)
         <music21.tie.Tie start>
 
-        if end == 'true' then Tie.type = stop
+        If end == 'true' then Tie.type = stop.
 
         >>> tieEl = ci.domElementFromText('<tie end="true"/>')
         >>> ci.tieFromTie(tieEl)
         <music21.tie.Tie stop>
 
-        if begin == 'true' and end == 'true' then Tie.type = continue (is this right???)
+        If begin == 'true' and end == 'true' then Tie.type = continue (is this right?).
 
         >>> tieEl = ci.domElementFromText('<tie begin="true" end="true"/>')
         >>> ci.tieFromTie(tieEl)
@@ -603,11 +621,11 @@ class CapellaImporter:
             end = True
 
         tieType = None
-        if begin is True and end is True:
+        if begin and end:
             tieType = 'continue'
-        elif begin is True:
+        elif begin:
             tieType = 'start'
-        elif end is True:
+        elif end:
             tieType = 'stop'
         else:
             return None
@@ -615,21 +633,20 @@ class CapellaImporter:
         tieObj = tie.Tie(tieType)
         return tieObj
 
-    def lyricListFromLyric(self, lyricElement):
+    def lyricListFromLyric(self, lyricElement: ET.Element) -> list[note.Lyric]:
         '''
-        returns a list of :class:`~music21.note.Lyric` objects from a <lyric> tag
-
+        Returns a list of :class:`~music21.note.Lyric` objects from a <lyric> tag.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> lyricEl = ci.domElementFromText(
-        ...      '<lyric><verse i="0" hyphen="true">di</verse>' +
+        ...      '<lyric><verse i="0" hyphen="true">di</verse>'
         ...      '<verse i="1">man,</verse><verse i="2">frau,</verse></lyric>')
         >>> ci.lyricListFromLyric(lyricEl)
         [<music21.note.Lyric number=1 syllabic=begin text='di'>,
          <music21.note.Lyric number=2 syllabic=single text='man,'>,
          <music21.note.Lyric number=3 syllabic=single text='frau,'>]
         '''
-        lyricList = []
+        lyricList: list[note.Lyric] = []
         verses = lyricElement.findall('verse')
         for d in verses:
             thisLyric = self.lyricFromVerse(d)
@@ -637,22 +654,22 @@ class CapellaImporter:
                 lyricList.append(thisLyric)
         return lyricList
 
-    def lyricFromVerse(self, verse):
+    def lyricFromVerse(self, verse: ET.Element) -> note.Lyric|None:
         # noinspection PyShadowingNames
         '''
-        returns a :class:`~music21.note.Lyric` object from a <verse> tag
+        Returns a :class:`~music21.note.Lyric` object from a <verse> tag.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> verse = ci.domElementFromText('<verse i="0" hyphen="true">di&quot;</verse>')
         >>> ci.lyricFromVerse(verse)
         <music21.note.Lyric number=1 syllabic=begin text='di"'>
 
-        Does not yet support 'align' attribute
+        Does not yet support the 'align' attribute.
 
-        if the text is empty, returns None
+        If the text is empty, returns None.
         '''
         verseNumber = 1
-        syllabic = 'single'
+        syllabic: t.Literal['begin', 'single'] = 'single'
         if 'i' in verse.attrib:
             verseNumber = int(verse.attrib['i']) + 1
         if 'hyphen' in verse.attrib and verse.attrib['hyphen'] == 'true':
@@ -675,10 +692,10 @@ class CapellaImporter:
                    'G2-': clef.Treble8vbClef,
                    }
 
-    def clefFromClefSign(self, clefSign):
+    def clefFromClefSign(self, clefSign: ET.Element) -> clef.Clef|None:
         # noinspection PyShadowingNames
         '''
-        returns a :class:`~music21.clef.Clef` object or subclass from a <clefSign> tag.
+        Returns a :class:`~music21.clef.Clef` object or subclass from a <clefSign> tag.
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> clefSign = ci.domElementFromText('<clefSign clef="treble"/>')
@@ -719,7 +736,7 @@ class CapellaImporter:
 
         return None
 
-    def keySignatureFromKeySign(self, keySign):
+    def keySignatureFromKeySign(self, keySign: ET.Element) -> key.KeySignature|None:
         # noinspection PyShadowingNames
         '''
         Returns a :class:`~music21.key.KeySignature` object from a keySign tag.
@@ -732,8 +749,9 @@ class CapellaImporter:
         if 'fifths' in keySign.attrib:
             keyFifths = int(keySign.attrib['fifths'])
             return key.KeySignature(keyFifths)
+        return None
 
-    def timeSignatureFromTimeSign(self, timeSign):
+    def timeSignatureFromTimeSign(self, timeSign: ET.Element) -> meter.TimeSignature|None:
         # noinspection PyShadowingNames
         '''
         Returns a :class:`~music21.meter.TimeSignature` object from a timeSign tag.
@@ -756,7 +774,7 @@ class CapellaImporter:
         else:
             return None
 
-    def durationFromDuration(self, durationElement):
+    def durationFromDuration(self, durationElement: ET.Element) -> duration.Duration:
         '''
         Return a music21.duration.Duration element from an XML Element representing
         a duration.
@@ -771,7 +789,7 @@ class CapellaImporter:
         >>> durationObj.dots
         1
 
-        Here with Tuplets
+        Here with Tuplets:
 
         >>> durationTag2 = ci.domElementFromText(
         ...      '<duration base="1/4"><tuplet count="3"/></duration>')
@@ -783,8 +801,7 @@ class CapellaImporter:
         >>> d2.tuplets
         (<music21.duration.Tuplet 3/2>,)
 
-
-        Does not handle noDuration='true', display, churchStyle on rest durations
+        Does not handle noDuration='true', display, churchStyle on rest durations.
         '''
         dur = duration.Duration()
 
@@ -808,17 +825,16 @@ class CapellaImporter:
 
         return dur
 
-    def tupletFromTuplet(self, tupletElement):
+    def tupletFromTuplet(self, tupletElement: ET.Element) -> duration.Tuplet:
         '''
         Returns a :class:`~music21.duration.Tuplet` object from a <tuplet> tag.
-
 
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> tupletTag = ci.domElementFromText('<tuplet count="3"/>')
         >>> ci.tupletFromTuplet(tupletTag)
         <music21.duration.Tuplet 3/2>
 
-        does not handle 'tripartite' = True
+        Does not handle 'tripartite' = True.
         '''
         numerator = 1
         denominator = 1
@@ -827,7 +843,7 @@ class CapellaImporter:
             denominator = 1
             while numerator > denominator * 2:
                 denominator *= 2
-        if 'prolong' in tupletElement.attrib and tupletElement.attrib['count'] == 'true':
+        if 'prolong' in tupletElement.attrib and tupletElement.attrib['prolong'] == 'true':
             denominator *= 2
 
         if 'tripartite' in tupletElement.attrib:
@@ -837,7 +853,7 @@ class CapellaImporter:
         tup = duration.Tuplet(numerator, denominator)
         return tup
 
-    barlineMap = {'single': 'normal',
+    barlineMap = {'single': 'regular',
                   'double': 'double',
                   'end': 'final',
                   'repEnd': 'end',
@@ -845,7 +861,7 @@ class CapellaImporter:
                   'repEndBegin': 'end-start',
                   }
 
-    def barlineListFromBarline(self, barlineElement):
+    def barlineListFromBarline(self, barlineElement: ET.Element) -> list[bar.Barline]:
         '''
         Indication that the barline at this point should be something other than normal.
 
@@ -855,7 +871,6 @@ class CapellaImporter:
         Returns a LIST of :class:`~music21.bar.Barline` or :class:`~music21.bar.Repeat` objects
         because the `repEndBegin` type requires two `bar.Repeat` objects to encode in `music21`.
 
-
         >>> ci = capella.fromCapellaXML.CapellaImporter()
         >>> barlineTag = ci.domElementFromText('<barline type="end"/>')
         >>> ci.barlineListFromBarline(barlineTag)
@@ -864,9 +879,8 @@ class CapellaImporter:
         >>> repeatTag = ci.domElementFromText('<barline type="repEndBegin"/>')
         >>> ci.barlineListFromBarline(repeatTag)
         [<music21.bar.Repeat direction=end>, <music21.bar.Repeat direction=start>]
-
         '''
-        barlineList = []
+        barlineList: list[bar.Barline] = []
         hasRepeatEnd = False
         if 'type' in barlineElement.attrib:
             barlineType = barlineElement.attrib['type']
@@ -878,7 +892,7 @@ class CapellaImporter:
                         hasRepeatEnd = True
                     if repeatType.find('start') > -1:
                         startRep = bar.Repeat('start')
-                        if hasRepeatEnd is True:
+                        if hasRepeatEnd:
                             startRep.priority = 1
                         barlineList.append(startRep)
             else:
@@ -887,9 +901,9 @@ class CapellaImporter:
 
         return barlineList
 
-    def slurFromDrawObjSlur(self, drawObj):
+    def slurFromDrawObjSlur(self, drawObj: ET.Element) -> None:
         '''
-        not implemented
+        Not implemented.
         '''
         pass
 
@@ -906,6 +920,46 @@ class Test(unittest.TestCase):
         self.assertGreater(len(partScore.recurse().notes), 20)
         self.assertIn('mass!', text.assembleLyrics(partScore.parts[0], 1))
         self.assertIn('scherz', text.assembleLyrics(partScore.parts[0], 2))
+
+    def testScoreXMLSizeLimit(self):
+        '''
+        A score.xml that uncompresses to more than
+        common.fileTools.MAX_UNCOMPRESSED_BYTES raises CapellaImportException.
+        '''
+        from unittest import mock
+        from music21 import environment
+
+        fp = environment.Environment().getTempFile('.capx')
+        try:
+            with zipfile.ZipFile(fp, 'w', zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr('score.xml', '<score/>' + ' ' * 2000)
+            ci = CapellaImporter()
+            with mock.patch.object(common.fileTools, 'MAX_UNCOMPRESSED_BYTES', 1000):
+                with self.assertRaisesRegex(CapellaImportException, 'more than 1000 bytes'):
+                    ci.readCapellaXMLFile(fp)
+            self.assertEqual(len(ci.readCapellaXMLFile(fp)), 2008)
+        finally:
+            os.remove(fp)
+
+    def testSingleBarline(self):
+        ci = CapellaImporter()
+        barlineTag = ci.domElementFromText('<barline type="single"/>')
+        barlines = ci.barlineListFromBarline(barlineTag)
+        self.assertEqual(len(barlines), 1)
+        self.assertEqual(barlines[0].type, 'regular')
+
+    def testTupletProlong(self):
+        ci = CapellaImporter()
+        tupletTag = ci.domElementFromText('<tuplet count="3" prolong="true"/>')
+        tup = ci.tupletFromTuplet(tupletTag)
+        self.assertEqual((tup.numberNotesActual, tup.numberNotesNormal), (3, 4))
+        tupletTag = ci.domElementFromText('<tuplet count="3" prolong="false"/>')
+        tup = ci.tupletFromTuplet(tupletTag)
+        self.assertEqual((tup.numberNotesActual, tup.numberNotesNormal), (3, 2))
+        for count in (5, 6):
+            tupletTag = ci.domElementFromText(f'<tuplet count="{count}" prolong="true"/>')
+            tup = ci.tupletFromTuplet(tupletTag)
+            self.assertEqual((tup.numberNotesActual, tup.numberNotesNormal), (count, 8))
 
 class TestExternal(unittest.TestCase):
     show = True

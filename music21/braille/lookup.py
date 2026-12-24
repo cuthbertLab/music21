@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ----------------------------------------------------------------------------------
 # Name:         lookup.py
 # Purpose:      music21 class which contains lookup tables between print and braille
@@ -6,13 +5,12 @@
 #               Bo-cheng Jhan
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-22 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ----------------------------------------------------------------------------------
 '''
 This file contains some basic lookups for symbols (used where there is not much more
 logical code to deduce).
-
 
 Music21 standards generally follow Mary Turner De Garmo,
 Introduction to Braille Music Transcription (2005) (called "degarmo" or "IBMT2005" below).
@@ -24,8 +22,10 @@ A place where other signs are found generally is
 New International Manual of Braille Music Notation (by Bettye Krolick), which we will cite as
 "Krolick" or "krolick".
 '''
-import typing as t
+from __future__ import annotations
+
 import itertools
+import unittest
 
 _DOC_IGNORE_MODULE_OR_PACKAGE = True
 
@@ -189,7 +189,7 @@ naturals = {0: '',
             6: _B[3456] + _B[124] + _B[16],
             7: _B[3456] + _B[1245] + _B[16]}
 
-numbersUpper: t.Dict[int, str] = {
+numbersUpper: dict[int, str] = {
     0: _B[245],
     1: _B[1],
     2: _B[12],
@@ -201,7 +201,7 @@ numbersUpper: t.Dict[int, str] = {
     8: _B[125],
     9: _B[24],
 }
-numbersLower: t.Dict[int, str] = {
+numbersLower: dict[int, str] = {
     0: _B[356],
     1: _B[2],
     2: _B[23],
@@ -214,7 +214,7 @@ numbersLower: t.Dict[int, str] = {
     9: _B[35],
 }
 
-rests: t.Dict[str, str] = {
+rests: dict[str, str] = {
     'dummy': _B[3],
     '128th': _B[1346],
     '64th': _B[1236],
@@ -228,21 +228,21 @@ rests: t.Dict[str, str] = {
     'longa': _B[134] + _B[45] + _B[14] + _B[45] + _B[14] + _B[134],
 }
 
-lengthPrefixes: t.Dict[str, str] = {
+lengthPrefixes: dict[str, str] = {
     'larger': _B[45] + _B[126] + _B[2],  # whole to eighth inclusive + longer (degarmo 15)
     'smaller': _B[6] + _B[126] + _B[2],  # 16th to 128th inclusive
     'xsmall': _B[56] + _B[126] + _B[2],  # 256th notes + presumably shorter?
 
 }
 
-barlines: t.Dict[str, str] = {
+barlines: dict[str, str] = {
     'final': _B[126] + _B[13],
     'double': _B[126] + _B[13] + _B[3],
     'dashed': _B[13],
     'heavy': _B[123],  # use "unusual circumstances barline
 }
 
-fingerMarks: t.Dict[str, str] = {
+fingerMarks: dict[str, str] = {
     '1': _B[1],
     '2': _B[12],
     '3': _B[123],
@@ -302,7 +302,7 @@ textExpressions = {
     'decr.': _B[345] + _B[145] + _B[15] + _B[14] + _B[1235] + _B[3],
 }
 
-alphabet: t.Dict[str, str] = {
+alphabet: dict[str, str] = {
     'a': _B[1],
     'b': _B[12],
     'c': _B[14],
@@ -345,7 +345,7 @@ alphabet: t.Dict[str, str] = {
     ']': _B[2356] + _B[3],
     '*': _B[35] + _B[35],
 }
-alphabet.update({str(k): v for k, v in numbersUpper.items()})
+alphabet |= {str(k): v for k, v in numbersUpper.items()}
 
 chordSymbols = {
     'plus': _B[346],
@@ -527,7 +527,7 @@ binary_dots = {
     _B[356]: ('00', '01', '11'),
     _B[1356]: ('10', '01', '11'),
     _B[2356]: ('00', '11', '11'),
-    _B[12356]: ('01', '11', '11'),
+    _B[12356]: ('10', '11', '11'),
     _B[456]: ('01', '01', '01'),
     _B[1456]: ('11', '01', '01'),
     _B[2456]: ('01', '11', '01'),
@@ -541,7 +541,24 @@ binary_dots = {
 # make public
 brailleDotDict = _B
 
+
+class Test(unittest.TestCase):
+    def testBinaryDotsMatchDotNumbers(self):
+        '''
+        Each row of a binary_dots entry is (left dot, right dot) for dots
+        (1, 4), (2, 5), and (3, 6).
+        '''
+        self.assertEqual(len(binary_dots), 64)
+        for dotNumber, brailleChar in _B.items():
+            dotDigits = str(dotNumber)
+            expected = tuple(
+                ('1' if left in dotDigits else '0') + ('1' if right in dotDigits else '0')
+                for left, right in (('1', '4'), ('2', '5'), ('3', '6'))
+            )
+            self.assertEqual(binary_dots[brailleChar], expected, dotNumber)
+
+
 if __name__ == '__main__':
     import music21
-    music21.mainTest()
+    music21.mainTest(Test)
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         graph/findPlot.py
 # Purpose:      Functions that find appropriate plots for graph.plot
@@ -7,12 +6,13 @@
 #               Christopher Ariza
 #
 # Copyright:    Copyright © 2017-22 Michael Scott Asato Cuthbert
-#               and the music21 Project
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Functions that find appropriate plots for graph.plot.
 '''
+from __future__ import annotations
+
 import collections
 import types
 import unittest
@@ -23,7 +23,7 @@ from music21.graph import plot
 from music21.graph import primitives
 
 # shortcuts that get a PlotClass directly
-PLOTCLASS_SHORTCUTS = {
+PLOTCLASS_SHORTCUTS: dict[str, type[plot.PlotStreamMixin]] = {
     'ambitus': plot.WindowedAmbitus,
     'dolan': plot.Dolan,
     'instruments': plot.Dolan,
@@ -33,7 +33,7 @@ PLOTCLASS_SHORTCUTS = {
 
 
 # all formats need to be here, and first for each row must match a graphType.
-FORMAT_SYNONYMS: t.List[t.Tuple[str, ...]] = [
+FORMAT_SYNONYMS: list[tuple[str, ...]] = [
     ('horizontalbar', 'bar', 'horizontal', 'pianoroll', 'piano'),
     ('histogram', 'histo', 'count'),
     ('scatter', 'point'),
@@ -47,9 +47,9 @@ FORMAT_SYNONYMS: t.List[t.Tuple[str, ...]] = [
 FORMATS = [syn[0] for syn in FORMAT_SYNONYMS]
 
 
-def getPlotClasses():
+def getPlotClasses() -> list[type[plot.PlotStreamMixin]]:
     '''
-    return a list of all PlotStreamMixin subclasses...  returns sorted list by name
+    return a list of all PlotStreamMixin subclasses. Returns a list sorted by name
 
     >>> graph.findPlot.getPlotClasses()
     [<class 'music21.graph.plot.Dolan'>,
@@ -59,7 +59,7 @@ def getPlotClasses():
      <class 'music21.graph.plot.HistogramPitchSpace'>,
      ...]
     '''
-    allPlot = []
+    allPlot: list[type[plot.PlotStreamMixin]] = []
     for i in sorted(plot.__dict__):
         name = getattr(plot, i)
         # noinspection PyTypeChecker
@@ -68,13 +68,13 @@ def getPlotClasses():
                 and hasattr(name, '__mro__')
                 and plot.PlotStreamMixin in name.__mro__
                 and primitives.Graph in name.__mro__):
-            allPlot.append(name)
+            allPlot.append(t.cast(type[plot.PlotStreamMixin], name))
     return allPlot
 
 
-def getAxisClasses() -> t.List[t.Type[axis.Axis]]:
+def getAxisClasses() -> list[type[axis.Axis]]:
     '''
-    return a list of all Axis subclasses...  returns sorted list by name
+    return a list of all Axis subclasses.  Returns a list sorted by name
 
     >>> graph.findPlot.getAxisClasses()
     [<class 'music21.graph.axis.Axis'>,
@@ -83,7 +83,7 @@ def getAxisClasses() -> t.List[t.Type[axis.Axis]]:
      <class 'music21.graph.axis.OffsetAxis'>,
      ...]
     '''
-    allAxis: t.List[t.Type[axis.Axis]] = []
+    allAxis: list[type[axis.Axis]] = []
     for i in sorted(axis.__dict__):
         name = getattr(axis, i)
         if (callable(name)
@@ -109,8 +109,6 @@ def getAxisQuantities(synonyms=False, axesToCheck=None):
     >>> graph.findPlot.getAxisQuantities(True, axesToCheck=theseAxes)
     ['count', 'quantity', 'frequency', 'counting',
      'offset', 'measure', 'offsets', 'measures', 'time']
-
-
     '''
     if axesToCheck is None:
         axesToCheck = getAxisClasses()
@@ -168,7 +166,6 @@ def getPlotClassesFromFormat(graphFormat, checkPlotClasses=None):
     >>> pcs = [graph.plot.ScatterWeighted, graph.plot.Dolan]
     >>> graph.findPlot.getPlotClassesFromFormat('scatterweighted', pcs)
     [<class 'music21.graph.plot.ScatterWeighted'>]
-
     '''
     graphFormat = userFormatsToFormat(graphFormat).lower()
 
@@ -181,7 +178,7 @@ def getPlotClassesFromFormat(graphFormat, checkPlotClasses=None):
     return filteredPlots
 
 
-def getAxisClassFromValue(axisValue: str) -> t.Optional[t.Type[axis.Axis]]:
+def getAxisClassFromValue(axisValue: str) -> type[axis.Axis]|None:
     '''
     given an axis value return the single best axis for the value, or None
 
@@ -204,7 +201,8 @@ def getAxisClassFromValue(axisValue: str) -> t.Optional[t.Type[axis.Axis]]:
     return None
 
 
-def axisMatchesValue(axisClass: t.Union[t.Type[axis.Axis], axis.Axis], axisValue: str) -> bool:
+def axisMatchesValue(axisClass: type[axis.Axis]|axis.Axis,
+                     axisValue: str) -> bool:
     '''
     Returns Bool about whether axisValue.lower() is anywhere in axisClass.quantities
 
@@ -216,7 +214,6 @@ def axisMatchesValue(axisClass: t.Union[t.Type[axis.Axis], axis.Axis], axisValue
     >>> graph.findPlot.axisMatchesValue(ax, 'offset')
     False
 
-
     Works on an instantiated object as well:
 
     >>> ax = graph.axis.CountingAxis()
@@ -225,7 +222,7 @@ def axisMatchesValue(axisClass: t.Union[t.Type[axis.Axis], axis.Axis], axisValue
     >>> graph.findPlot.axisMatchesValue(ax, 'flute')
     False
 
-    Changed in v.8 -- Must send a subclass of axis.Axis or an instance.
+    * Changed in v8: Must send a subclass of axis.Axis or an instance.
         `None` is no longer supported.
     '''
     axisValue = axisValue.lower()
@@ -235,7 +232,7 @@ def axisMatchesValue(axisClass: t.Union[t.Type[axis.Axis], axis.Axis], axisValue
     return False
 
 
-def getPlotsToMake(graphFormat=None,
+def getPlotsToMake(graphFormat: str|None = None,
                    xValue=None,
                    yValue=None,
                    zValue=None):
@@ -245,9 +242,7 @@ def getPlotsToMake(graphFormat=None,
     or a list of tuples where the first element of each tuple is the plot class
     and the second is a dict of {'x': axisXClass, 'y': axisYClass} etc.
 
-
     Default is pianoroll
-
 
     >>> graph.findPlot.getPlotsToMake()
     [<class 'music21.graph.plot.HorizontalBarPitchSpaceOffset'>]
@@ -276,7 +271,7 @@ def getPlotsToMake(graphFormat=None,
     [<class 'music21.graph.plot.ScatterPitchClassQuarterLength'>,
      <class 'music21.graph.plot.ScatterPitchSpaceQuarterLength'>]
 
-    Just one value, but it is in the wrong axis...
+    Just one value, but it is in the wrong axis:
 
     >>> graph.findPlot.getPlotsToMake('scatter', 'pitchClass')
     [<class 'music21.graph.plot.ScatterPitchClassOffset'>,
@@ -286,34 +281,32 @@ def getPlotsToMake(graphFormat=None,
 
     >>> graph.findPlot.getPlotsToMake('scatter', 'offset', 'dynamics')
     [(<class 'music21.graph.plot.Scatter'>,
-      OrderedDict([('x', <class 'music21.graph.axis.OffsetAxis'>),
-                   ('y', <class 'music21.graph.axis.DynamicsAxis'>)]))]
-
+      OrderedDict({'x': <class 'music21.graph.axis.OffsetAxis'>,
+                   'y': <class 'music21.graph.axis.DynamicsAxis'>}))]
 
     Just a couple of values:
 
     >>> graph.findPlot.getPlotsToMake('offset', 'dynamics')
     [(<class 'music21.graph.plot.Scatter'>,
-      OrderedDict([('x', <class 'music21.graph.axis.OffsetAxis'>),
-                   ('y', <class 'music21.graph.axis.DynamicsAxis'>)]))]
+      OrderedDict({'x': <class 'music21.graph.axis.OffsetAxis'>,
+                   'y': <class 'music21.graph.axis.DynamicsAxis'>}))]
 
     Just one value:
 
     >>> graph.findPlot.getPlotsToMake('octave')
     [(<class 'music21.graph.plot.Histogram'>,
-      OrderedDict([('x', <class 'music21.graph.axis.PitchSpaceOctaveAxis'>)]))]
+      OrderedDict({'x': <class 'music21.graph.axis.PitchSpaceOctaveAxis'>}))]
 
     Three values:
 
     >>> graph.findPlot.getPlotsToMake('offset', 'dynamics', 'count')
     [(<class 'music21.graph.plot.ScatterWeighted'>,
-      OrderedDict([('x', <class 'music21.graph.axis.OffsetAxis'>),
-                   ('y', <class 'music21.graph.axis.DynamicsAxis'>),
-                   ('z', <class 'music21.graph.axis.CountingAxis'>)]))]
-
+      OrderedDict({'x': <class 'music21.graph.axis.OffsetAxis'>,
+                   'y': <class 'music21.graph.axis.DynamicsAxis'>,
+                   'z': <class 'music21.graph.axis.CountingAxis'>}))]
     '''
     def _bestPlotType(graphClassesToChooseFrom):
-        # now get the best graph type from this possibly motley list...
+        # now get the best graph type from this possibly motley list
         numAxes = len([1 for val in (xValue, yValue, zValue) if val is not None])
         bestGraphType = ''
 
@@ -332,6 +325,7 @@ def getPlotsToMake(graphFormat=None,
     if [graphFormat, xValue, yValue, zValue] == [None] * 4:
         graphFormat = 'pianoroll'
 
+    graphClasses: list[type[plot.PlotStreamMixin]]
     if graphFormat in PLOTCLASS_SHORTCUTS:
         graphClasses = [PLOTCLASS_SHORTCUTS[graphFormat]]
     else:
@@ -341,8 +335,8 @@ def getPlotsToMake(graphFormat=None,
     if not graphClasses and graphFormat:
         xValue, yValue, zValue = graphFormat, xValue, yValue
         graphFormat = None
-        graphClasses = getPlotClasses()  # assume graphFormat is an axis and shift over...
-    # match values to axes...
+        graphClasses = getPlotClasses()  # assume graphFormat is an axis and shift over
+    # match values to axes
 
     graphRemove = []
     for axisLetter, axisValue in (('x', xValue), ('y', yValue), ('z', zValue)):
@@ -363,9 +357,9 @@ def getPlotsToMake(graphFormat=None,
         else:
             return _bestPlotType(graphClassesFiltered)
 
-    # no matches for values.  Try agnostic about X and Y...
+    # no matches for values.  Try agnostic about X and Y
     graphRemove = []
-    for axisLetter, axisValue in (('x', xValue), ('y', yValue), ('z', zValue)):
+    for _axisLetter, axisValue in (('x', xValue), ('y', yValue), ('z', zValue)):
         for gc in graphClasses:
             if axisValue is None:
                 continue
@@ -385,7 +379,7 @@ def getPlotsToMake(graphFormat=None,
         else:
             return _bestPlotType(graphClassesFiltered)
 
-    # if still not found, return a dict with the proper axes...
+    # if still not found, return a dict with the proper axes
 
     axisDict = collections.OrderedDict()
     for axisLetter, axisValue in (('x', xValue), ('y', yValue), ('z', zValue)):
@@ -403,7 +397,7 @@ def getPlotsToMake(graphFormat=None,
 
         if filteredClasses:
             return [(filteredClasses[0], axisDict)]
-        else:  # we have done our best...
+        else:  # we have done our best
             return [(graphClasses[0], axisDict)]
 
 

@@ -1,28 +1,24 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         configure.py
 # Purpose:      Installation and Configuration Utilities
 #
 # Authors:      Christopher Ariza
+#               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-2019 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
+
 import os
 import pathlib
 import re
-import time
 import sys
-import sysconfig
-import unittest
 import textwrap
+import unittest
 import webbrowser
 
-import typing as t
-
-from importlib import reload  # Python 3.4
-
-import io
+from importlib import reload
 
 # assume that we will manually add this dir to sys.path top get access to
 # all modules before installation
@@ -44,34 +40,22 @@ reSibeliusExe = re.compile(r'Sibelius\.exe', IGNORECASE)
 reFinaleReaderApp = re.compile(r'Finale Reader\.app', IGNORECASE)
 reMuseScoreApp = re.compile(r'MuseScore.*\.app', IGNORECASE)
 reMuseScoreExe = re.compile(r'Musescore.*\\bin\\MuseScore.*\.exe', IGNORECASE)
+# matches any MuseScore file/app name regardless of version or platform:
+# MuseScore.app, MuseScore 4.app, MuseScore3.exe, mscore, mscore4portable, etc.
+reMuseScoreName = re.compile(r'MuseScore|mscore', IGNORECASE)
+reDoricoApp = re.compile(r'Dorico.*\.app', IGNORECASE)
+reDoricoExe = re.compile(r'Dorico.*\.exe', IGNORECASE)
 
-urlMusic21 = 'https://web.mit.edu/music21'
-urlMuseScore = 'http://musescore.org'
-urlGettingStarted = 'https://web.mit.edu/music21/doc/'
+urlMuseScore = 'https://www.musescore.org'
+urlGettingStarted = 'https://www.music21.org/music21docs/'
 urlMusic21List = 'https://groups.google.com/g/music21list'
 
 LINE_WIDTH = 78
 
-# ------------------------------------------------------------------------------
-# class Action(threading.Thread):
-#     '''
-#     A thread-based action for performing remote actions, like downloading
-#     or opening in a webbrowser.
-#     '''
-#     def __init__ (self, prompt, timeOutTime):
-#         super().__init__()
-#         self.status = None
-#
-#     def run(self):
-#         pass
-
-
-# ------------------------------------------------------------------------------
-
 
 def writeToUser(msg, wrapLines=True, linesPerPage=20):
     '''
-    Display a message to the user, handling multiple lines as necessary and wrapping text
+    Display a message to the user, handling multiple lines as necessary and wrapping text.
     '''
     # wrap everything to 60 lines
     if common.isListLike(msg):
@@ -79,7 +63,6 @@ def writeToUser(msg, wrapLines=True, linesPerPage=20):
     else:
         # divide into lines if lines breaks are already in place
         lines = msg.split('\n')
-    # print(lines)
     post = []
     if wrapLines:
         for sub in lines:
@@ -93,7 +76,6 @@ def writeToUser(msg, wrapLines=True, linesPerPage=20):
     else:
         post = lines
 
-    # print(post)
     lineCount = 0
     for i, line in enumerate(post):
         if line == '':  # treat an empty line as a break
@@ -116,138 +98,6 @@ def writeToUser(msg, wrapLines=True, linesPerPage=20):
         sys.stdout.write(line)
         sys.stdout.flush()
         lineCount += 1
-
-
-def getSitePackages():
-    # Good enough for all but Red Hat (uses "platlib" but unsupported by us)
-    return sysconfig.get_path('purelib')
-
-
-def findInstallations():
-    '''
-    Find all music21 references that are found in "site-packages", or
-    possibly look at the running code as well.
-    '''
-    found = []
-    sitePackages = getSitePackages()
-    for fn in sorted(os.listdir(sitePackages)):
-        if fn.startswith('music21'):
-            found.append(os.path.join(sitePackages, fn))
-    try:
-        # see if we can import music21
-        import music21  # pylint: disable=redefined-outer-name
-        found.append(music21.__path__[0])  # list, get first item
-    except ImportError:
-        pass
-    return found
-
-
-def findInstallationsEggInfo():
-    '''
-    Find all music21 eggs found in site packages, or possibly look
-    at the running code as well.
-    '''
-    found = findInstallations()
-    # only get those that end w/ egg-info
-    post = []
-    for fp in found:
-        unused_dir, fn = os.path.split(fp)
-        if fn.endswith('egg-info') or fn.endswith('egg'):
-            post.append(fn)
-    return post
-
-
-def findInstallationsEggInfoStr():
-    '''
-    Return a string presentation, or the string None
-    '''
-    found = findInstallationsEggInfo()
-    if not found:
-        return 'None'
-    else:
-        return ','.join(found)
-
-
-def getUserData():
-    '''
-    Return a dictionary with user data
-    '''
-    post = {}
-    try:
-        import music21  # pylint: disable=redefined-outer-name
-        post['music21.version'] = music21.VERSION_STR
-    except ImportError:
-        post['music21.version'] = 'None'
-
-    post['music21 egg-info current'] = findInstallationsEggInfoStr()
-
-    if hasattr(os, 'uname'):
-        uname = os.uname()
-        post['os.uname'] = f'{uname[0]}, {uname[2]}, {uname[4]}'
-    else:  # catch all
-        post['os.uname'] = 'None'
-
-    post['time.gmtime'] = time.strftime('%a, %d %b %Y %H:%M:%S', time.gmtime())
-    post['time.timezone'] = time.timezone
-
-    tzname = time.tzname
-    if len(tzname) == 2 and tzname[1] not in [None, 'None', '']:
-        post['time.tzname'] = tzname[1]
-    else:
-        post['time.tzname'] = tzname[0]
-    return post
-
-
-def _crawlPathUpward(start, target):
-    '''
-    Ascend up paths given a start; return when target file has been found.
-    '''
-    lastDir = start
-    thisDir = lastDir
-    match = None
-    # first, ascend upward
-    while True:
-        environLocal.printDebug(f'at dir: {thisDir}')
-        if match is not None:
-            break
-        for fn in sorted(os.listdir(thisDir)):
-            if fn == target:
-                match = os.path.join(thisDir, fn)
-                break
-        lastDir = thisDir
-        thisDir, junk = os.path.split(thisDir)
-        if thisDir == lastDir:  # at top level
-            break
-    return match
-
-
-def findSetup():
-    '''
-    Find the setup.py script and returns the path to the setup.py file.
-    '''
-    # find setup.py
-    # look in current directory and ascending
-    match = _crawlPathUpward(start=os.getcwd(), target='setup.py')
-    # if no match, search downward if music21 is in this directory
-    if match is None:
-        if 'music21' in os.listdir(os.getcwd()):
-            sub = os.path.join(os.getcwd(), 'music21')
-            if 'setup.py' in os.listdir(sub):
-                match = os.path.join(sub, 'setup.py')
-
-    # if still not found, try to get from importing music21.
-    # this may not be correct, as this might be a previous music21 installation
-    # if match is None:
-    #     try:
-    #         import music21
-    #         fpMusic21 = music21.__path__[0]  # list, get first item
-    #     except ImportError:
-    #         fpMusic21 = None
-    #     if fpMusic21 is not None:
-    #         match = _crawlPathUpward(start=fpMusic21, target='setup.py')
-
-    environLocal.printDebug([f'found setup.py: {match}'])
-    return match
 
 
 # ------------------------------------------------------------------------------
@@ -314,7 +164,7 @@ class Dialog:
     Model a dialog as a question and response. Have different subclasses for
     different types of questions. Store all in a Conversation, or multiple dialog passes.
 
-    A `default`, if provided, is returned if the users provides no input and just enters return.
+    A `default`, if provided, is returned if the user provides no input and just enters return.
 
     The `tryAgain` option determines if, if a user provides incomplete or no response,
     and there is no default (for no response), whether the user is given another chance
@@ -327,8 +177,6 @@ class Dialog:
     def __init__(self, default=None, tryAgain=True, promptHeader=None):
         # store the result obtained from the user
         self._result = None
-        # store a previously entered value, permitting undoing an action
-        self._resultPrior = None
         # set the default
         # parse the default to permit expressive flexibility
         defaultCooked = self._parseUserInput(default)
@@ -351,12 +199,14 @@ class Dialog:
         self._platforms = ['win', 'darwin', 'nix']
 
     def _writeToUser(self, msg):
-        '''Write output to user. Call module-level function
+        '''
+        Write output to user. Call module-level function.
         '''
         writeToUser(msg)
 
     def _readFromUser(self):
-        '''Collect from user; return None if an empty response.
+        '''
+        Collect from user; return None if an empty response.
         '''
         # noinspection PyBroadException
         try:
@@ -365,32 +215,11 @@ class Dialog:
         except KeyboardInterrupt:
             # store as own class so as a subclass of dialog error
             return KeyInterruptError()
-        except Exception:  # pylint: disable=broad-except
+        except Exception:  # pylint: disable=broad-exception-caught
             return DialogError()
-
-    def prependPromptHeader(self, msg):
-        '''Add a message to the front of the stored prompt header.
-
-
-        >>> d = configure.Dialog()
-        >>> d.prependPromptHeader('test')
-        >>> d._promptHeader
-        'test'
-
-        >>> d = configure.Dialog(promptHeader='this is it')
-        >>> d.prependPromptHeader('test')
-        >>> d._promptHeader
-        'test this is it'
-        '''
-        msg = msg.strip()
-        if self._promptHeader is not None:
-            self._promptHeader = f'{msg} {self._promptHeader}'
-        else:
-            self._promptHeader = msg
 
     def appendPromptHeader(self, msg):
         '''
-
         >>> d = configure.Dialog()
         >>> d.appendPromptHeader('test')
         >>> d._promptHeader
@@ -409,7 +238,7 @@ class Dialog:
 
     def _askTryAgain(self, default=True, force=None):
         '''
-        What to do if input is incomplete
+        What to do if input is incomplete.
 
         >>> prompt = configure.YesOrNo(default=True)
         >>> prompt._askTryAgain(force='yes')
@@ -418,7 +247,7 @@ class Dialog:
         False
         >>> prompt._askTryAgain(force='')  # gets default
         True
-        >>> prompt._askTryAgain(force='blah')  # error gets false
+        >>> prompt._askTryAgain(force='blah')  # error gets False
         False
         '''
         # need to call a yes or no on using default
@@ -433,9 +262,9 @@ class Dialog:
             return post
 
     def _rawQueryPrepareHeader(self, msg=''):
-        '''Prepare the header, given a string.
+        '''
+        Prepare the header, given a string.
 
-        >>> from music21 import configure
         >>> d = configure.Dialog()
         >>> d._rawQueryPrepareHeader('test')
         'test'
@@ -460,7 +289,8 @@ class Dialog:
         return msg
 
     def _rawQueryPrepareFooter(self, msg=''):
-        '''Prepare the end of the query message
+        '''
+        Prepare the end of the query message.
         '''
         if self._default is not None:
             msg = msg.strip()
@@ -476,12 +306,14 @@ class Dialog:
         return msg
 
     def _rawIntroduction(self):
-        '''Return a multiline presentation of an introduction.
+        '''
+        Return a multiline presentation of an introduction.
         '''
         return None
 
     def _rawQuery(self):
-        '''Return a multiline presentation of the question.
+        '''
+        Return a multiline presentation of the question.
         '''
         pass
 
@@ -619,10 +451,10 @@ class Dialog:
         else:
             try:
                 self._performAction(simulate=simulate)
-            except DialogException:  # pylint: disable=catching-non-exception
+            except DialogException:
                 # in some cases, the action selected requires exciting the
                 # configuration assistant
-                # pylint: disable=raising-non-exception,raise-missing-from
+                # pylint: disable=raise-missing-from
                 raise DialogException('perform action raised a dialog exception')
 
 
@@ -778,10 +610,9 @@ class YesOrNo(Dialog):
 # ------------------------------------------------------------------------------
 class AskOpenInBrowser(YesOrNo):
     '''
-    Ask the user if the want to open a URL in a browser.
+    Ask the user if they want to open a URL in a browser.
 
-
-    >>> d = configure.AskOpenInBrowser('http://mit.edu/music21')
+    >>> d = configure.AskOpenInBrowser('https://www.music21.org/')
     '''
 
     def __init__(self, urlTarget, default=True, tryAgain=True,
@@ -798,7 +629,8 @@ class AskOpenInBrowser(YesOrNo):
             self.appendPromptHeader(msg)
 
     def _performAction(self, simulate=False):
-        '''The action here is to open the stored URL in a browser, if the user agrees.
+        '''
+        The action here is to open the stored URL in a browser, if the user agrees.
         '''
         result = self.getResult()
         if result is True:
@@ -808,129 +640,6 @@ class AskOpenInBrowser(YesOrNo):
             # self._writeToUser(['No URL is opened.', ' '])
 
         # perform action
-
-
-class AskInstall(YesOrNo):
-    '''
-    Ask the user if they want to move music21 to the normal place...
-    '''
-    def __init__(self, default=True, tryAgain=True,
-                 promptHeader=None):
-        super().__init__(default=default, tryAgain=tryAgain, promptHeader=promptHeader)
-
-        # define platforms that this will run on
-        self._platforms = ['darwin', 'nix']
-
-        msg = (
-            'Would you like to install music21 in the normal '
-            + 'place for Python packages (i.e., site-packages)?'
-        )
-        self.appendPromptHeader(msg)
-
-    def _performActionNix(self, simulate=False):
-        fp = findSetup()
-        if fp is None:
-            return None
-
-        self._writeToUser(['You must authorize writing in the following directory:',
-                           getSitePackages(),
-                           ' ',
-                           'Please provide your user password to complete this operation.',
-                           ''])
-
-        stdoutSrc = sys.stdout
-        # stderrSrc = sys.stderr
-
-        fileLikeOpen = io.StringIO()
-        sys.stdout = fileLikeOpen
-
-        directory, unused_fn = os.path.split(fp)
-        pyPath = sys.executable
-        cmd = f'cd {directory!r}; sudo {pyPath!r} setup.py install'
-        post = os.system(cmd)
-
-        fileLikeOpen.close()
-        sys.stdout = stdoutSrc
-        # sys.stderr = stderrSrc
-        return post
-
-    def _performAction(self, simulate=False):
-        '''The action here is to install in site packages, if the user agrees.
-        '''
-        result = self.getResult()
-        if result is not True:
-            return None
-
-        platform = common.getPlatform()
-        if platform == 'win':
-            post = None
-        elif platform == 'darwin':
-            post = self._performActionNix()
-        elif platform == 'nix':
-            post = self._performActionNix()
-        else:
-            post = self._performActionNix()
-        return post
-
-
-class AskSendInstallationReport(YesOrNo):
-    '''
-    Ask the user if they want to send a report
-    regarding their system and usage.
-    '''
-    def __init__(self, default=True, tryAgain=True,
-                 promptHeader=None, additionalEntries=None):
-        super().__init__(default=default, tryAgain=tryAgain, promptHeader=promptHeader)
-
-        if additionalEntries is None:
-            additionalEntries = {}
-        self._additionalEntries = additionalEntries
-
-        msg = ('Would you like to send a pre-formatted email to music21 regarding your '
-               'installation? Installation reports help us make music21 work better for you')
-        self.appendPromptHeader(msg)
-
-    def _getMailToStr(self):
-        # noinspection PyListCreation
-        body = []
-        body.append('Please send the following email; your return email address '
-                    'will never be used in any way.')
-        body.append('')
-        body.append('The following information on your installation '
-                    'will be used only for research.')
-        body.append('')
-
-        userData = getUserData()
-        # add any additional entries; this is used for adding the original egg info
-        userData.update(self._additionalEntries)
-        for key in sorted(userData):
-            body.append(f'{key} // {userData[key]}')
-        body.append('python version:')
-        body.append(sys.version)
-
-        body.append('')
-        body.append('Below, please provide a few words about what sorts of tasks '
-                    'or problems you plan to explore with music21. Any information on '
-                    'your background is also appreciated (e.g., amateur musician, '
-                    'computer programmer, professional music researcher). Thanks!')
-        body.append('')
-
-        platform = common.getPlatform()
-        if platform == 'win':  # need to add proper return carriage for win
-            body = '%0D%0A'.join(body)
-        else:
-            body = '\n'.join(body)
-
-        msg = f'''mailto:music21stats@gmail.com?subject=music21 Installation Report&body={body}'''
-        return msg  # pass this to webbrowser
-
-    def _performAction(self, simulate=False):
-        '''
-        The action here is to open the stored URL in a browser, if the user agrees.
-        '''
-        result = self.getResult()
-        if result is True:
-            webbrowser.open(self._getMailToStr())
 
 
 # ------------------------------------------------------------------------------
@@ -967,7 +676,8 @@ class SelectFromList(Dialog):
             return []
 
     def _formatResultForUser(self, result):
-        '''Reduce each complete file path to stub, or otherwise compact display
+        '''
+        Reduce each complete file path to stub, or otherwise compact display.
         '''
         return result
 
@@ -997,7 +707,7 @@ class SelectFromList(Dialog):
             return False
         else:  # must be True or False
             if post not in [True, False]:
-                # this should never happen...
+                # this should never happen
                 raise DialogException(
                     '_askFillEmptyList(): sub-command returned non True/False value')
             return post
@@ -1092,100 +802,6 @@ class SelectFromList(Dialog):
         return rawParsed
 
 
-class AskAutoDownload(SelectFromList):
-    '''
-    General class to select values from a list.
-    '''
-
-    def __init__(self, default=1, tryAgain=True, promptHeader=None):
-        super().__init__(default=default, tryAgain=tryAgain, promptHeader=promptHeader)
-
-    def _rawIntroduction(self):
-        '''Return a multiline presentation of an introduction.
-        '''
-        return ['The BSD-licensed music21 software is distributed with a corpus of encoded '
-                'compositions which are distributed with the permission of the encoders '
-                '(and, where needed, the composers or arrangers) and where permitted under '
-                'United States copyright law. Some encodings included in the corpus may not '
-                'be used for commercial uses or have other restrictions: please see the '
-                'licenses embedded in individual compositions or directories for more details.',
-                ' ',
-                'In addition to the corpus distributed with music21, other pieces are not '
-                'included in this distribution, but are indexed as links to other web sites '
-                'where they can be downloaded (the "virtual corpus"). If you would like, music21 '
-                'can help your computer automatically resolve these links and bring them to your '
-                'hard drive for analysis. '
-                # 'See corpus/virtual.py for a list of sites that music21 '
-                # 'might index.',
-                ' ',
-                'To the best of our knowledge, the music (if not the encodings) in the corpus are '
-                'either out of copyright in the United States and/or are licensed for '
-                'non-commercial use. These works, along with any works linked to in the virtual '
-                'corpus, may or may not be free in your jurisdiction. If you believe this message '
-                'to be in error regarding one or more works please contact '
-                'Michael Cuthbert at cuthbert@mit.edu.',
-                ' ',
-                'Would you like to:'
-                ]
-
-    def _getValidResults(self, force=None):
-        '''Just return number options
-        '''
-        if force is not None:
-            return force
-        else:
-            return [
-                'Acknowledge these terms and allow music21 to aid in finding pieces in the corpus',
-                'Acknowledge these terms and block the virtual corpus',
-                'Do not agree to these terms and will not use music21 (agreeing to the terms of '
-                + 'the corpus is mandatory for using the system).'
-            ]
-
-    def _evaluateUserInput(self, raw):
-        '''Evaluate the user's string entry after parsing; do not return None:
-        either return a valid response, default if available, IncompleteInput, NoInput objects.
-        '''
-        rawParsed = self._parseUserInput(raw)
-        # if NoInput: and a default, return default
-        if isinstance(rawParsed, NoInput):
-            if self._default is not None:
-                # do not return the default, as this here is a number
-                # and proper results are file paths. thus, set rawParsed
-                # to default; will get converted later
-                rawParsed = self._default
-
-        # could be IncompleteInput, NoInput, or a proper, valid answer
-        if isinstance(rawParsed, DialogError):  # keep as is
-            return rawParsed
-
-        if 1 <= rawParsed <= 3:
-            return rawParsed
-        else:
-            return IncompleteInput(rawParsed)
-
-    def _performAction(self, simulate=False):
-        '''
-        override base.
-        '''
-        result = self.getResult()
-        if result in [1, 2, 3]:
-            # noinspection PyTypeChecker
-            reload(environment)
-            # us = environment.UserSettings()
-            if result == 1:
-                # calling this function will check to see if a file is created
-                environment.set('autoDownload', 'allow')
-                # us['autoDownload'] = 'allow'  # automatically writes
-            elif result == 2:
-                # us['autoDownload'] = 'deny'  # automatically writes
-                environment.set('autoDownload', 'deny')
-            elif result == 3:
-                raise DialogException('user selected an option that terminates installer.')
-
-        if result in [1, 2]:
-            self._writeToUser([f"Auto Download set to: {environment.get('autoDownload')}", ' '])
-
-
 class SelectFilePath(SelectFromList):
     '''
     General class to select values from a list.
@@ -1194,41 +810,41 @@ class SelectFilePath(SelectFromList):
     def __init__(self, default=None, tryAgain=True, promptHeader=None):
         super().__init__(default=default, tryAgain=tryAgain, promptHeader=promptHeader)
 
-    def _getAppOSIndependent(self, comparisonFunction, path0: str, post: t.List[str],
+    def _getAppOSIndependent(self, comparisonFunction, path0: str, post: list[str],
                              *,
                              glob: str = '**/*'):
         '''
         Uses comparisonFunction to see if a file in path0 matches
         the RE embedded in comparisonFunction and if so manipulate the list
-        in post
+        in post.
 
         comparisonFunction = function (lambda function on path returning True/False)
         path0 = os-specific string
         post = list of matching results to fill
-        glob = string to glob for (default **/*, but **/*.exe on Windows and * on Mac).
+        glob = string to glob for (default ``**/*``, but ``**/*.exe`` on Windows and ``*`` on Mac).
         '''
         path0_as_path = pathlib.Path(path0)
         for path1 in path0_as_path.glob(glob):
             if comparisonFunction(str(path1)):
                 post.append(str(path1))
 
-    def _getDarwinApp(self, comparisonFunction) -> t.List[str]:
+    def _getDarwinApp(self, comparisonFunction) -> list[str]:
         '''
         Provide a comparison function that returns True or False based on the file name.
-        This looks at everything in Applications, as well as every directory in Applications
+        This looks at everything in Applications, as well as every directory in Applications.
         '''
-        post: t.List[str] = []
+        post: list[str] = []
         for path0 in ('/Applications', common.cleanpath('~/Applications', returnPathlib=False)):
             assert isinstance(path0, str)
             self._getAppOSIndependent(comparisonFunction, path0, post, glob='*')
         return post
 
-    def _getWinApp(self, comparisonFunction) -> t.List[str]:
+    def _getWinApp(self, comparisonFunction) -> list[str]:
         '''
         Provide a comparison function that returns True or False based on the file name.
         '''
         # provide a similar method to _getDarwinApp
-        post: t.List[str] = []
+        post: list[str] = []
         environKeys = ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432')
         for possibleEnvironKey in environKeys:
             if possibleEnvironKey not in os.environ:
@@ -1296,7 +912,7 @@ class SelectMusicXMLReader(SelectFilePath):
 
     def _getMusicXMLReaderDarwin(self):
         '''
-        Get all possible MusicXML Reader paths on Darwin (i.e., macOS)
+        Get all possible MusicXML Reader paths on Darwin (i.e., macOS).
         '''
         def comparisonFinale(x):
             return reFinaleApp.search(x) is not None
@@ -1310,11 +926,15 @@ class SelectMusicXMLReader(SelectFilePath):
         def comparisonSibelius(x):
             return reSibeliusApp.search(x) is not None
 
+        def comparisonDorico(x):
+            return reDoricoApp.search(x) is not None
+
         # order here results in ranks
         results = self._getDarwinApp(comparisonMuseScore)
         results += self._getDarwinApp(comparisonFinale)
         results += self._getDarwinApp(comparisonFinaleReader)
         results += self._getDarwinApp(comparisonSibelius)
+        results += self._getDarwinApp(comparisonDorico)
 
         # de-duplicate
         res = []
@@ -1326,7 +946,7 @@ class SelectMusicXMLReader(SelectFilePath):
 
     def _getMusicXMLReaderWin(self):
         '''
-        Get all possible MusicXML Reader paths on Windows
+        Get all possible MusicXML Reader paths on Windows.
         '''
         def comparisonFinale(x):
             return reFinaleExe.search(x) is not None
@@ -1337,10 +957,14 @@ class SelectMusicXMLReader(SelectFilePath):
         def comparisonSibelius(x):
             return reSibeliusExe.search(x) is not None
 
+        def comparisonDorico(x):
+            return reDoricoExe.search(x) is not None
+
         # order here results in ranks
         results = self._getWinApp(comparisonMuseScore)
         results += self._getWinApp(comparisonFinale)
         results += self._getWinApp(comparisonSibelius)
+        results += self._getWinApp(comparisonDorico)
 
         # de-duplicate (Windows especially can put the same environment var twice)
         res = []
@@ -1352,7 +976,7 @@ class SelectMusicXMLReader(SelectFilePath):
 
     def _getMusicXMLReaderNix(self):
         '''
-        Get all possible MusicXML Reader paths on Unix
+        Get all possible MusicXML Reader paths on Unix.
         '''
         return []
 
@@ -1416,17 +1040,37 @@ class SelectMusicXMLReader(SelectFilePath):
 
     def _performAction(self, simulate=False):
         '''
-        The action here is to open the stored URL in a browser, if the user agrees.
+        Set musicxmlPath to the selected reader, and point musescoreDirectPNGPath
+        (used for notation in notebooks) at a MuseScore: the selected reader if it
+        is one, otherwise any MuseScore found, unless the current setting works.
+
+        AI-assisted (Claude).
         '''
+        from music21.converter.museScore import findMuseScore
+
         result = self.getResult()
-        if result is not None and not isinstance(result, DialogError):
-            # noinspection PyTypeChecker
-            reload(environment)
-            # us = environment.UserSettings()
-            # us['musicxmlPath'] = result  # automatically writes
-            environment.set('musicxmlPath', result)
-            musicXmlNew = environment.get('musicxmlPath')
-            self._writeToUser([f'MusicXML Reader set to: {musicXmlNew}', ' '])
+        if result is None or isinstance(result, DialogError):
+            return
+        # noinspection PyTypeChecker
+        reload(environment)
+        environment.set('musicxmlPath', result)
+        musicXmlNew = environment.get('musicxmlPath')
+        self._writeToUser([f'MusicXML Reader set to: {musicXmlNew}', ' '])
+
+        resultPath = pathlib.Path(str(result))
+        if reMuseScoreName.search(resultPath.name):
+            pngPath = resultPath
+            if resultPath.suffix == '.app':
+                pngPath = resultPath / 'Contents' / 'MacOS' / 'mscore'
+        else:
+            currentPNGPath = environment.get('musescoreDirectPNGPath')
+            if currentPNGPath is not None and pathlib.Path(currentPNGPath).exists():
+                return
+            pngPath = findMuseScore()
+            if pngPath is None:
+                return
+        environment.set('musescoreDirectPNGPath', pngPath)
+        self._writeToUser([f'Notation images (PNG/PDF) made with: {pngPath}', ' '])
 
 
 # ------------------------------------------------------------------------------
@@ -1438,27 +1082,12 @@ class ConfigurationAssistant:
         self._simulate = simulate
         self._platform = common.getPlatform()
 
-        # get and store if there is a current egg-info files
-        self._lastEggInfo = findInstallationsEggInfoStr()
-
         # add dialogs to list
         self._dialogs = []
         self.getDialogs()
 
     def getDialogs(self):
-        if 'site-packages' not in common.getSourceFilePath().parts:
-            d = AskInstall(default=True)
-            self._dialogs.append(d)
-
         d = SelectMusicXMLReader(default=1)
-        self._dialogs.append(d)
-
-        d = AskAutoDownload(default=True)
-        self._dialogs.append(d)
-
-        # provide original egg info files
-        additionalEntries = {'music21 egg-info previous': self._lastEggInfo}
-        d = AskSendInstallationReport(default=True, additionalEntries=additionalEntries)
         self._dialogs.append(d)
 
         d = AskOpenInBrowser(
@@ -1489,9 +1118,6 @@ class ConfigurationAssistant:
         msg.append(' ')  # will cause a blank line
 
         writeToUser(msg)
-
-    def _conclusion(self):
-        pass
 
     def _hr(self):
         '''
@@ -1532,69 +1158,10 @@ class ConfigurationAssistant:
                 # a user may have selected an option that requires breaking
                 break
 
-        # self._hr()
-        self._conclusion()
 
-
-# ------------------------------------------------------------------------------
-# for time-out gather of arguments: possibly look at:
-# https://code.activestate.com/recipes/576780/
-# http://www.garyrobinson.net/2009/10/non-blocking-raw_input-for-python.html
-# class Prompt(threading.Thread):
-#     def __init__ (self, prompt, timeOutTime):
-#         super().__init__()
-#         self.status = None
-#         self.timeLeft = timeOutTime
-#         self.prompt = prompt
-#
-#     def removeTime(self, value):
-#         self.timeLeft -= value
-#
-#     def printPrompt(self):
-#         sys.stdout.write('%s: ' % self.prompt)
-#
-#     def run(self):
-#         self.printPrompt()  # print on first call
-#         self.status = input()
-#
-#
-# def getResponseOrTimeout(prompt='provide a value', timeOutTime=16):
-#
-#     current = Prompt(prompt=prompt, timeOutTime=timeOutTime)
-#     current.start()
-#     reportInterval = 4
-#     updateInterval = 1
-#     intervalCount = 0
-#
-#     post = None
-#     while True:
-#     # for host in range(60, 70):
-#         if not current.isAlive() or current.status is not None:
-#             break
-#         if current.timeLeft <= 0:
-#             break
-#         time.sleep(updateInterval)
-#         current.removeTime(updateInterval)
-#
-#         if intervalCount % reportInterval == reportInterval - 1:
-#             sys.stdout.write('\n time out in %s seconds\n' % current.timeLeft)
-#             current.printPrompt()
-#
-#         intervalCount += 1
-#     # for o in objList:
-#         # can have timeout argument, otherwise blocks
-#         # o.join()  # wait until the thread terminates
-#
-#     post = current.status
-#     # this thread will remain active until the user provides values
-#
-#     if post == None:
-#         print('got no value')
-#     else:
-#         print('got: %s' % post)
 # ------------------------------------------------------------------------------
 # define presented order in documentation
-_DOC_ORDER: t.List[type] = []
+_DOC_ORDER: list[type] = []
 
 
 class TestUserInput(unittest.TestCase):  # pragma: no cover
@@ -1634,7 +1201,7 @@ class TestUserInput(unittest.TestCase):  # pragma: no cover
 
     def testOpenInBrowser(self):
         print()
-        d = AskOpenInBrowser('http://mit.edu/music21')
+        d = AskOpenInBrowser('https://www.music21.org/')
         d.askUser()
         print('getResult():', d.getResult())
         d.performAction()
@@ -1669,9 +1236,8 @@ class TestUserInput(unittest.TestCase):  # pragma: no cover
 class Test(unittest.TestCase):
 
     def testYesOrNo(self):
-        from music21 import configure
-        d = configure.YesOrNo(default=True, tryAgain=False,
-                              promptHeader='Are you ready to continue?')
+        d = YesOrNo(default=True, tryAgain=False,
+                    promptHeader='Are you ready to continue?')
         d.askUser('n')
         self.assertEqual(str(d.getResult()), 'False')
         d.askUser('y')
@@ -1681,8 +1247,8 @@ class Test(unittest.TestCase):
         d.askUser('blah')  # gets default
         self.assertEqual(str(d.getResult()), '<music21.configure.IncompleteInput: blah>')
 
-        d = configure.YesOrNo(default=None, tryAgain=False,
-                              promptHeader='Are you ready to continue?')
+        d = YesOrNo(default=None, tryAgain=False,
+                    promptHeader='Are you ready to continue?')
         d.askUser('n')
         self.assertEqual(str(d.getResult()), 'False')
         d.askUser('y')
@@ -1693,13 +1259,11 @@ class Test(unittest.TestCase):
         self.assertEqual(str(d.getResult()), '<music21.configure.IncompleteInput: blah>')
 
     def testSelectFromList(self):
-        from music21 import configure
-        d = configure.SelectFromList(default=1)
+        d = SelectFromList(default=1)
         self.assertEqual(d._default, 1)
 
     def testSelectMusicXMLReaders(self):
-        from music21 import configure
-        d = configure.SelectMusicXMLReader()
+        d = SelectMusicXMLReader()
         # force request to user by returning no valid results
 
         def getValidResults(force=None):
@@ -1709,7 +1273,62 @@ class Test(unittest.TestCase):
         d.askUser(force='n', skipIntro=True)  # reject option to open in a browser
         post = d.getResult()
         # returns a bad condition b/c there are no options and user entered 'n'
-        self.assertIsInstance(post, configure.BadConditions)
+        self.assertIsInstance(post, BadConditions)
+
+    def _performActionSettings(self, reader, currentPNGPath, foundMuseScore):
+        '''
+        Run SelectMusicXMLReader._performAction choosing `reader` without touching
+        the real user settings; return the {key: value} it would have set.
+        '''
+        from unittest import mock
+        d = SelectMusicXMLReader()
+        d._result = reader
+        current = {'musicxmlPath': reader, 'musescoreDirectPNGPath': currentPNGPath}
+        newSettings = {}
+        with (mock.patch('music21.configure.reload'),
+              mock.patch('music21.configure.writeToUser'),
+              mock.patch('music21.environment.set',
+                         side_effect=newSettings.__setitem__),
+              mock.patch('music21.environment.get', side_effect=current.__getitem__),
+              mock.patch('music21.converter.museScore.findMuseScore',
+                         return_value=foundMuseScore, create=True)):
+            d._performAction()
+        return newSettings
+
+    def testPerformActionFindsMuseScoreForOtherReader(self):
+        # picking Dorico still gives notebooks a MuseScore to render with
+        found = pathlib.Path('/Applications/MuseScore 4.app/Contents/MacOS/mscore')
+        newSettings = self._performActionSettings('/Applications/Dorico 5.app',
+                                                  '/nowhere/mscore', found)
+        self.assertEqual(newSettings['musicxmlPath'], '/Applications/Dorico 5.app')
+        self.assertEqual(newSettings['musescoreDirectPNGPath'], found)
+
+    def testPerformActionKeepsWorkingPNGPath(self):
+        # someone rendering with an older MuseScore that still exists keeps it
+        newSettings = self._performActionSettings('/Applications/Dorico 5.app',
+                                                  sys.executable,
+                                                  pathlib.Path('/somewhere/else'))
+        self.assertNotIn('musescoreDirectPNGPath', newSettings)
+
+    def testPerformActionMuseScoreAppRunsProgramInside(self):
+        # a Mac .app is a folder; the program to run is inside it
+        newSettings = self._performActionSettings('/Applications/MuseScore 4.app',
+                                                  None, None)
+        self.assertEqual(
+            pathlib.Path(newSettings['musescoreDirectPNGPath']),
+            pathlib.Path('/Applications/MuseScore 4.app/Contents/MacOS/mscore'))
+
+    def testMuseScoreNameRe(self):
+        '''
+        AI-assisted (Claude).
+        '''
+        for name in ('MuseScore.app', 'MuseScore 4.app', 'MuseScore 4.5.app',
+                     'MuseScore3.exe', 'MuseScore4.exe', 'MuseScore Studio.app',
+                     'mscore', 'mscore3', 'mscore4portable'):
+            self.assertIsNotNone(reMuseScoreName.search(name), name)
+        for name in ('Finale 2011.app', 'Finale.exe', 'Sibelius.app',
+                     'Dorico 5.app', 'Finale Reader.app'):
+            self.assertIsNone(reMuseScoreName.search(name), name)
 
     def testRe(self):
         g = reFinaleApp.search('Finale 2011.app')
@@ -1724,24 +1343,6 @@ class Test(unittest.TestCase):
 
     def testConfigurationAssistant(self):
         unused_ca = ConfigurationAssistant(simulate=True)
-
-    def testAskInstall(self):
-        unused_d = AskInstall()
-        # d.askUser()
-        # d.getResult()
-        # d.performAction()
-
-    def testGetUserData(self):
-        unused_d = AskSendInstallationReport()
-        # d.askUser()
-        # d.getResult()
-        # d.performAction()
-
-    def testGetUserData2(self):
-        unused_d = AskAutoDownload()
-        # d.askUser()
-        # d.getResult()
-        # d.performAction()
 
     def testAnyKey(self):
         unused_d = AnyKey()

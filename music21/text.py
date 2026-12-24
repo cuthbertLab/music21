@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         text.py
 # Purpose:      music21 classes for text processing
@@ -6,16 +5,16 @@
 # Authors:      Michael Scott Asato Cuthbert
 # Authors:      Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2012, 2015 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2012, 2015 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Utility routines for processing text in scores and other musical objects.
 '''
-import unittest
-import random
+from __future__ import annotations
 
-# import music21  # needed to properly do isinstance checking
+import random
+import unittest
 
 from music21 import base
 from music21 import common
@@ -54,7 +53,7 @@ articleReference = {
 
 
 # ------------------------------------------------------------------------------
-def assembleLyrics(streamIn, lineNumber=1):
+def assembleLyrics(streamIn, lineNumber=1, *, wordSeparator=' '):
     '''
     Concatenate text from a stream. The Stream is automatically flattened.
 
@@ -123,16 +122,16 @@ def assembleLyrics(streamIn, lineNumber=1):
                     words.append(''.join(word))
                     word = []
             else:
-                raise Exception(f'no known Text syllabic setting: {lyricObj.syllabic}')
-    return ' '.join(words)
+                raise ValueError(f'no known Text syllabic setting: {lyricObj.syllabic}')
+    return wordSeparator.join(words)
 
 
-def assembleAllLyrics(streamIn, maxLyrics=10, lyricSeparation='\n'):
+def assembleAllLyrics(streamIn, maxLyrics=10, lyricSeparation='\n', *, wordSeparator=' '):
     r'''
     Concatenate all Lyrics text from a stream separated by lyricSeparation.
     The Stream is automatically recursed.
 
-    uses assembleLyrics to do the heavy work.
+    Uses assembleLyrics to do the heavy work.
 
     maxLyrics just determines how many times we should parse through the score, since it is
     not easy to determine what the maximum number of lyrics exist in the score.
@@ -148,11 +147,11 @@ def assembleAllLyrics(streamIn, maxLyrics=10, lyricSeparation='\n'):
     >>> l
     '1. First\n2. Second\n3. Third\n4. Fourth\n5. Fifth'
 
-    Changed in v.8: no lyric separator appears at the beginning.
+    * Changed in v8: no lyric separator appears at the beginning.
     '''
     lyrics = ''
     for i in range(1, maxLyrics):
-        lyr = assembleLyrics(streamIn, i)
+        lyr = assembleLyrics(streamIn, i, wordSeparator=wordSeparator)
         if lyr != '':
             if i > 1:
                 lyrics += lyricSeparation
@@ -206,7 +205,6 @@ def postpendArticle(src, language=None):
     Given a text string, if an article is found in a leading position,
     place it at the end with a comma.
 
-
     >>> text.postpendArticle('The Ale is Dear')
     'Ale is Dear, The'
     >>> text.postpendArticle('The Ale is Dear', 'en')
@@ -245,11 +243,6 @@ class TextException(exceptions21.Music21Exception):
 
 
 # ------------------------------------------------------------------------------
-class TextBoxException(exceptions21.Music21Exception):
-    pass
-
-
-# ------------------------------------------------------------------------------
 class TextBox(base.Music21Object):
     '''
     A TextBox is arbitrary text that might be positioned anywhere on a page,
@@ -261,7 +254,6 @@ class TextBox(base.Music21Object):
     parameters, enclosure attributes, and the ability to convert to
     RepeatExpressions and TempoTexts.
 
-    >>> from music21 import text, stream
     >>> y = 1000  # set a fixed vertical distance
     >>> s = stream.Stream()
 
@@ -299,13 +291,12 @@ class TextBox(base.Music21Object):
 
     .. image:: images/textBoxes-01.*
         :width: 600
-
     '''
     _styleClass = style.TextStyle
     classSortOrder = -31  # text expressions are -30
 
-    def __init__(self, content=None, x=500, y=500):
-        super().__init__()
+    def __init__(self, content=None, x=500, y=500, **keywords):
+        super().__init__(**keywords)
         # numerous properties are inherited from TextFormat
         # the text string to be displayed; not that line breaks
         # are given in the xml with this non-printing character: (#)
@@ -328,18 +319,10 @@ class TextBox(base.Music21Object):
             return ''
 
 
-    def _getContent(self):
-        return self._content
-
-    def _setContent(self, value):
-        if not isinstance(value, str):
-            self._content = str(value)
-        else:
-            self._content = value
-
-    content = property(_getContent, _setContent,
-        doc='''Get or set the content.
-
+    @property
+    def content(self):
+        '''
+        Get or set the content.
 
         >>> te = text.TextBox('Con fuoco')
         >>> te.content
@@ -347,19 +330,20 @@ class TextBox(base.Music21Object):
         >>> te.style.justify = 'center'
         >>> te.style.justify
         'center'
+        '''
+        return self._content
 
-        ''')
+    @content.setter
+    def content(self, value):
+        if not isinstance(value, str):
+            self._content = str(value)
+        else:
+            self._content = value
 
-    def _getPage(self):
-        return self._page
-
-    def _setPage(self, value):
-        if value is not None:
-            self._page = int(value)  # must be an integer
-        # do not set otherwise
-
-    page = property(_getPage, _setPage,
-        doc='''Get or set the page number. The first page (page 1) is the default.
+    @property
+    def page(self):
+        '''
+        Get or set the page number. The first page (page 1) is the default.
 
         >>> te = text.TextBox('Great Score')
         >>> te.content
@@ -369,20 +353,50 @@ class TextBox(base.Music21Object):
         >>> te.page = 2
         >>> te.page
         2
-        ''')
+        '''
+        return self._page
+
+    @page.setter
+    def page(self, value):
+        if value is not None:
+            self._page = int(value)  # must be an integer
+        # do not set otherwise
 
 
 # ------------------------------------------------------------------------------
+_stored_trigrams: dict[str, Trigram] = {}
+
+
 class LanguageDetector:
+    # noinspection SpellCheckingInspection
     '''
-    Attempts to detect language on the basis of trigrams
+    Attempts to detect language on the basis of trigrams.
 
-    uses code from
-    https://code.activestate.com/recipes/326576-language-detection-using-character-trigrams/
-    unknown author.  No license given.
+    >>> ld = text.LanguageDetector()
+    >>> ld.mostLikelyLanguage('Guten Morgen Frau Wieck. Ich bin Robert.')
+    'de'
 
-    See Trigram docs below.
+    Note that accuracy improves with longer texts, and that the trigrams are
+    case sensitive.  Putting "Morgen" in lowercase evaluates the text as Dutch.
+
+    Supported languages are currently:
+
+    >>> text.LanguageDetector.languageLong
+    {'en': 'English',
+     'fr': 'French',
+     'it': 'Italian',
+     'de': 'German',
+     'cn': 'Chinese',
+     'la': 'Latin',
+     'nl': 'Dutch'}
+
+    See also, documentation for :class:`~music21.text.Trigram`.
     '''
+    # uses code from
+    # https://code.activestate.com/recipes/326576-language-detection-using-character-trigrams/
+    # Previously unattributed w/o license given, now attributed to
+    # Douglas Bagnall under the BSD-compatible PSF (Python) license.
+
     languageCodes = ['en', 'fr', 'it', 'de', 'cn', 'la', 'nl']
     languageLong = {
         'en': 'English',
@@ -393,26 +407,37 @@ class LanguageDetector:
         'la': 'Latin',
         'nl': 'Dutch',
     }
+    @classmethod
+    def readExcerpts(cls):
+        '''
+        Read the stored trigrams once and store them for later.
 
-    def __init__(self, text=None):
-        self.text = text
-        self.trigrams = {}
-        self.readExcerpts()
-
-    def readExcerpts(self):
-        for languageCode in self.languageCodes:
+        Called on first LanguageDetector read.
+        '''
+        for languageCode in cls.languageCodes:
             thisExcerpt = (common.getSourceFilePath() / 'languageExcerpts'
-                            / 'trainingData' / (languageCode + '.txt'))
+                           / 'trainingData' / (languageCode + '.txt'))
 
             with thisExcerpt.open(encoding='utf-8') as f:
                 excerptWords = f.read().split()
-                self.trigrams[languageCode] = Trigram(excerptWords)
+                _stored_trigrams[languageCode] = Trigram(excerptWords)
+        return _stored_trigrams.copy()
 
-    def mostLikelyLanguage(self, excerpt):
+
+    def __init__(self, text=None):
+        self.text = text
+        self.trigrams = _stored_trigrams.copy() or LanguageDetector.readExcerpts()
+
+    def mostLikelyLanguage(self, excerpt: str) -> str|None:
         # noinspection SpellCheckingInspection
         '''
-        returns the code of the most likely language for a passage, works on
-        unicode or ascii. current languages: en, fr, de, it, cn, or None
+        Returns the code of the most likely language for a passage, works on
+        unicode or ascii. Current languages are:
+
+        >>> text.LanguageDetector.languageCodes
+        ['en', 'fr', 'it', 'de', 'cn', 'la', 'nl']
+
+        or None if no language is detected.
 
         >>> ld = text.LanguageDetector()
         >>> ld.mostLikelyLanguage('Hello there, how are you doing today? '
@@ -443,7 +468,7 @@ class LanguageDetector:
 
     def mostLikelyLanguageNumeric(self, excerpt=None):
         '''
-        returns a number representing the most likely language for a passage
+        Returns a number representing the most likely language for a passage
         or 0 if there is no text.
 
         Useful for feature extraction.
@@ -552,7 +577,7 @@ class Trigram:
 
     def measure(self):
         '''
-        calculates the scalar length of the trigram vector and
+        Calculates the scalar length of the trigram vector and
         stores it in self.length.
         '''
         total = 0
@@ -561,12 +586,13 @@ class Trigram:
         thisLength = total ** 0.5
         self._length = thisLength
 
-    def similarity(self, other):
+    def similarity(self, other: Trigram) -> float:
         '''
-        returns a number between 0 and 1 indicating similarity between
+        Returns a number between 0 and 1 indicating similarity between
         two trigrams.
-        1 means an identical ratio of trigrams;
-        0 means no trigrams in common.
+
+        1.0 means an identical ratio of trigrams;
+        0.0 means no trigrams in common.
         '''
         if not isinstance(other, Trigram):
             raise TypeError("can't compare Trigram with non-Trigram")
@@ -584,18 +610,18 @@ class Trigram:
         # environLocal.warn([self.length, 'self'])
         # environLocal.warn([other.length, 'other'])
 
-        return float(total) / (self.length * other.length)
+        return float(total / (self.length * other.length))
 
-    def __sub__(self, other):
+    def __sub__(self, other: Trigram) -> float:
         '''
-        indicates difference between trigram sets; 1 is entirely
-        different, 0 is entirely the same.
+        Indicates difference between trigram sets; 1.0 is entirely
+        different, 0.0 is entirely the same.
         '''
-        return 1 - self.similarity(other)
+        return 1.0 - self.similarity(other)
 
     def makeWords(self, count):
         '''
-        returns a string of made-up words based on the known text.
+        Returns a string of made-up words based on the known text.
         '''
         text = []
         k = '  '
@@ -640,8 +666,8 @@ class Test(unittest.TestCase):
 
 
     def testAssembleLyricsA(self):
-        from music21 import stream
         from music21 import note
+        from music21 import stream
         s = stream.Stream()
         for syl in ['hel-', '-lo', 'a-', '-gain']:
             n = note.Note()
@@ -658,6 +684,15 @@ class Test(unittest.TestCase):
         post = assembleLyrics(s)
         # noinspection SpellCheckingInspection
         self.assertEqual(post, 'aristocats are great')
+
+        s = stream.Stream()
+        for syl in ['长', '亭', '外', '古', '道', '边']:
+            n = note.Note()
+            n.lyric = syl
+            s.append(n)
+        post = assembleLyrics(s, wordSeparator='')
+        # custom word separator
+        self.assertEqual(post, '长亭外古道边')
 
     # noinspection SpellCheckingInspection
     def testLanguageDetector(self):

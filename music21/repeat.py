@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         repeat.py
 # Purpose:      Base classes for processing repeats
@@ -7,7 +6,7 @@
 #               Daniel Manesh
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-2012, 16, 19 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2012, 16, 19 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -16,17 +15,24 @@ This module provides the base class for all RepeatMark objects: entities that de
 Some RepeatMark objects are Expression objects; others are Bar objects. See for instance,
 the :class:`~music21.bar.Repeat` which represents a normal barline repeat.
 '''
+from __future__ import annotations
+
 import copy
 import string
 import typing as t
 
+from music21 import environment
 from music21 import exceptions21
 from music21 import expressions
 from music21 import prebase
 from music21 import spanner
 from music21 import style
 
-from music21 import environment
+
+if t.TYPE_CHECKING:
+    from music21 import stream
+
+
 environLocal = environment.Environment('repeat')
 
 
@@ -44,17 +50,16 @@ class RepeatMark(prebase.ProtoM21Object):
 
     The following demonstration shows how a user might see if a Stream has any repeats in it.
 
-
     >>> class PartialRepeat(repeat.RepeatMark, base.Music21Object):
-    ...    def __init__(self):
-    ...        super().__init__()
+    ...    def __init__(self, **keywords):
+    ...        super().__init__(**keywords)
 
     >>> s = stream.Stream()
     >>> s.append(note.Note())
     >>> s.append(PartialRepeat())
     >>> repeats = s.getElementsByClass('RepeatMark')  # not a Music21Object, so use quotes
     >>> if repeats:
-    ...    print('Stream has %s repeat(s) in it' % (len(repeats)))
+    ...    print(f'Stream has {len(repeats)} repeat(s) in it')
     Stream has 1 repeat(s) in it
     '''
 
@@ -81,11 +86,11 @@ class RepeatExpression(RepeatMark, expressions.Expression):
     '''
     _styleClass = style.TextStyle
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, **keywords):
+        super().__init__(**keywords)
         # store a text version of this expression
         self._textExpression = None
-        # store a lost of alternative text representations
+        # store a list of alternative text representations
         self._textAlternatives = []
         # store a default text justification
         self.style.justify = 'center'
@@ -105,7 +110,8 @@ class RepeatExpression(RepeatMark, expressions.Expression):
             return ''
 
     def getText(self):
-        '''Get the text used for this expression.
+        '''
+        Get the text used for this expression.
         '''
         return self._textExpression.content
 
@@ -123,7 +129,7 @@ class RepeatExpression(RepeatMark, expressions.Expression):
 
     def applyTextFormatting(self, te=None):
         '''
-        Apply the default text formatting to the text expression version of this repeat
+        Apply the default text formatting to the text expression version of this repeat.
         '''
         if te is None:  # use the stored version if possible
             te = self._textExpression
@@ -133,7 +139,8 @@ class RepeatExpression(RepeatMark, expressions.Expression):
         return te
 
     def setTextExpression(self, value):
-        '''Directly set a TextExpression object.
+        '''
+        Directly set a TextExpression object.
         '''
         if not isinstance(value, expressions.TextExpression):
             raise RepeatExpressionException(
@@ -151,7 +158,8 @@ class RepeatExpression(RepeatMark, expressions.Expression):
             return copy.deepcopy(self._textExpression)
 
     def isValidText(self, value):
-        '''Return True or False if the supplied text could be used for this RepeatExpression.
+        '''
+        Return True or False if the supplied text could be used for this RepeatExpression.
         '''
         def stripText(s):
             # remove all spaces, punctuation, and make lower
@@ -171,12 +179,12 @@ class RepeatExpression(RepeatMark, expressions.Expression):
 class RepeatExpressionMarker(RepeatExpression):
     '''
     Some repeat expressions are markers of positions
-    in the score to jump to; these classes model those makers,
+    in the score to jump to; these classes model those markers,
     such as Coda, Segno, and Fine, which are subclassed below.
     '''
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, **keywords):
+        super().__init__(**keywords)
         # these are generally centered
         self.style.justify = 'center'
 
@@ -189,8 +197,8 @@ class Coda(RepeatExpressionMarker):
     '''
     # note that only Coda and Segno have non-text expression forms
 
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
         # default text expression is coda
         self.style.justify = 'center'
 
@@ -213,8 +221,8 @@ class Segno(RepeatExpressionMarker):
     '''
     # note that only Coda and Segno have non-text expression forms
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, **keywords):
+        super().__init__(**keywords)
         # default text expression is coda
         self._textAlternatives = ['Segno']
         self.setText(self._textAlternatives[0])
@@ -222,14 +230,14 @@ class Segno(RepeatExpressionMarker):
 
 
 class Fine(RepeatExpressionMarker):
-    '''The fine word as placed in a score.
-
+    '''
+    The fine word as placed in a score.
 
     >>> rm = repeat.Fine()
     '''
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, **keywords):
+        super().__init__(**keywords)
         # default text expression is coda
         self._textAlternatives = ['fine']
         self.setText(self._textAlternatives[0])
@@ -242,8 +250,8 @@ class RepeatExpressionCommand(RepeatExpression):
     the reader to go somewhere else. DaCapo and
     related are examples.
     '''
-    def __init__(self):
-        super().__init__()
+    def __init__(self, **keywords):
+        super().__init__(**keywords)
         # whether any internal repeats encountered within a jumped region are also repeated.
         self.repeatAfterJump = False
         # generally these should be right aligned, as they are placed
@@ -258,8 +266,8 @@ class DaCapo(RepeatExpressionCommand):
     `repeatAfterJump` is False, indicating that any repeats
     encountered on the Da Capo repeat not be repeated.
     '''
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
         # default text expression is coda
         self._textAlternatives = ['Da Capo', 'D.C.']
         if text is not None and self.isValidText(text):
@@ -279,8 +287,8 @@ class DaCapoAlFine(RepeatExpressionCommand):
 
     >>> rm = repeat.DaCapoAlFine()
     '''
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
         # default text expression is coda
         self._textAlternatives = ['Da Capo al fine', 'D.C. al fine']
         if text is not None and self.isValidText(text):
@@ -299,12 +307,11 @@ class DaCapoAlCoda(RepeatExpressionCommand):
     indicating that any repeats encountered on the
     Da Capo repeat not be repeated.
 
-
     >>> rm = repeat.DaCapoAlCoda()
     '''
 
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
 
         self._textAlternatives = ['Da Capo al Coda', 'D.C. al Coda']
         if text is not None and self.isValidText(text):
@@ -319,8 +326,8 @@ class AlSegno(RepeatExpressionCommand):
 
     >>> rm = repeat.AlSegno()
     '''
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
         self._textAlternatives = ['al Segno']
         if text is not None and self.isValidText(text):
             self.setText(text)
@@ -337,8 +344,8 @@ class DalSegno(RepeatExpressionCommand):
 
     >>> rm = repeat.DaCapoAlFine()
     '''
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
         self._textAlternatives = ['Dal Segno', 'D.S.']
         if text is not None and self.isValidText(text):
             self.setText(text)
@@ -356,8 +363,8 @@ class DalSegnoAlFine(RepeatExpressionCommand):
 
     >>> rm = repeat.DaCapoAlFine()
     '''
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
         self._textAlternatives = ['Dal Segno al fine', 'D.S. al fine']
         if text is not None and self.isValidText(text):
             self.setText(text)
@@ -376,8 +383,8 @@ class DalSegnoAlCoda(RepeatExpressionCommand):
 
     >>> rm = repeat.DaCapoAlCoda()
     '''
-    def __init__(self, text=None):
-        super().__init__()
+    def __init__(self, text=None, **keywords):
+        super().__init__(**keywords)
         self._textAlternatives = ['Dal Segno al Coda', 'D.S. al Coda']
         if text is not None and self.isValidText(text):
             self.setText(text)
@@ -386,16 +393,16 @@ class DalSegnoAlCoda(RepeatExpressionCommand):
 
 
 # ------------------------------------------------------------------------------
-# store a list of one each of RepeatExpression objects; these are used for t
+# store a list of one each of RepeatExpression objects; these are used for
 # testing TextExpressions
-# 500 microseconds to run...
+# 500 microseconds to run
 repeatExpressionReference = [
     Coda(), Segno(), Fine(), DaCapo(), DaCapoAlFine(),
     DaCapoAlCoda(), AlSegno(), DalSegno(), DalSegnoAlFine(), DalSegnoAlCoda(),
 ]
 
 # ------------------------------
-def insertRepeatEnding(s, start, end, endingNumber=1, *, inPlace=False):
+def insertRepeatEnding(s, start, end, endingNumber: int = 1, *, inPlace=False):
     '''
     Designates a range of measures as being repeated endings (i.e. first and second endings)
     within a stream s, where s either contains measures,
@@ -409,7 +416,6 @@ def insertRepeatEnding(s, start, end, endingNumber=1, *, inPlace=False):
 
     Example: create first and second endings over measures 4-6 and measures 11-13 of a chorale,
     respectively.
-
 
     >>> c1 = corpus.parse('bwv10.7.mxl')
     >>> repeat.insertRepeatEnding(c1,  4,  6, 1, inPlace=True)
@@ -446,7 +452,7 @@ def insertRepeatEnding(s, start, end, endingNumber=1, *, inPlace=False):
     rbOffset = measures[0].getOffsetBySite(s)
     s.insert(rbOffset, rb)
 
-    if inPlace is True:
+    if inPlace:
         return
     else:
         return s
@@ -485,7 +491,6 @@ def insertRepeat(s, start, end, *, inPlace=False):
     'start'
     >>> s.parts[0].measure(6).rightBarline.direction
     'end'
-
     '''
 
     if s is None:
@@ -639,7 +644,7 @@ class ExpanderException(exceptions21.Music21Exception):
     pass
 
 
-class Expander:
+class Expander[StreamType: 'music21.stream.Stream']:
     '''
     The Expander object can expand a single Part or Part-like Stream with repeats. Nested
     repeats given with :class:`~music21.bar.Repeat` objects, or
@@ -702,45 +707,40 @@ class Expander:
         {0.0} <music21.note.Note F>
         {3.0} <music21.bar.Barline type=final>
 
+    * Changed in v9: Expander must be initialized with a Stream object.
+
     OMIT_FROM_DOCS
 
     TODO: Note bug: barline style = double for each!
     Clefs and TimesSignatures should only be in first one!
 
-    Test empty expander:
-
-    >>> e = repeat.Expander()
+    THIS IS IN OMIT
     '''
-    def __init__(self, streamObj=None):
-        self._src = streamObj
-        self._repeatBrackets = None
-        if streamObj is not None:
-            self._setup()
-
-    def _setup(self):
-        '''
-        run several setup routines.
-        '''
+    def __init__(self, streamObj: StreamType):
         from music21 import stream
+
+        self._src: StreamType = streamObj
 
         # get and store the source measure count; this is presumed to
         # be a Stream with Measures
-        self._srcMeasureStream = self._src.getElementsByClass(stream.Measure).stream()
-        # store all top-level non Measure elements for later insertion
-        self._srcNotMeasureStream = self._src.getElementsNotOfClass(stream.Measure).stream()
-
-        # see if there are any repeat brackets
-        self._repeatBrackets = self._src.flatten().getElementsByClass(
-            'RepeatBracket'
+        self._srcMeasureStream: stream.Stream[stream.Measure] = self._src.getElementsByClass(
+            stream.Measure
         ).stream()
 
-        self._srcMeasureCount = len(self._srcMeasureStream)
+        # see if there are any repeat brackets
+        self._repeatBrackets: stream.Stream[spanner.RepeatBracket] = (
+            self._src.flatten().getElementsByClass(spanner.RepeatBracket).stream()
+        )
+
+        self._srcMeasureCount: int = len(self._srcMeasureStream)
         if self._srcMeasureCount == 0:
             raise ExpanderException('no measures found in the source stream to be expanded')
 
         # store counts of all non barline elements.
         # doing class matching by string as problems matching in some test cases
-        reStream = self._srcMeasureStream.flatten().getElementsByClass(RepeatExpression).stream()
+        reStream: stream.Stream[RepeatExpression] = (
+            self._srcMeasureStream.flatten().getElementsByClass(RepeatExpression).stream()
+        )
         self._codaCount = len(reStream.getElementsByClass(Coda))
         self._segnoCount = len(reStream.getElementsByClass(Segno))
         self._fineCount = len(reStream.getElementsByClass(Fine))
@@ -754,16 +754,16 @@ class Expander:
         self._dsafCount = len(reStream.getElementsByClass(DalSegnoAlFine))
         self._dsacCount = len(reStream.getElementsByClass(DalSegnoAlCoda))
 
-    def process(self, deepcopy=True):
+    def process(self, deepcopy: bool = True) -> StreamType:
         '''
-        This is the main call for Expander
+        This is the main call for Expander.
 
         Processes all repeats. Note that this processing only
         happens for Measures contained in the given Stream.
         Other objects in that Stream are neither processed nor copied.
 
-        if deepcopy is False then it will leave the stream in an unusual state, but acceptable if
-        the source stream has already been deep-copied and will be discarded later
+        If deepcopy is False then it will leave the stream in an unusual state, but acceptable if
+        the source stream has already been deep-copied and will be discarded later.
         '''
         canExpand = self.isExpandable()
 
@@ -773,13 +773,13 @@ class Expander:
 
         # need to copy source measures, as may later measures before copying
         # them, and this can result in orphaned spanners
-        if deepcopy is not False:
+        if deepcopy:
             srcStream = self._srcMeasureStream.coreCopyAsDerivation('expandRepeats')
         else:
             srcStream = self._srcMeasureStream
 
         if canExpand is None:
-            return srcStream
+            return t.cast(StreamType, srcStream)
 
         # these must be copied, otherwise we have the original still
         self._repeatBrackets = copy.deepcopy(self._repeatBrackets)
@@ -809,7 +809,7 @@ class Expander:
 
     def measureMap(self, returnType='index'):
         '''
-        returns a list where for each measure in the expanded stream, the index of the
+        Returns a list where for each measure in the expanded stream, the index of the
         measure in the original
         stream is given.  if returnType = 'measureNumber' then the str(measureNumber)
         of the original instead of the
@@ -818,7 +818,6 @@ class Expander:
         Inefficient, because the entire stream is expanded before making this call,
         rather than just seeing
         what needs to be expanded and returning that.
-
 
         >>> s = converter.parse('tinynotation: 3/4 A2.  C4 D E   F2.    G4 a b   c2.')
         >>> s.makeMeasures(inPlace=True)
@@ -872,12 +871,12 @@ class Expander:
         lb = m.leftBarline
         rb = m.rightBarline
         if lb is not None and 'music21.bar.Repeat' in lb.classSet:
-            # environLocal.printDebug(['inserting new barline: %s' % newStyle])
+            # environLocal.printDebug([f'inserting new barline: {newStyle}'])
             m.leftBarline = bar.Barline(newType)
         if rb is not None and 'music21.bar.Repeat' in rb.classSet:
             m.rightBarline = bar.Barline(newType)
 
-    def _stripRepeatExpressions(self, streamObj: 'music21.stream.Stream'):
+    def _stripRepeatExpressions(self, streamObj: stream.Stream):
         '''
         Given a Stream of measures or a Measure, strip all RepeatExpression
         objects in place.
@@ -898,7 +897,7 @@ class Expander:
 
     def repeatBarsAreCoherent(self):
         '''
-        Check that all repeat bars are paired properly. Returns True or False
+        Check that all repeat bars are paired properly. Returns True or False.
         '''
         startCount = 0
         endCount = 0
@@ -935,11 +934,15 @@ class Expander:
             environLocal.printDebug([f'Repeats are not balanced: countBalance: {countBalance}'])
             return False
         if startCount not in (endCount, endCount - 1):
-            environLocal.printDebug(['start count not the same as end count: %s / %s' % (
-                startCount, endCount)])
+            environLocal.printDebug([
+                'start count not the same as end count: '
+                f'{startCount} / {endCount}'
+            ])
             return False
-        # environLocal.printDebug(['matched start and end repeat barline count of: ',
-        #    '%s/%s' % (startCount, endCount)])
+        # environLocal.printDebug([
+        #     'matched start and end repeat barline count of: '
+        #     f'{startCount}/{endCount}'
+        # ])
         return True
 
     def _daCapoOrSegno(self):
@@ -947,7 +950,6 @@ class Expander:
         Return a DaCapo object if this piece uses any form of DaCapo; return
         a Segno object if this piece uses any form of Segno. Returns None if
         incoherent or the piece uses neither.
-
         '''
         sumDc = self._dcCount + self._dcafCount + self._dcacCount
         # for now, only accepting one segno
@@ -987,12 +989,14 @@ class Expander:
             raise ExpanderException('no repeat command found')
 
     def _getRepeatExpressionCommand(self, streamObj):
-        '''Get the instance found in this stream; assumes that there is one.
+        '''
+        Get the instance found in this stream; assumes that there is one.
         '''
         return streamObj.flatten().getElementsByClass(RepeatExpressionCommand).first()
 
     def _daCapoIsCoherent(self):
-        '''Check of a DC statement is coherent.
+        '''
+        Check if a DC statement is coherent.
         '''
         # there can be only one da capo statement for the provided span
         sumDc = self._dcCount + self._dcafCount + self._dcacCount
@@ -1018,7 +1022,8 @@ class Expander:
         return False
 
     def _dalSegnoIsCoherent(self):
-        '''Check of a sa segno statement is coherent.
+        '''
+        Check if a dal segno statement is coherent.
         '''
         # there can be only one da segno statement for the provided span
         sumDs = (self._asCount
@@ -1071,7 +1076,6 @@ class Expander:
         This is used to handle when there are more than
         one group of repeat brackets per Stream.
 
-
         >>> s = converter.parse('tinynotation: 3/4 A2.  C4 D E   F2.    G4 a b   c2.')
         >>> s.makeMeasures(inPlace=True)
         >>> s.measure(2).leftBarline = bar.Repeat(direction='start')
@@ -1107,13 +1111,13 @@ class Expander:
                 # environLocal.printDebug(['_groupRepeatBracketIndices', rb])
                 # match = False
                 if rb.isFirst(m):  # for this rb, is this the first measures
-                    if rb.getNumberList()[0] in foundRBNumbers:
+                    if rb.numberRange[0] in foundRBNumbers:
                         # we have a new group
                         groups.append(groupIndices)
                         foundRBNumbers = []
                         groupIndices = {'repeatBrackets': [], 'measureIndices': []}
                     # store rb numbers to monitor when we are in a new group
-                    foundRBNumbers += rb.getNumberList()  # concat list
+                    foundRBNumbers += rb.numberRange  # concat list
                     # groupIndices['measureIndices'].append(i)
                     # need to jump to the index of the last measure this
                     # rb contains; need to add indices for measures found within
@@ -1141,7 +1145,8 @@ class Expander:
         return groups
 
     def _repeatBracketsAreCoherent(self):
-        '''Check if repeat brackets are coherent.
+        '''
+        Check if repeat brackets are coherent.
 
         This must be done for each group of brackets, not for the entire Stream.
         '''
@@ -1168,7 +1173,7 @@ class Expander:
                     # get number list will return inclusive values; i.e.,
                     # 1,3 will
                     # return 1, 2, 3
-                    target += rb.getNumberList()
+                    target += rb.numberRange
                 match = list(range(1, max(target) + 1))  # max of target + 1
                 if match != target:
                     environLocal.printDebug([
@@ -1200,7 +1205,7 @@ class Expander:
                         return False
         return True
 
-    def _hasRepeat(self, streamObj):
+    def _hasRepeat(self, streamObj: stream.Stream) -> bool:
         '''
         Return True if this Stream of Measures has a repeat
         pair still to process.
@@ -1229,7 +1234,6 @@ class Expander:
         For many contiguous measures, this might be [2, 3, 4, 5]
 
         The provided Stream must be a Stream only of Measures.
-
 
         >>> s = converter.parse('tinynotation: 3/4 A2.  C4 D E   F2.    G4 a b   c2.')
         >>> s.makeMeasures(inPlace=True)
@@ -1267,7 +1271,7 @@ class Expander:
                 # an end may be placed on the left barline; of the next measure
                 # meaning that we only want up until the previous
                 elif lb.direction == 'end':
-                    # environLocal.printDebug(['found an end in left barline: %s' % lb])
+                    # environLocal.printDebug([f'found an end in left barline: {lb}'])
                     if not startIndices:
                         # get from first to this one
                         barRepeatIndices = range(i)
@@ -1295,7 +1299,6 @@ class Expander:
         These may not be the same: if an end repeat bar is
         placed on the left of a measure that is not actually
         being copied.
-
 
         The `index` parameter is the index of the last
         measure to be copied. The streamObj must only have Measures.
@@ -1340,7 +1343,6 @@ class Expander:
 
         If `returnExpansionOnly` is True, only the expanded portion is
         returned, the rest of the Stream is not retained.
-
 
         >>> s = converter.parse('tinynotation: 3/4 A2.  C4 D E   F2.    G4 a b   c2.')
         >>> s.makeMeasures(inPlace=True)
@@ -1416,7 +1418,6 @@ class Expander:
             {3.0} <music21.bar.Barline type=double>
         {21.0} <music21.stream.Measure 5 offset=21.0>
         ...
-
 
         Should work even if no start repeat is given:
 
@@ -1556,7 +1557,7 @@ class Expander:
         The `repeatBracketsMemo` is a dictionary that stores
         id(rb): rb entries for all RepeatBrackets.
 
-        This is not recursively applied here, but done in __processRecursiveRepeatBars
+        This is not recursively applied here, but done in __processRecursiveRepeatBars.
         '''
         if repeatBracketsMemo is None:
             repeatBracketsMemo = {}
@@ -1664,14 +1665,14 @@ class Expander:
         for data in boundaries:
             # environLocal.printDebug(['processing data bundle:', data])
 
-            # each number in a racket corresponds to one or more repeat
+            # each number in a bracket corresponds to one or more repeat
             # find indices to process and times based on repeat brackets
 
             # TODO: need to pass parameter to keep opening repeat until
             # are at the last repeat under this bracket
             if data['validIndices'] is not None:
                 # repeat times is the number of elements in the list
-                repeatTimes = len(data['repeatBracket'].getNumberList())
+                repeatTimes = len(data['repeatBracket'].numberRange)
                 # just get the expanded section
                 # streamObj.show('t')
                 out = self.processInnermostRepeatBars(
@@ -1708,11 +1709,10 @@ class Expander:
         stream of measures. This requires the provided stream
         to only have measures.
 
-
         >>> s = converter.parse('tinynotation: 3/4 A2. C4 D E F2.')
         >>> s.makeMeasures(inPlace=True)
         >>> s.measure(3).append(repeat.Segno())
-        >>> e = repeat.Expander()
+        >>> e = repeat.Expander(s)
 
         getRepeatExpressionIndex returns the measureIndex not measure number
 
@@ -1730,13 +1730,13 @@ class Expander:
             return post
         return None
 
-    def isExpandable(self) -> t.Union[bool, None]:
+    def isExpandable(self) -> bool|None:
         '''
         Return True or False if this Stream is expandable, that is,
         if it has balanced repeats or sensible Da Capo or Dal Segno
         indications.
 
-        Return None if there's nothing to expand (a third case...)
+        Return None if there's nothing to expand (a third case).
         '''
         match = self._daCapoOrSegno()
         # if neither repeats nor segno/capo, then not expandable
@@ -1770,7 +1770,7 @@ class Expander:
         Recursively expand any number of nested repeat bars.
         Will also expand all repeat brackets.
 
-        if makeDeepCopy is True, then it will make a deepcopy of the stream.  Otherwise
+        If makeDeepCopy is True, then it will make a deepcopy of the stream.  Otherwise
         assumes it has already been done.
         '''
         # This assumes just a stream of measures.
@@ -1941,7 +1941,6 @@ class RepeatFinder:
 
     .. image:: images/repeat-SimplifyExample_ChoraleSimplified.*
        :width: 600
-
     '''
     _DOC_ORDER = ['simplify',
                   'getMeasureSimilarityList',
@@ -1949,7 +1948,7 @@ class RepeatFinder:
                   'getQuarterLengthOfPickupMeasure',
                   'hasPickup']
 
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'defaultHash': r'''A function that takes a stream of notes and rests and
                                 returns a string or an
                                 integer such that two measures are equal if their
@@ -1978,8 +1977,7 @@ class RepeatFinder:
         in quarterLengths.  If there is no pickup, returns 0.0.
 
         Raises an exception if RepeatFinder's internal stream is too short
-        (i.e. fewer than 3 measures long)
-
+        (i.e. fewer than 3 measures long).
 
         >>> noPickup = corpus.parse('bwv10.7.mxl')
         >>> repeat.RepeatFinder(noPickup).getQuarterLengthOfPickupMeasure()
@@ -2009,7 +2007,6 @@ class RepeatFinder:
         Traceback (most recent call last):
         music21.repeat.NoInternalStreamException:
             RepeatFinder must be initialized with a stream
-
         '''
         if self.s is None:
             raise NoInternalStreamException(
@@ -2054,7 +2051,8 @@ class RepeatFinder:
         .. image:: images/repeat-rf_hasPickup.*
            :width: 600
 
-        _OMIT_FROM_DOCS_
+        OMIT_FROM_DOCS
+
         >>> repeat.RepeatFinder(noPickup.parts[0].measures(1, 2)).hasPickup()
         Traceback (most recent call last):
         music21.repeat.InsufficientLengthException: Cannot determine length of pickup
@@ -2107,7 +2105,8 @@ class RepeatFinder:
         [[1, 2, 4, 5, 6, 8, 10], [2, 4, 5, 6, 8, 10], [4, 5, 6, 8, 10],
          [7, 9, 11], [5, 6, 8, 10], [6, 8, 10], [8, 10], [9, 11], [10], [11], [], []]
 
-        _OMIT_FROM_DOCS_
+        OMIT_FROM_DOCS
+
         >>> repeat.RepeatFinder().getMeasureSimilarityList()
         Traceback (most recent call last):
         music21.repeat.NoInternalStreamException: RepeatFinder must be initialized with a stream
@@ -2132,8 +2131,8 @@ class RepeatFinder:
             mLists = [p.getElementsByClass(stream.Measure) for p in s.parts]
 
         # Check for unequal lengths
-        for i in range(len(mLists) - 1):
-            if len(mLists[i]) != len(mLists[i + 1]):
+        for mThis, mNext in zip(mLists, mLists[1:]):
+            if len(mThis) != len(mNext):
                 raise UnequalPartsLengthException(
                     'Parts must each have the same number of measures.')
 
@@ -2155,11 +2154,9 @@ class RepeatFinder:
 
         tempDict = {}
         # maps the measure-hashes to the lowest examined measure number with that hash.
-        res = []
 
         # initialize res
-        for i in range(len(mLists)):
-            res.append([])
+        res = [[] for _ in range(len(mLists))]
 
         for i in range(len(mLists) - 1, -1, -1):
             # mHash is the concatenation of the measure i for each part.
@@ -2170,10 +2167,8 @@ class RepeatFinder:
                 res[i].append(tempDict[mHash])
                 res[i].extend(res[tempDict[mHash]])
 
-                # tempDict now stores the earliest known measure with mHash.
-                tempDict[mHash] = i
-            else:
-                tempDict[mHash] = i
+            # tempDict now stores the earliest known measure with mHash.
+            tempDict[mHash] = i
 
         self._mList = res
         return res
@@ -2189,25 +2184,26 @@ class RepeatFinder:
         compareList=[compare, compare + 1, compare + 2, ...]), where
         measure sourceList[i] is the same as measure compareList[i]
 
-        Inputs:
-        measures -  A list returned from getMeasureSimilarityList.
-        source   -  The measure number which you are considering
-        compare  -  The measure number which is compared to the source measure
-                    (this is a repeat of the source measure)
-        resDict  -  A dictionary of memoized results where for each key (i,j),
-                    there is stored a tuple
-                    ([i, i + 1, i + 2, ...], [j, j + 1, j + 2, ...])
-                    where measures i and j are equal,
-                    and measure i + 1 and j + 1 are equal,
-                    and measures i + 2 and j + 2 are equal, etc.
-        useDict  -  A dictionary for each input that maps to False if
-                    and only if the function calls
-                    the same input m and i. Has the result that if resDict((i, j)) maps to
-                    something like ([i, i + 1, i + 2...],
-                    [j, j + 1, j + 2, ...]), then
-                    useDict(i,j) is only False if resDict(i - 1, j - 1) is
-                    something like ([i - 1, i, i + 1, ...],
-                    [j - 1, j, j + 1, ..])
+        Inputs::
+
+            measures -  A list returned from getMeasureSimilarityList.
+            source   -  The measure number which you are considering
+            compare  -  The measure number which is compared to the source measure
+                        (this is a repeat of the source measure)
+            resDict  -  A dictionary of memoized results where for each key (i,j),
+                        there is stored a tuple
+                        ([i, i + 1, i + 2, ...], [j, j + 1, j + 2, ...])
+                        where measures i and j are equal,
+                        and measure i + 1 and j + 1 are equal,
+                        and measures i + 2 and j + 2 are equal, etc.
+            useDict  -  A dictionary for each input that maps to False if
+                        and only if the function calls
+                        the same input m and i. Has the result that if resDict((i, j)) maps to
+                        something like ([i, i + 1, i + 2...],
+                        [j, j + 1, j + 2, ...]), then
+                        useDict(i,j) is only False if resDict(i - 1, j - 1) is
+                        something like ([i - 1, i, i + 1, ...],
+                        [j - 1, j, j + 1, ..])
 
         See getSimilarMeasureGroupsFromList documentation for tests.
         '''
@@ -2218,7 +2214,7 @@ class RepeatFinder:
             # we have a repeated section at least 2 measures in length;
             # check to see how far it goes
             nextOne = self._getSimilarMeasuresHelper(measures, source + 1, compare + 1,
-                                                      resDict, useDict)
+                                                     resDict, useDict)
             # make sure we don't have overlap
             res = ([source], [compare])
             res[0].extend(nextOne[0])
@@ -2386,18 +2382,14 @@ class RepeatFinder:
         ...    s.append(m)
         >>> #_DOCS_SHOW s.show()
 
-
         .. image:: images/repeat-RepeatFinderDSCH.*
             :width: 600
 
         >>> s2 = repeat.RepeatFinder(s).simplify()
         >>> #_DOCS_SHOW s2.show()
 
-
         .. image:: images/repeat-RepeatFinderDSCHsimplified.*
             :width: 600
-
-
 
         OMIT_FROM_DOCS
 
@@ -2441,25 +2433,15 @@ class RepeatFinder:
         mList = self.getMeasureSimilarityList()
         mGroups = self._getSimilarMeasureTuples(mList, self.hasPickup())
 
-        processed = {}
+        processed: set[int] = set()
 
         # Want to give priority first to the longest repeated sections,
         # and then to the repeated sections that happen earlier.
         # We sort the tuples of mGroups accordingly
 
-        # def myComp(x, y):
-        #     if len(x[0]) != len(y[0]):
-        #         return len(y[0])-len(x[0])
-        #     elif x[0][0] != y[0][0]:
-        #         return x[0][0]-y[0][0]
-        #     else:
-        #         return x[1][0] - y[1][0]
-
         mGroups = sorted(mGroups,
                          key=lambda x: (-1 * len(x[0]), x[0][0], x[1][0])
                          )
-
-        # mGroups = sorted(mGroups, cmp=myComp)
 
         if inPlace:
             s = self.s
@@ -2510,7 +2492,7 @@ class RepeatFinder:
             # only add the measure numbers to the list of processed measures if
             # those measures were actually part of a repeat or repeat ending
             for mNum in measureNumbers:
-                processed[mNum] = True
+                processed.add(mNum)
 
         for startingBar, firstEndingBar, repeatSignBar in repeatEndingBars:
             # print(startingBar, firstEndingBar, repeatSignBar)
@@ -2567,7 +2549,6 @@ class RepeatFinder:
         Notice that although measures 2-3 are the same as measures 6-7, we
         don't have ([2, 3], [6, 7]) in our result, since ([1, 2, 3], [5, 6, 7])
         already contains that information.
-
         '''
         # see if we've already done this computation
         if self._mGroups is None:
@@ -2583,21 +2564,12 @@ class RepeatFinder:
         # only want long enough measure groups
 
         # sort them giving first priority to larger groups, then to groups that occur earlier
-        # def aGoodOrder(x, y):
-        #     if len(x[0]) != len(y[0]):
-        #         return len(y[0]) - len(x[0])
-        #     elif x[0][0] != y[0][0]:
-        #         return x[0][0] - y[0][0]
-        #     else:
-        #         return x[1][0] - y[1][0]
-
-        # mGroups = sorted(mGroups, cmp=aGoodOrder)
         mGroups = sorted(mGroups, key=lambda x: (-1 * len(x[0]), x[0][0], x[1][0]))
         return mGroups
 
 
 # ------------------------------------------------------------------------------
-# Tests have been moved to test/test_repeat.py in order to get better import tests.
+# Tests have been moved to test/repeat.py in order to get better import tests.
 # define presented order in documentation
 _DOC_ORDER = [RepeatExpression, RepeatExpressionMarker, Coda, Segno, Fine,
               RepeatExpressionCommand, DaCapo, DaCapoAlFine,
@@ -2606,4 +2578,3 @@ _DOC_ORDER = [RepeatExpression, RepeatExpressionMarker, Coda, Segno, Fine,
 if __name__ == '__main__':
     import music21
     music21.mainTest()
-

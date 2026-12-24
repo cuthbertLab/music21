@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         editorial.py
 # Purpose:      music21 classes for representing editorial information
@@ -6,8 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2008-2015 Michael Scott Asato Cuthbert and the music21
-#               Project
+# Copyright:    Copyright © 2008-2024 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -37,22 +35,12 @@ False
 >>> n.hasEditorialInformation
 True
 '''
-import typing as t
+from __future__ import annotations
+
 import unittest
-from music21 import exceptions21
+
 from music21 import prebase
 from music21 import style
-
-# -----------------------------------------------------------------------------
-
-
-class EditorialException(exceptions21.Music21Exception):
-    pass
-
-
-class CommentException(exceptions21.Music21Exception):
-    pass
-
 
 # -----------------------------------------------------------------------------
 class Editorial(prebase.ProtoM21Object, dict):
@@ -80,13 +68,12 @@ class Editorial(prebase.ProtoM21Object, dict):
     >>> n = note.Note('F')
     >>> n.editorial.ficta = fictaSharp
     >>> assert(n.editorial.ficta.alter == 1.0) #_DOCS_HIDE
-    >>> #_DOCS_SHOW n.show('lily.png')  # only Lilypond currently supports musica ficta
+    >>> #_DOCS_SHOW n.show('lily.png')  # only LilyPond currently supports musica ficta
 
     .. image:: images/noteEditorialFictaSharp.*
         :width: 103
-
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'comments': '''
             a list of :class:`~music21.editorial.Comment` objects that represent any comments
             about the object.
@@ -97,10 +84,10 @@ class Editorial(prebase.ProtoM21Object, dict):
             ''',
         'ficta': '''a :class:`~music21.pitch.Accidental` object that specifies musica
             ficta for the note.  Will only be displayed in LilyPond and then only if
-            there is no Accidental object on the note itself''',
+            there is no Accidental object on the note itself.''',
         'harmonicInterval': '''an :class:`~music21.interval.Interval` object that specifies
             the harmonic interval between this object and a single other object, or None
-            (useful for storing information post analysis)''',
+            (useful for storing information post analysis).''',
         'melodicInterval': '''an :class:`~music21.interval.Interval` object that specifies
             the melodic interval to the next object in this Part/Voice/Stream, etc.''',
     }
@@ -141,6 +128,14 @@ class Comment(prebase.ProtoM21Object, style.StyleMixin):  # type: ignore
     A comment or footnote or something else attached to a note.
 
     >>> c = editorial.Comment('presented as C natural in the 1660 print.')
+    >>> c
+    <music21.editorial.Comment 'presented as C na...'>
+
+    Note that the text is truncated in representation, but it is all there in `.text`:
+
+    >>> c.text
+    'presented as C natural in the 1660 print.'
+
     >>> c.isFootnote = True
     >>> c.levelInformation = 'musicological'
 
@@ -177,31 +172,8 @@ class Comment(prebase.ProtoM21Object, style.StyleMixin):  # type: ignore
 class Test(unittest.TestCase):
 
     def testCopyAndDeepcopy(self):
-        '''
-        Test copying all objects defined in this module
-        '''
-        import copy
-        import sys
-        import types
-        for part in sys.modules[self.__module__].__dict__:
-            match = False
-            for skip in ['_', '__', 'Test', 'Exception']:
-                if part.startswith(skip) or part.endswith(skip):
-                    match = True
-            if match:
-                continue
-            name = getattr(sys.modules[self.__module__], part)
-            # noinspection PyTypeChecker
-            if callable(name) and not isinstance(name, types.FunctionType):
-                try:  # see if obj can be made w/ args
-                    obj = name()
-                except TypeError:
-                    continue
-                a = copy.copy(obj)
-                b = copy.deepcopy(obj)
-                self.assertIsNot(a, None)
-                self.assertIsNot(b, None)
-
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
 # -----------------------------------------------------------------------------
 

@@ -5,11 +5,13 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010-2022 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
 
 import unittest
+
 from music21 import common
 from music21 import scale
 from music21.scale.intervalNetwork import Terminus, Direction, IntervalNetwork
@@ -179,12 +181,6 @@ class Test(unittest.TestCase):
         # what scale degree is c# in this scale? the seventh
         self.assertEqual(netScale.getRelativeNodeDegree('d', 1, 'c#'), 7)
 
-    def testGraphedOutput(self):
-        # note this relies on networkx
-        edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
-        unused_netScale = IntervalNetwork(edgeList)
-        # netScale.plot(pitchObj='F#', nodeId=3, minPitch='c2', maxPitch='c5')
-
     def testBasicA(self):
         edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         net = IntervalNetwork()
@@ -231,7 +227,7 @@ class Test(unittest.TestCase):
             '[(5, Terminus.HIGH), (Terminus.HIGH, 5)]'
         )
 
-        # in calling get next, get a lost of edges and a lost of nodes that all
+        # in calling get next, get a list of edges and a list of nodes that all
         # describe possible pathways
         self.assertEqual(
             net.getNext(net.nodes[Terminus.LOW], Direction.ASCENDING),
@@ -359,13 +355,12 @@ class Test(unittest.TestCase):
 
         net = IntervalNetwork()
         net.fillArbitrary(nodes, edges)
-        self.assertTrue(common.whitespaceEqual(str(net.edges),
-                                               '''
-            OrderedDict([(0, <music21.scale.intervalNetwork.Edge Direction.BI m2
-                                [(Terminus.LOW, 0), (0, Terminus.LOW)]>),
-                         (1, <music21.scale.intervalNetwork.Edge Direction.BI M3
-                                [(0, Terminus.HIGH), (Terminus.HIGH, 0)]>)])'''
-                                               ),
+        match = '''
+            OrderedDict({0: <music21.scale.intervalNetwork.Edge Direction.BI m2
+                                [(Terminus.LOW, 0), (0, Terminus.LOW)]>,
+                         1: <music21.scale.intervalNetwork.Edge Direction.BI M3
+                                [(0, Terminus.HIGH), (Terminus.HIGH, 0)]>})'''
+        self.assertTrue(common.whitespaceEqual(str(net.edges), match),
                         str(net.edges))
 
         self.assertEqual(net.degreeMax, 3)
@@ -500,19 +495,31 @@ class Test(unittest.TestCase):
         net.fillMelodicMinor()
 
         # ascending from known pitches
-        self.assertEqual(str(net.nextPitch('c4', 1, 'g4', Direction.ASCENDING)), 'A4')
-        self.assertEqual(str(net.nextPitch('c4', 1, 'a4', Direction.ASCENDING)), 'B4')
-        self.assertEqual(str(net.nextPitch('c4', 1, 'b4', Direction.ASCENDING)), 'C5')
+        self.assertEqual(str(net.nextPitch('c4', 1, 'g4', direction=Direction.ASCENDING)),
+                         'A4')
+        self.assertEqual(str(net.nextPitch('c4', 1, 'a4', direction=Direction.ASCENDING)),
+                         'B4')
+        self.assertEqual(str(net.nextPitch('c4', 1, 'b4', direction=Direction.ASCENDING)),
+                         'C5')
 
         # descending
-        self.assertEqual(str(net.nextPitch('c4', 1, 'c5', Direction.DESCENDING)), 'B-4')
-        self.assertEqual(str(net.nextPitch('c4', 1, 'b-4', Direction.DESCENDING)), 'A-4')
-        self.assertEqual(str(net.nextPitch('c4', 1, 'a-4', Direction.DESCENDING)), 'G4')
+        self.assertEqual(str(net.nextPitch('c4', 1, 'c5', direction=Direction.DESCENDING)),
+                         'B-4')
+        self.assertEqual(str(net.nextPitch('c4', 1, 'b-4', direction=Direction.DESCENDING)),
+                         'A-4')
+        self.assertEqual(str(net.nextPitch('c4', 1, 'a-4',
+                                           direction=Direction.DESCENDING)),
+                         'G4')
 
         # larger degree sizes
-        self.assertEqual(str(net.nextPitch('c4', 1, 'c5', Direction.DESCENDING, stepSize=2)),
+        self.assertEqual(str(net.nextPitch('c4', 1, 'c5',
+                                           direction=Direction.DESCENDING,
+                                           stepSize=2)),
                          'A-4')
-        self.assertEqual(str(net.nextPitch('c4', 1, 'a4', Direction.ASCENDING, stepSize=2)), 'C5')
+        self.assertEqual(str(net.nextPitch('c4', 1, 'a4',
+                                           direction=Direction.ASCENDING,
+                                           stepSize=2)),
+                         'C5')
 
         # moving from a non-scale degree
 
@@ -520,34 +527,41 @@ class Test(unittest.TestCase):
         self.assertEqual(
             str(
                 net.nextPitch(
-                    'c4', 1, 'c#4', Direction.ASCENDING, getNeighbor=Direction.ASCENDING
+                    'c4', 1, 'c#4',
+                    direction=Direction.ASCENDING,
+                    getNeighbor=Direction.ASCENDING
                 )
             ),
             'E-4'
         )
 
         # if we get the descending neighbor, we move from c to d
-        self.assertEqual(str(net.nextPitch('c4', 1, 'c#4', Direction.ASCENDING,
+        self.assertEqual(str(net.nextPitch('c4', 1, 'c#4',
+                                           direction=Direction.ASCENDING,
                                            getNeighbor=Direction.DESCENDING)),
                          'D4')
 
         # if on a- and get ascending neighbor, move from a to b-
-        self.assertEqual(str(net.nextPitch('c4', 1, 'a-', Direction.ASCENDING,
+        self.assertEqual(str(net.nextPitch('c4', 1, 'a-',
+                                           direction=Direction.ASCENDING,
                                            getNeighbor=Direction.ASCENDING)),
                          'B4')
 
         # if on a- and get descending neighbor, move from g to a
-        self.assertEqual(str(net.nextPitch('c4', 1, 'a-', Direction.ASCENDING,
+        self.assertEqual(str(net.nextPitch('c4', 1, 'a-',
+                                           direction=Direction.ASCENDING,
                                            getNeighbor=Direction.DESCENDING)),
                          'A4')
 
         # if on b, ascending neighbor, move from c to b-
-        self.assertEqual(str(net.nextPitch('c4', 1, 'b3', Direction.DESCENDING,
+        self.assertEqual(str(net.nextPitch('c4', 1, 'b3',
+                                           direction=Direction.DESCENDING,
                                            getNeighbor=Direction.ASCENDING)),
                          'B-3')
 
         # if on c-4, use mode derivation instead of neighbor, move from b4 to c4
-        self.assertEqual(str(net.nextPitch('c4', 1, 'c-4', Direction.ASCENDING)),
+        self.assertEqual(str(net.nextPitch('c4', 1, 'c-4',
+                                           direction=Direction.ASCENDING)),
                          'C4')
 
         self.assertEqual(
@@ -565,8 +579,13 @@ class Test(unittest.TestCase):
             (6, Terminus.HIGH)
         )
 
-        self.assertEqual(net.getNeighborNodeIds(
-            pitchReference='c4', nodeName=1, pitchTarget='b-'), (4, 6))
+        self.assertEqual(
+            net.getNeighborNodeIds(
+                pitchReference='c4',
+                nodeName=1,
+                pitchTarget='b-'),
+            (4, 6)
+        )
 
         self.assertEqual(
             net.getNeighborNodeIds(
@@ -590,7 +609,7 @@ class Test(unittest.TestCase):
                 'c4',
                 1,
                 'b4',
-                Direction.DESCENDING,
+                direction=Direction.DESCENDING,
                 getNeighbor=Direction.DESCENDING)),
             'A-4')
 
@@ -607,6 +626,42 @@ class Test(unittest.TestCase):
             'C4', minPitch='C4', maxPitch='C5', reverse=True)
         self.assertEqual(descending_melodic_minor_reversed[0].nameWithOctave, 'C4')  # was B-4
         self.assertEqual(descending_melodic_minor_reversed[-1].nameWithOctave, 'B-4')  # was C4
+
+    def test_get_pitch_from_node_degree_returns_a_new_pitch(self):
+        '''
+        A realization may be held in _ascendingCache or _descendingCache, so
+        the pitch taken out of one has to be the caller's own -- otherwise
+        writing to it edits the cached scale.
+        '''
+        net = IntervalNetwork()
+        net.fillBiDirectedEdges(['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2'])
+
+        first = net.getPitchFromNodeDegree('c4', 1, 1)
+        self.assertEqual(first.nameWithOctave, 'C4')
+        first.octave = 1
+
+        again = net.getPitchFromNodeDegree('c4', 1, 1)
+        self.assertEqual(again.nameWithOctave, 'C4')
+
+    def test_next_pitch_does_not_move_a_cached_degree(self):
+        sc = scale.RagAsawari('c4')
+        self.assertEqual(str(sc.pitchFromDegree(1)), 'C4')
+        self.assertEqual(str(sc.nextPitch('c1', Direction.ASCENDING)), 'D1')
+        self.assertEqual(str(sc.pitchFromDegree(1)), 'C4')
+
+    def testNextPitchNotReusePitchInstances(self):
+        sc = scale.MajorScale('c4')
+        p = sc.nextPitch('e4')
+        p.octave = 1
+        self.assertEqual(str(sc.nextPitch('e4')), 'F4')
+
+    def testFindMissingNotReusePitchInstances(self):
+        net = IntervalNetwork(['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2'])
+        missing = net.findMissing('c4', 1, ['d'])
+        self.assertEqual(self.pitchOut(missing), '[C4, E4, F4, G4, A4, B4, C5]')
+        missing[0].octave = 7
+        self.assertEqual(self.pitchOut(net.realizePitch('c4')),
+                         '[C4, D4, E4, F4, G4, A4, B4, C5]')
 
 
 # ------------------------------------------------------------------------------

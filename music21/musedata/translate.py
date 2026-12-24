@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         musedata.translate.py
 # Purpose:      Translate MuseData into music21 objects
@@ -6,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010-2012 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -14,29 +13,26 @@
 access computationally from music21.  This module is retained for anyone who has such access,
 however it is completely untested now and errors cannot and will not be fixed.**
 
-
 Functions for translating music21 objects and
 :class:`~music21.musedata.base.MuseDataHandler` instances. Mostly,
 these functions are for advanced, low level usage. For basic importing of MuseData
 files from a file or URL to a :class:`~music21.stream.Stream`, use the music21
 converter module's :func:`~music21.converter.parse` function.
 '''
+from __future__ import annotations
 
 import unittest
 
 from music21 import clef
 from music21 import environment
-from music21 import exceptions21
+
 environLocal = environment.Environment('musedata.translate')
 
 
 # ------------------------------------------------------------------------------
-class MuseDataTranslateException(exceptions21.Music21Exception):
-    pass
-
-
 def _musedataBeamToBeams(beamSymbol):
-    '''Given a musedata beam symbol, converter to a music21 Beams object representation.
+    '''
+    Given a musedata beam symbol, converter to a music21 Beams object representation.
 
     >>> from music21.musedata import translate
     >>> translate._musedataBeamToBeams('[[')
@@ -47,7 +43,6 @@ def _musedataBeamToBeams(beamSymbol):
 
     >>> translate._musedataBeamToBeams(r']/')  # must escape backslash
     <music21.beam.Beams <music21.beam.Beam 1/stop>/<music21.beam.Beam 2/partial/right>>
-
     '''
     from music21 import beam
 
@@ -69,7 +64,6 @@ def _musedataBeamToBeams(beamSymbol):
             beamType = 'partial'
             direction = 'left'
         else:
-            # raise MuseDataTranslateException('cannot interpret beams char: %s' % char)
             environLocal.printDebug(['cannot interpret beams char:', char])
             continue
         # will automatically increment number
@@ -80,7 +74,8 @@ def _musedataBeamToBeams(beamSymbol):
 
 
 def _musedataRecordListToNoteOrChord(records, previousElement=None):
-    '''Given a list of MuseDataRecord objects, return a configured
+    '''
+    Given a list of MuseDataRecord objects, return a configured
     :class:`~music21.note.Note` or :class:`~music21.chord.Chord`.
 
     Optionally pass a previous element, which may be music21 Note, Chord, or Rest;
@@ -96,7 +91,7 @@ def _musedataRecordListToNoteOrChord(records, previousElement=None):
         post.pitch = records[0].getPitchObject()
     else:
         # environLocal.printDebug(['attempting chord creation: records', len(records)])
-        # can supply a lost of Pitch objects at creation
+        # can supply a list of Pitch objects at creation
         post = chord.Chord([r.getPitchObject() for r in records])
 
     # if a chord, we are assuming that all durations are the same
@@ -117,13 +112,13 @@ def _musedataRecordListToNoteOrChord(records, previousElement=None):
 
     # get accents and expressions; assumes all on first
     # returns an empty list of None
-    dynamicObjs = []  # stored in stream, not Note
 
     for a in records[0].getArticulationObjects():
         post.articulations.append(a)
     for e in records[0].getExpressionObjects():
         post.expressions.append(e)
 
+    dynamicObjs = []  # stored in stream, not Note
     for d in records[0].getDynamicObjects():
         dynamicObjs.append(d)
 
@@ -157,7 +152,8 @@ def _processPending(hasVoices, pendingRecords, eLast, m, vActive):
 
 
 def musedataPartToStreamPart(museDataPart, inputM21=None):
-    '''Translate a musedata part to a :class:`~music21.stream.Part`.
+    '''
+    Translate a musedata part to a :class:`~music21.stream.Part`.
     '''
     from music21 import stream
     from music21 import note
@@ -169,8 +165,10 @@ def musedataPartToStreamPart(museDataPart, inputM21=None):
         s = inputM21
 
     p = stream.Part()
-    p.id = museDataPart.getPartName()
-    p.partName = p.id
+    partName = museDataPart.getPartName()
+    if partName is not None:
+        p.id = partName
+        p.partName = partName
 
     # create and store objects
     mdmObjs = museDataPart.getMeasures()
@@ -231,8 +229,7 @@ def musedataPartToStreamPart(museDataPart, inputM21=None):
         pendingRecords = []
 
         # get notes in each record
-        for i in range(len(mdrObjs)):
-            mdr = mdrObjs[i]
+        for mdr in mdrObjs:
             # environLocal.printDebug(['processing:', mdr.src])
 
             if mdr.isBack():
@@ -371,7 +368,7 @@ class Test(unittest.TestCase):
         from music21 import common
 
         fp1 = (common.getSourceFilePath()
-                           / 'musedata' / 'testPrimitive' / 'test01' / '01.md')
+               / 'musedata' / 'testPrimitive' / 'test01' / '01.md')
         mdw = musedata.MuseDataWork()
         mdw.addFile(fp1)
 
@@ -395,6 +392,35 @@ class Test(unittest.TestCase):
         # self.assertEqual(len(s.parts[0].recurse().notesAndRests), 291)
         # self.assertEqual(len(s.parts[1].recurse().notesAndRests), 293)
 
+    def testStage1PartName(self):
+        '''
+        A stage-1 part has no name and writes to MusicXML.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import musedata
+        from music21.musicxml import m21ToXml
+
+        mdw = musedata.MuseDataWork()
+        mdw.addString('\n'.join([
+            'A Stage-One Work',
+            '   12 3',
+            'source one',
+            'source two',
+            'source three',
+            '1 1',
+            'A 0 4 0 2 4',
+            '0 0 4',
+            'measure 1',
+            'C4    2',
+            'E4    1',
+            'G4    1',
+            '/END',
+        ]))
+        s = museDataWorkToStreamScore(mdw)
+        self.assertIsNone(s.parts[0].partName)
+        gex = m21ToXml.GeneralObjectExporter(s)
+        self.assertIn(b'<part-list>', gex.parse())
 
 
     # def testGetMetaData(self):
@@ -436,46 +462,45 @@ class Test(unittest.TestCase):
             str(post),
             '<music21.beam.Beams <music21.beam.Beam 1/stop>/<music21.beam.Beam 2/partial/right>>')
 
-
-#         s = corpus.parse('hwv56', '1-18')
-#         self.assertEqual(len(s.parts), 5)
-#         # the fourth part is vocal, and has no beams defined
-#         self.assertEqual(str(s.parts[3].getElementsByClass(
-#             'Measure')[3].notesAndRests[0].beams), '<music21.beam.Beams >')
-#         self.assertEqual(str(s.parts[3].getElementsByClass(
-#             'Measure')[3].notesAndRests[0].lyric), 'sud')
-#
-#         # the bottom part has 8ths beamed two to a bar
-#         self.assertEqual(str(s.parts[4].getElementsByClass(
-#             'Measure')[3].notesAndRests[0].beams),
-#             '<music21.beam.Beams <music21.beam.Beam 1/start>>')
-#         self.assertEqual(str(s.parts[4].getElementsByClass(
-#             'Measure')[3].notesAndRests[1].beams),
-#             '<music21.beam.Beams <music21.beam.Beam 1/continue>>')
-#         self.assertEqual(str(s.parts[4].getElementsByClass(
-#             'Measure')[3].notesAndRests[2].beams),
-#             '<music21.beam.Beams <music21.beam.Beam 1/continue>>')
-#         self.assertEqual(str(s.parts[4].getElementsByClass(
-#             'Measure')[3].notesAndRests[3].beams),
-#             '<music21.beam.Beams <music21.beam.Beam 1/stop>>')
-#
-#         # s.show()
-#         # test that stage1 files continue to have makeBeams called
-#         s = corpus.parse('bwv1080', '16')
-#         # measure two has 9/16 beamed in three beats of 16ths
-#         self.assertEqual(len(s.parts), 2)
-#
-#         # s.parts[0].getElementsByClass(stream.Measure)[1].show()
-#
-#         self.assertEqual(str(s.parts[0].getElementsByClass(
-#             'Measure')[1].notesAndRests[0].beams),
-#             '<music21.beam.Beams <music21.beam.Beam 1/start>/<music21.beam.Beam 2/start>>')
-#         self.assertEqual(str(s.parts[0].getElementsByClass(
-#             'Measure')[1].notesAndRests[1].beams),
-#             '<music21.beam.Beams <music21.beam.Beam 1/continue>/<music21.beam.Beam 2/continue>>')
-#         self.assertEqual(str(s.parts[0].getElementsByClass(
-#             'Measure')[1].notesAndRests[2].beams),
-#             '<music21.beam.Beams <music21.beam.Beam 1/stop>/<music21.beam.Beam 2/stop>>')
+        # s = corpus.parse('hwv56', '1-18')
+        # self.assertEqual(len(s.parts), 5)
+        # # the fourth part is vocal, and has no beams defined
+        # self.assertEqual(str(s.parts[3].getElementsByClass(
+        #     'Measure')[3].notesAndRests[0].beams), '<music21.beam.Beams >')
+        # self.assertEqual(str(s.parts[3].getElementsByClass(
+        #     'Measure')[3].notesAndRests[0].lyric), 'sud')
+        #
+        # # the bottom part has 8ths beamed two to a bar
+        # self.assertEqual(str(s.parts[4].getElementsByClass(
+        #     'Measure')[3].notesAndRests[0].beams),
+        #     '<music21.beam.Beams <music21.beam.Beam 1/start>>')
+        # self.assertEqual(str(s.parts[4].getElementsByClass(
+        #     'Measure')[3].notesAndRests[1].beams),
+        #     '<music21.beam.Beams <music21.beam.Beam 1/continue>>')
+        # self.assertEqual(str(s.parts[4].getElementsByClass(
+        #     'Measure')[3].notesAndRests[2].beams),
+        #     '<music21.beam.Beams <music21.beam.Beam 1/continue>>')
+        # self.assertEqual(str(s.parts[4].getElementsByClass(
+        #     'Measure')[3].notesAndRests[3].beams),
+        #     '<music21.beam.Beams <music21.beam.Beam 1/stop>>')
+        #
+        # # s.show()
+        # # test that stage1 files continue to have makeBeams called
+        # s = corpus.parse('bwv1080', '16')
+        # # measure two has 9/16 beamed in three beats of 16ths
+        # self.assertEqual(len(s.parts), 2)
+        #
+        # # s.parts[0].getElementsByClass(stream.Measure)[1].show()
+        #
+        # self.assertEqual(str(s.parts[0].getElementsByClass(
+        #     'Measure')[1].notesAndRests[0].beams),
+        #     '<music21.beam.Beams <music21.beam.Beam 1/start>/<music21.beam.Beam 2/start>>')
+        # self.assertEqual(str(s.parts[0].getElementsByClass(
+        #     'Measure')[1].notesAndRests[1].beams),
+        #     '<music21.beam.Beams <music21.beam.Beam 1/continue>/<music21.beam.Beam 2/continue>>')
+        # self.assertEqual(str(s.parts[0].getElementsByClass(
+        #     'Measure')[1].notesAndRests[2].beams),
+        #     '<music21.beam.Beams <music21.beam.Beam 1/stop>/<music21.beam.Beam 2/stop>>')
 
 
     def testAccidentals(self):
@@ -524,87 +549,86 @@ class Test(unittest.TestCase):
         # s.show()
 
 
-#     def testMuseDataStage1A(self):
-#         from music21 import corpus
-#         s = corpus.parse('k168', 1)
-#
-#         self.assertEqual(len(s.parts), 4)
-#         self.assertEqual(str(s.parts[0][meter.TimeSignature].first()),
-#                '<music21.meter.TimeSignature 4/4>')
-#
-#         self.assertEqual(
-#            [n.offset for n in s.parts[0].getElementsByClass(stream.Measure)[0].notes],
-#            [0.0, 3.0, 3.5, 3.75])
-#
-#         self.assertEqual([n.nameWithOctave for
-#                n in s.parts[0].getElementsByClass(stream.Measure)[0].notes],
-#                    ['F5', 'F5', 'E5', 'D5'])
-#
-#         self.assertEqual(
-#             [n.offset for n in s.parts[1].getElementsByClass(stream.Measure)[0].notes],
-#             [1.0, 2.0, 3.0])
+    # def testMuseDataStage1A(self):
+    #     from music21 import corpus
+    #     s = corpus.parse('k168', 1)
+    #
+    #     self.assertEqual(len(s.parts), 4)
+    #     self.assertEqual(str(s.parts[0][meter.TimeSignature].first()),
+    #            '<music21.meter.TimeSignature 4/4>')
+    #
+    #     self.assertEqual(
+    #        [n.offset for n in s.parts[0].getElementsByClass(stream.Measure)[0].notes],
+    #        [0.0, 3.0, 3.5, 3.75])
+    #
+    #     self.assertEqual([n.nameWithOctave for
+    #            n in s.parts[0].getElementsByClass(stream.Measure)[0].notes],
+    #                ['F5', 'F5', 'E5', 'D5'])
+    #
+    #     self.assertEqual(
+    #         [n.offset for n in s.parts[1].getElementsByClass(stream.Measure)[0].notes],
+    #         [1.0, 2.0, 3.0])
 
-#     def testMuseDataStage1B(self):
-#         from music21 import corpus
-#         s = corpus.parse('k169', 3)
-#
-#         self.assertEqual(len(s.parts), 4)
-#         self.assertEqual(str(s.parts[0][meter.TimeSignature].first()),
-#             '<music21.meter.TimeSignature 3/4>')
-#
-#         self.assertEqual(
-#             [n.offset for n in s.parts[0].getElementsByClass(stream.Measure)[0].notes],
-#                [0.0, 2.0])
-#
-#         self.assertEqual([n.nameWithOctave for
-#                    n in s.parts[0].getElementsByClass(stream.Measure)[0].notes], ['A4', 'B4'])
-#
-#         self.assertEqual([n.offset
-#                           for n in s.parts[2].getElementsByClass(stream.Measure)[0].notes],
-#            [0.0, 1.0, 2.0])
+    # def testMuseDataStage1B(self):
+    #     from music21 import corpus
+    #     s = corpus.parse('k169', 3)
+    #
+    #     self.assertEqual(len(s.parts), 4)
+    #     self.assertEqual(str(s.parts[0][meter.TimeSignature].first()),
+    #         '<music21.meter.TimeSignature 3/4>')
+    #
+    #     self.assertEqual(
+    #         [n.offset for n in s.parts[0].getElementsByClass(stream.Measure)[0].notes],
+    #            [0.0, 2.0])
+    #
+    #     self.assertEqual([n.nameWithOctave for
+    #                n in s.parts[0].getElementsByClass(stream.Measure)[0].notes], ['A4', 'B4'])
+    #
+    #     self.assertEqual([n.offset
+    #                       for n in s.parts[2].getElementsByClass(stream.Measure)[0].notes],
+    #        [0.0, 1.0, 2.0])
 
 
-#     def testMuseDataImportTempoA(self):
-#         from music21 import corpus
-#         # a small file
-#         s = corpus.parse('movement2-09.md')
-#         self.assertEqual(len(s.parts), 5)
-#         # the tempo is found in the 4th part here
-#         self.assertEqual(str(
-#             s.parts[3][tempo.TempoIndication].first()),
-#             '<music21.tempo.MetronomeMark Largo e piano Quarter=46>')
-#         # s.show()
-#
-#         s = corpus.parse('movement2-07.md')
-#         self.assertEqual(str(
-#             s[tempo.TempoIndication].first()),
-#             '<music21.tempo.MetronomeMark Largo Quarter=46>')
+    # def testMuseDataImportTempoA(self):
+    #     from music21 import corpus
+    #     # a small file
+    #     s = corpus.parse('movement2-09.md')
+    #     self.assertEqual(len(s.parts), 5)
+    #     # the tempo is found in the 4th part here
+    #     self.assertEqual(str(
+    #         s.parts[3][tempo.TempoIndication].first()),
+    #         '<music21.tempo.MetronomeMark Largo e piano Quarter=46>')
+    #     # s.show()
+    #
+    #     s = corpus.parse('movement2-07.md')
+    #     self.assertEqual(str(
+    #         s[tempo.TempoIndication].first()),
+    #         '<music21.tempo.MetronomeMark Largo Quarter=46>')
 
-#     def testMuseDataImportDynamicsA(self):
-#         # note: this is importing a large work, but this seems to presently
-#         # be the only one with dynamics
-#
-#         # TODO: Turn back on when a smaller work is found...
-#         from music21 import corpus
-#         s = corpus.parse('symphony94', 3)
-#         sFlat = s.flatten()
-#         # s.show()
-#         self.assertEqual(len(sFlat.getElementsByClass(dynamics.Dynamic)), 79)
-#
-#
-#     def testMuseDataImportErrorA(self):
-#         from music21 import corpus
-#         # this files was crashing in the handling of an error in beam notation
-#         s = corpus.parse('haydn/opus55no1/movement2.md')
-#         self.assertEqual(len(s[note.Note]), 1735)
-#
-#         # s.show('t')
-#
-#     def testMuseDataImportErrorB(self):
-#         # this file has a malformed END repeated twice
-#         from music21 import corpus
-#         s = corpus.parse('haydn/opus71no1/movement1.zip')
-#         self.assertEqual(len(s[note.Note]), 2792)
+    # def testMuseDataImportDynamicsA(self):
+    #     # note: this is importing a large work, but this seems to presently
+    #     # be the only one with dynamics
+    #
+    #     # TODO: Turn back on when a smaller work is found
+    #     from music21 import corpus
+    #     s = corpus.parse('symphony94', 3)
+    #     sFlat = s.flatten()
+    #     # s.show()
+    #     self.assertEqual(len(sFlat.getElementsByClass(dynamics.Dynamic)), 79)
+
+    # def testMuseDataImportErrorA(self):
+    #     from music21 import corpus
+    #     # this files was crashing in the handling of an error in beam notation
+    #     s = corpus.parse('haydn/opus55no1/movement2.md')
+    #     self.assertEqual(len(s[note.Note]), 1735)
+    #
+    #     # s.show('t')
+
+    # def testMuseDataImportErrorB(self):
+    #     # this file has a malformed END repeated twice
+    #     from music21 import corpus
+    #     s = corpus.parse('haydn/opus71no1/movement1.zip')
+    #     self.assertEqual(len(s[note.Note]), 2792)
 
 # ------------------------------------------------------------------------------
 # define presented order in documentation

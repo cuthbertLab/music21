@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         duration.py
 # Purpose:      music21 classes for representing durations
@@ -6,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2008-2022 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2008-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -47,26 +46,30 @@ Example usage:
 '''
 from __future__ import annotations
 
+from collections.abc import Iterable
 import contextlib
 import copy
 import fractions
 from functools import lru_cache
 import io
-from math import inf, isnan
+from math import inf, isnan, isfinite
 import typing as t
 import unittest
 
-
-from music21 import prebase
-
 from music21 import common
-from music21 import defaults
-from music21 import exceptions21
-from music21 import environment
-
 from music21.common.objects import SlottedObjectMixin
 from music21.common.numberTools import opFrac
-from music21.common.types import OffsetQL, OffsetQLIn
+from music21.common.types import OffsetQL, OffsetQLIn, DocOrder
+from music21 import defaults
+from music21 import environment
+from music21 import exceptions21
+from music21 import prebase
+
+
+if t.TYPE_CHECKING:
+    from music21 import base
+    from music21 import note
+    from music21 import stream
 
 environLocal = environment.Environment('duration')
 
@@ -74,6 +77,8 @@ DENOM_LIMIT = defaults.limitOffsetDenominator
 
 POSSIBLE_DOTS_IN_TUPLETS = (0, 1)
 
+type TupletType = t.Literal['start', 'stop', 'startStop', False, None]
+type TupletShowOptions = t.Literal['number', 'type', 'both', None]
 
 class DurationException(exceptions21.Music21Exception):
     pass
@@ -87,7 +92,7 @@ class TupletException(exceptions21.Music21Exception):
 
 
 # N.B.: MusicXML uses long instead of longa
-typeToDuration: t.Dict[str, float] = {
+typeToDuration: dict[str, float] = {
     'duplex-maxima': 64.0,
     'maxima': 32.0,
     'longa': 16.0,
@@ -107,7 +112,7 @@ typeToDuration: t.Dict[str, float] = {
     'zero': 0.0,
 }
 
-typeFromNumDict: t.Dict[float, str] = {
+typeFromNumDict: dict[float, str] = {
     1.0: 'whole',
     2.0: 'half',
     4.0: 'quarter',
@@ -126,9 +131,9 @@ typeFromNumDict: t.Dict[float, str] = {
     0.125: 'maxima',
     0.0625: 'duplex-maxima',
 }
-typeFromNumDictKeys: t.List[float] = sorted(list(typeFromNumDict.keys()))
+typeFromNumDictKeys: list[float] = sorted(list(typeFromNumDict.keys()))
 
-ordinalTypeFromNum: t.List[str] = [
+ordinalTypeFromNum: list[str] = [
     'duplex-maxima',
     'maxima',
     'longa',
@@ -148,9 +153,9 @@ ordinalTypeFromNum: t.List[str] = [
 ]
 
 
-defaultTupletNumerators: t.Tuple[int, ...] = (3, 5, 7, 11, 13)
+defaultTupletNumerators: tuple[int, ...] = (3, 5, 7, 11, 13)
 
-extendedTupletNumerators: t.Tuple[int, ...] = (
+extendedTupletNumerators: tuple[int, ...] = (
     3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67,
     71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139,
     149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199,
@@ -158,58 +163,8 @@ extendedTupletNumerators: t.Tuple[int, ...] = (
 
 
 class QuarterLengthConversion(t.NamedTuple):
-    components: t.Tuple[DurationTuple]
-    tuplet: t.Optional[Tuplet]
-
-
-def unitSpec(durationObjectOrObjects):
-    '''
-    A simple data representation of most Duration objects. Processes a single
-    Duration or a List of Durations, returning a single or list of unitSpecs.
-
-    A unitSpec is a tuple of qLen, durType, dots, tupleNumerator,
-    tupletDenominator, and tupletType (assuming top and bottom tuplets are the
-    same).
-
-    This function does not deal with nested tuplets, etc.
-
-    >>> aDur = duration.Duration()
-    >>> aDur.quarterLength = 3
-    >>> duration.unitSpec(aDur)
-    (3.0, 'half', 1, None, None, None)
-
-    >>> bDur = duration.Duration()
-    >>> bDur.quarterLength = 1.125
-    >>> duration.unitSpec(bDur)
-    (1.125, 'complex', 0, None, None, None)
-
-    >>> cDur = duration.Duration()
-    >>> cDur.quarterLength = 0.3333333
-    >>> duration.unitSpec(cDur)
-    (Fraction(1, 3), 'eighth', 0, 3, 2, 'eighth')
-
-    >>> duration.unitSpec([aDur, bDur, cDur])
-    [(3.0, 'half', 1, None, None, None),
-     (1.125, 'complex', 0, None, None, None),
-     (Fraction(1, 3), 'eighth', 0, 3, 2, 'eighth')]
-    '''
-    if isinstance(durationObjectOrObjects, list):
-        ret = []
-        for dO in durationObjectOrObjects:
-            ret.append(unitSpec(dO))
-        return ret
-    else:
-        dO = durationObjectOrObjects
-        if (not hasattr(dO, 'tuplets')) or dO.tuplets is None or not dO.tuplets:
-            return (dO.quarterLength, dO.type, dO.dots, None, None, None)
-        else:
-            return (dO.quarterLength,
-                    dO.type,
-                    dO.dots,
-                    dO.tuplets[0].numberNotesActual,
-                    dO.tuplets[0].numberNotesNormal,
-                    dO.tuplets[0].durationNormal.type)
-
+    components: tuple[DurationTuple]
+    tuplet: Tuplet|None
 
 def nextLargerType(durType: str) -> str:
     '''
@@ -255,7 +210,7 @@ def nextSmallerType(durType: str) -> str:
     return ordinalTypeFromNum[thisOrdinal + 1]
 
 
-def quarterLengthToClosestType(qLen: OffsetQLIn):
+def quarterLengthToClosestType(qLen: OffsetQLIn) -> tuple[str, bool]:
     '''
     Returns a two-unit tuple consisting of
 
@@ -271,12 +226,12 @@ def quarterLengthToClosestType(qLen: OffsetQLIn):
     >>> duration.quarterLengthToClosestType(1.8)
     ('quarter', False)
 
-    Some extremely close types will return True for exact conversion...
+    Some extremely close types will return True for exact conversion:
 
     >>> duration.quarterLengthToClosestType(2.0000000000000001)
     ('half', True)
 
-    Very big durations... are fine:
+    Very long durations are fine:
 
     >>> duration.quarterLengthToClosestType(129.99)
     ('duplex-maxima', False)
@@ -293,8 +248,16 @@ def quarterLengthToClosestType(qLen: OffsetQLIn):
     music21.duration.DurationException: Cannot return types smaller than 2048th;
         qLen was: 0.00146484375
     '''
+    def raise_it(qLen_inner):
+        return DurationException('Cannot return types smaller than 2048th; '
+                                 f'qLen was: {qLen}')
+
+    if not qLen:
+        raise raise_it(qLen)
+
+    noteLengthType: OffsetQL
     if isinstance(qLen, fractions.Fraction):
-        noteLengthType = 4 / qLen  # divides right...
+        noteLengthType = 4 / qLen  # divides right
     else:
         noteLengthType = opFrac(4 / qLen)
 
@@ -313,8 +276,7 @@ def quarterLengthToClosestType(qLen: OffsetQLIn):
         if qLen > 128:
             return ('duplex-maxima', False)
 
-        raise DurationException('Cannot return types smaller than 2048th; '
-                                + f'qLen was: {qLen}')
+        raise raise_it(qLen)
 
 
 def convertQuarterLengthToType(qLen: OffsetQLIn) -> str:
@@ -332,6 +294,8 @@ def convertQuarterLengthToType(qLen: OffsetQLIn) -> str:
     Traceback (most recent call last):
     music21.duration.DurationException: cannot convert quarterLength 0.33333 exactly to type
     '''
+    if not qLen:
+        return 'zero'
     durationType, match = quarterLengthToClosestType(qLen)
     if not match:
         raise DurationException(
@@ -340,7 +304,7 @@ def convertQuarterLengthToType(qLen: OffsetQLIn) -> str:
 
 def dottedMatch(qLen: OffsetQLIn,
                 maxDots=4
-                ) -> t.Union[t.Tuple[int, str], t.Tuple[t.Literal[False], t.Literal[False]]]:
+                ) -> tuple[int, str]|tuple[t.Literal[False], t.Literal[False]]:
     '''
     Given a quarterLength, determine if there is a dotted
     (or non-dotted) type that exactly matches. Returns a pair of
@@ -367,7 +331,6 @@ def dottedMatch(qLen: OffsetQLIn,
 
     >>> duration.dottedMatch(0.00001, 2)
     (False, False)
-
     '''
     for dots in range(maxDots + 1):
         # assume qLen has n dots, so find its non-dotted length
@@ -376,20 +339,20 @@ def dottedMatch(qLen: OffsetQLIn,
             durType, match = quarterLengthToClosestType(preDottedLength)
         except DurationException:
             continue
-        if match is True:
+        if match:
             return (dots, durType)
     return (False, False)
 
 
 def quarterLengthToNonPowerOf2Tuplet(
     qLen: OffsetQLIn
-) -> t.Tuple[Tuplet, DurationTuple]:
+) -> tuple[Tuplet, DurationTuple]:
     '''
     Slow, last chance function that returns a tuple of a single tuplet, probably with a non
     power of 2 denominator (such as 7:6) that represents the quarterLength and the
     DurationTuple that should be used to express the note.
 
-    This could be a double-dotted note, but also a tuplet...
+    This could be a double-dotted note, but also a tuplet:
 
     >>> duration.quarterLengthToNonPowerOf2Tuplet(7)
     (<music21.duration.Tuplet 8/7/quarter>, DurationTuple(type='breve', dots=0, quarterLength=8.0))
@@ -400,7 +363,7 @@ def quarterLengthToNonPowerOf2Tuplet(
     >>> duration.quarterLengthToNonPowerOf2Tuplet(7/3)
     (<music21.duration.Tuplet 12/7/16th>, DurationTuple(type='whole', dots=0, quarterLength=4.0))
 
-    And of course...
+    And of course:
 
     >>> duration.quarterLengthToNonPowerOf2Tuplet(1)
     (<music21.duration.Tuplet 1/1/quarter>,
@@ -426,14 +389,15 @@ def quarterLengthToNonPowerOf2Tuplet(
                    numberNotesNormal=qFrac.denominator,
                    durationActual=tupletDuration,
                    durationNormal=tupletDuration,
+                   frozen=True,
                    ), representativeDuration)
 
 
 def quarterLengthToTuplet(
     qLen: OffsetQLIn,
-    maxToReturn=4,
+    maxToReturn: int = 4,
     tupletNumerators=defaultTupletNumerators
-) -> t.List['music21.duration.Tuplet']:
+) -> list[Tuplet]:
     '''
     Returns a list of possible Tuplet objects for a
     given `qLen` (quarterLength). As there may be more than one
@@ -446,7 +410,6 @@ def quarterLengthToTuplet(
     Note that 4:3 tuplets won't be found, but will be found as dotted notes
     by dottedMatch.
 
-
     >>> duration.quarterLengthToTuplet(0.33333333)
     [<music21.duration.Tuplet 3/2/eighth>, <music21.duration.Tuplet 3/1/quarter>]
 
@@ -454,7 +417,6 @@ def quarterLengthToTuplet(
     [<music21.duration.Tuplet 5/4/16th>,
      <music21.duration.Tuplet 5/2/eighth>,
      <music21.duration.Tuplet 5/1/quarter>]
-
 
     By specifying only 1 `maxToReturn`, a single-length list containing the
     Tuplet with the smallest type will be returned.
@@ -488,7 +450,9 @@ def quarterLengthToTuplet(
                         newTuplet = Tuplet(numberNotesActual=i,
                                            numberNotesNormal=m,
                                            durationActual=tupletDuration,
-                                           durationNormal=tupletDuration,)
+                                           durationNormal=tupletDuration,
+                                           frozen=True,
+                                           )
                         post.append(newTuplet)
                         break
             # not looking for these matches will add tuple alternative
@@ -501,12 +465,13 @@ def quarterLengthToTuplet(
     return post
 
 
+@lru_cache(1024)
 def quarterConversion(qLen: OffsetQLIn) -> QuarterLengthConversion:
     '''
     Returns a 2-element namedtuple of (components, tuplet)
 
     Components is a tuple of DurationTuples (normally one) that
-    add up to the qLen when multiplied by...
+    add up to the qLen when multiplied by the tuplet multiplier.
 
     Tuplet is a single :class:`~music21.duration.Tuplet` that adjusts all components.
 
@@ -554,7 +519,6 @@ def quarterConversion(qLen: OffsetQLIn) -> QuarterLengthConversion:
     >>> tup.durationActual
     DurationTuple(type='quarter', dots=0, quarterLength=1.0)
 
-
     A triplet eighth note, where 3 eights are in the place of 2.
     Or, an eighth that is 1/3 of a quarter
     Or, an eighth that is 2/3 of eighth
@@ -574,14 +538,12 @@ def quarterConversion(qLen: OffsetQLIn) -> QuarterLengthConversion:
     QuarterLengthConversion(components=(DurationTuple(type='16th', dots=0, quarterLength=0.25),),
         tuplet=<music21.duration.Tuplet 3/2/16th>)
 
-
     A sixteenth that is 1/5 of a quarter
     Or, a sixteenth that is 4/5ths of a 16th
 
     >>> duration.quarterConversion(1/5)
     QuarterLengthConversion(components=(DurationTuple(type='16th', dots=0, quarterLength=0.25),),
         tuplet=<music21.duration.Tuplet 5/4/16th>)
-
 
     A 16th that is  1/7th of a quarter
     Or, a 16th that is 4/7 of a 16th
@@ -606,14 +568,18 @@ def quarterConversion(qLen: OffsetQLIn) -> QuarterLengthConversion:
                                         DurationTuple(type='eighth', dots=0, quarterLength=0.5)),
                             tuplet=None)
 
-
-    Since tuplets now apply to the entire Duration, expect some odder tuplets for unusual
-    values that should probably be split generally...
+    Since tuplets apply to the entire Duration (since v2), expect some odder tuplets for unusual
+    values that should probably be split generally:
 
     >>> duration.quarterConversion(7/3)
     QuarterLengthConversion(components=(DurationTuple(type='whole', dots=0, quarterLength=4.0),),
         tuplet=<music21.duration.Tuplet 12/7/16th>)
 
+    Note that because this method is cached, the tuplet returned will be reused, so
+    it should generally be copied before assigning.
+
+    >>> duration.quarterConversion(1/3).tuplet is duration.quarterConversion(1/3).tuplet
+    True
 
     This is a very close approximation:
 
@@ -624,7 +590,6 @@ def quarterConversion(qLen: OffsetQLIn) -> QuarterLengthConversion:
     >>> duration.quarterConversion(0.0)
     QuarterLengthConversion(components=(DurationTuple(type='zero', dots=0, quarterLength=0.0),),
         tuplet=None)
-
 
     >>> duration.quarterConversion(99.0)
     QuarterLengthConversion(components=(DurationTuple(type='inexpressible',
@@ -659,9 +624,9 @@ def quarterConversion(qLen: OffsetQLIn) -> QuarterLengthConversion:
         dt = durationTupleFromTypeDots('zero', 0)
         return QuarterLengthConversion((dt,), None)
 
-    # Tuplets...
+    # Tuplets
     qLen = opFrac(qLen)
-    # try match to type, get next lowest for next part...
+    # try match to type, get next lowest for next part
     try:
         closestSmallerType, unused_match = quarterLengthToClosestType(qLen)
         nextLargerType(closestSmallerType)
@@ -713,13 +678,14 @@ def quarterConversion(qLen: OffsetQLIn) -> QuarterLengthConversion:
         return QuarterLengthConversion((DurationTuple(type='inexpressible',
                                                       dots=0,
                                                       quarterLength=qLen),), None)
+    tuplet.frozen = True
     return QuarterLengthConversion((component,), tuplet)
 
 
 def convertTypeToQuarterLength(
     dType: str,
-    dots=0,
-    tuplets: t.Optional[t.List['music21.duration.Tuplet']] = None,
+    dots: int = 0,
+    tuplets: list[Tuplet]|None = None,
     dotGroups=None
 ) -> OffsetQL:
     # noinspection PyShadowingNames
@@ -765,7 +731,7 @@ def convertTypeToQuarterLength(
         raise DurationException(
             f'no such type ({dType}) available for conversion')
 
-    qtrLength = durationFromType
+    qtrLength: OffsetQL = durationFromType
 
     # weird medieval notational device; rarely used.
     if dotGroups is not None and len(dotGroups) > 1:
@@ -817,6 +783,28 @@ def convertTypeToNumber(dType: str) -> float:
 
 # -----------------------------------------------------------------------------------
 class DurationTuple(t.NamedTuple):
+    '''
+    A DurationTuple is the atomic, un-tupleted building block of a
+    :class:`~music21.duration.Duration`. It bundles a note `type`
+    (e.g. ``'quarter'``, ``'eighth'``) with a
+    number of `dots` and the `quarterLength` that those produce:
+
+    >>> dt = duration.DurationTuple('quarter', 1, 1.5)
+    >>> dt.type
+    'quarter'
+    >>> dt.dots
+    1
+    >>> dt.quarterLength
+    1.5
+
+    Most Durations have one DurationTuple stored in `.components`.  Tuplet notes
+    have a DurationTuple and a Tuplet object. A complex Duration (like
+    a quarter tied to a sixteenth) can have two or more DurationTuples.
+
+    A DurationTuple's `quarterLength` is also stored alongside `type` and `dots`
+    for quick computation.  For `inexpressible` DurationTuples, `quarterLength`
+    stores the ground-truth.
+    '''
     type: str
     dots: int
     quarterLength: OffsetQL
@@ -842,19 +830,15 @@ class DurationTuple(t.NamedTuple):
         >>> c.ordinal
         14
         '''
-        ordinalFound = None
-        for i in range(len(ordinalTypeFromNum)):
-            if self.type == ordinalTypeFromNum[i]:
-                ordinalFound = i
-                break
-        if ordinalFound is None:
+        try:
+            return ordinalTypeFromNum.index(self.type)
+        except ValueError:
             raise DurationException(
-                f'Could not determine durationNumber from {ordinalFound}')
-        return ordinalFound
+                f'Could not determine durationNumber from {self.type}')
 
-
-_durationTupleCacheTypeDots: t.Dict[t.Tuple[str, int], DurationTuple] = {}
-_durationTupleCacheQuarterLength: t.Dict[OffsetQL, DurationTuple] = {}
+# Caches for DurationTuple lookups
+_durationTupleCacheTypeDots: dict[tuple[str, int], DurationTuple] = {}
+_durationTupleCacheQuarterLength: dict[OffsetQL, DurationTuple] = {}
 
 
 def durationTupleFromQuarterLength(ql=1.0) -> DurationTuple:
@@ -887,8 +871,7 @@ def durationTupleFromQuarterLength(ql=1.0) -> DurationTuple:
             return DurationTuple('inexpressible', 0, ql)
 
 
-@lru_cache(1024)
-def durationTupleFromTypeDots(durType='quarter', dots=0):
+def durationTupleFromTypeDots(durType: str = 'quarter', dots: int = 0) -> DurationTuple:
     '''
     Returns a DurationTuple (which knows its quarterLength) for
     a given type and dots (no tuplets)
@@ -959,7 +942,7 @@ class Tuplet(prebase.ProtoM21Object):
     If duration values are not provided then `durationActual` and `durationNormal` are
     left as None -- meaning that it is unspecified what the duration that completes the
     tuplet is.  And this tuplet just represents a Ratio.
-    PRIOR TO v.4 `durationActual` and `durationNormal` were assumed to be eighths.
+    PRIOR TO v4 `durationActual` and `durationNormal` were assumed to be eighths.
 
     If only one duration, either `durationActual` or `durationNormal`, is
     provided, both are set to the same value.
@@ -985,7 +968,6 @@ class Tuplet(prebase.ProtoM21Object):
     DurationTuple(type='eighth', dots=0, quarterLength=0.5)
     >>> myTup
     <music21.duration.Tuplet 5/4/eighth>
-
 
     In this case, the tupletMultiplier is a float because it can be expressed
     as a binary number:
@@ -1044,68 +1026,90 @@ class Tuplet(prebase.ProtoM21Object):
     # TODO: use __setattr__ to freeze all properties, and make a metaclass
     # exceptions: tuplet type, tuplet id: things that don't affect length
     '''
-    def __init__(self, *arguments, **keywords):
+    def __init__(
+        self,
+        numberNotesActual: int = 3,
+        numberNotesNormal: int = 2,
+        durationActual: DurationTuple|Duration|str|tuple[str, int]|None = None,
+        durationNormal: DurationTuple|Duration|str|tuple[str, int]|None = None,
+        *,
+        tupletId: int = 0,
+        nestedLevel: int = 1,
+        type: TupletType = None,  # pylint: disable=redefined-builtin
+        bracket: t.Literal[True, False, 'slur'] = True,
+        placement: t.Literal['above', 'below'] = 'above',
+        tupletActualShow: TupletShowOptions = 'number',
+        tupletNormalShow: TupletShowOptions = None,
+        frozen: bool = False,
+        **keywords
+    ):
         self.frozen = False
         # environLocal.printDebug(['creating Tuplet instance'])
 
-        self._durationNormal = None
-        self._durationActual = None
+        self._durationNormal: DurationTuple|None = None
+        self._durationActual: DurationTuple|None = None
 
         # necessary for some complex tuplets, interrupted, for instance
-        if len(arguments) == 3:
-            keywords['numberNotesActual'] = arguments[0]
-            keywords['numberNotesNormal'] = arguments[1]
-            keywords['durationActual'] = arguments[2]
-            keywords['durationNormal'] = arguments[2]
-        elif len(arguments) == 2:
-            keywords['numberNotesActual'] = arguments[0]
-            keywords['numberNotesNormal'] = arguments[1]
-
-        if 'tupletId' in keywords:
-            self.tupletId = keywords['tupletId']
-        else:
-            self.tupletId = 0
-
-        if 'nestedLevel' in keywords:
-            self.nestedLevel = keywords['nestedLevel']
-        else:
-            self.nestedLevel = 1
+        self.tupletId = tupletId
+        self.nestedLevel = nestedLevel
 
         # actual is the count of notes that happen in this space
         # this is not the previous/expected duration of notes that happen
-        if 'numberNotesActual' in keywords:
-            self.numberNotesActual = keywords['numberNotesActual']
-        else:
-            self.numberNotesActual = 3
+        self.numberNotesActual: int = numberNotesActual
+
+        if durationActual is not None and durationNormal is None:
+            durationNormal = durationActual
+        elif durationActual is None and durationNormal is not None:
+            durationActual = durationNormal
 
         # this stores a durationTuple
-        if 'durationActual' in keywords and keywords['durationActual'] is not None:
-            if isinstance(keywords['durationActual'], str):
-                self.durationActual = durationTupleFromTypeDots(keywords['durationActual'], 0)
-            elif common.isIterable(keywords['durationActual']):
-                self.durationActual = durationTupleFromTypeDots(keywords['durationActual'][0],
-                                                                keywords['durationActual'][1])
+        if durationActual is not None:
+            if isinstance(durationActual, str):
+                self.durationActual = durationTupleFromTypeDots(durationActual, 0)
+            elif isinstance(durationActual, tuple):
+                self.durationActual = durationTupleFromTypeDots(durationActual[0],
+                                                                durationActual[1])
             else:
-                self.durationActual = keywords['durationActual']
-        else:
-            self.durationActual = None
+                # type ignore until https://github.com/python/mypy/issues/3004 resolved
+                self.durationActual = durationActual  # type: ignore
+
+        # # crashes mypy-0.982 -- fixed in 0.999 dev.
+        # match durationActual:
+        #     case None:
+        #         pass
+        #     case str(durAct):
+        #         self.durationActual = durationTupleFromTypeDots(durAct, 0)
+        #     case (str(durActType), int(dots)):
+        #         self.durationActual = durationTupleFromTypeDots(durActType, dots)
+        #     case _:
+        #         # type ignore until https://github.com/python/mypy/issues/3004 resolved
+        #         self.durationActual = durationActual  # type: ignore
+
 
         # normal is the space that would normally be occupied by the tuplet span
-        if 'numberNotesNormal' in keywords:
-            self.numberNotesNormal = keywords['numberNotesNormal']
-        else:
-            self.numberNotesNormal = 2
+        self.numberNotesNormal: int = numberNotesNormal
 
-        if 'durationNormal' in keywords and keywords['durationNormal'] is not None:
-            if isinstance(keywords['durationNormal'], str):
-                self.durationNormal = durationTupleFromTypeDots(keywords['durationNormal'], 0)
-            elif common.isIterable(keywords['durationNormal']):
-                self.durationNormal = durationTupleFromTypeDots(keywords['durationNormal'][0],
-                                                                keywords['durationNormal'][1])
+        if durationNormal is not None:
+            if isinstance(durationNormal, str):
+                self.durationNormal = durationTupleFromTypeDots(durationNormal, 0)
+            elif isinstance(durationNormal, tuple):
+                self.durationNormal = durationTupleFromTypeDots(durationNormal[0],
+                                                                durationNormal[1])
             else:
-                self.durationNormal = keywords['durationNormal']
-        else:
-            self.durationNormal = None
+                # type ignore until https://github.com/python/mypy/issues/3004 resolved
+                self.durationNormal = durationNormal  # type: ignore
+
+        # # crashes mypy-0.982 -- fixed in 0.999 dev.
+        # match durationNormal:
+        #     case None:
+        #         pass
+        #     case str(durNor):
+        #         self.durationNormal = durationTupleFromTypeDots(durNor, 0)
+        #     case(str(durNorType), int(dots)):
+        #         self.durationNormal = durationTupleFromTypeDots(durNorType, dots)
+        #     case _:
+        #         # type ignore until https://github.com/python/mypy/issues/3004 resolved
+        #         self.durationNormal = durationNormal  # type: ignore
 
         # Type is 'start', 'stop', 'startStop', False or None: determines whether to start or stop
         # the bracket/group drawing
@@ -1113,12 +1117,18 @@ class Tuplet(prebase.ProtoM21Object):
         # as two notations (start + stop) in musicxml
         # type of None means undetermined,
         # False means definitely neither start nor stop (not yet used)
-        self.type = None
-        self.bracket = True  # True or False or 'slur'
-        self.placement = 'above'  # above or below
-        self.tupletActualShow = 'number'  # could be 'number', 'type', 'both', or None
-        self.tupletNormalShow = None  # for ratios. Options are same as above.
+        self.type: TupletType = type
+        # True or False or 'slur'
+        self.bracket: t.Literal[True, False, 'slur'] = bracket
+        # 'above' or 'below' (TODO: 'by-context')
+        self.placement: t.Literal['above', 'below'] = placement
+        # could be 'number', 'type', 'both', or None
+        self.tupletActualShow: TupletShowOptions = tupletActualShow
+        # for ratios. Options are same as above.
+        self.tupletNormalShow: TupletShowOptions = tupletNormalShow
 
+        # set frozen after all inits are done
+        self.frozen = frozen
         # this attribute is not yet used anywhere
         # self.nestedInside = ''  # could be a tuplet object
 
@@ -1152,21 +1162,22 @@ class Tuplet(prebase.ProtoM21Object):
                 return False
         return True
 
+
     # PRIVATE METHODS #
 
     def _reprInternal(self):
-        base = f'{self.numberNotesActual!r}/{self.numberNotesNormal!r}'
+        base_rep = f'{self.numberNotesActual!r}/{self.numberNotesNormal!r}'
         if self.durationNormal is not None:
-            base += f'/{self.durationNormal.type}'
-        return base
+            base_rep += f'/{self.durationNormal.type}'
+        return base_rep
 
     def _checkFrozen(self):
-        if self.frozen is True:
+        if self.frozen:
             raise TupletException(
                 'A frozen tuplet (or one attached to a duration) has immutable length.')
 
     # PUBLIC METHODS #
-    def augmentOrDiminish(self, amountToScale: t.Union[int, float]):
+    def augmentOrDiminish(self, amountToScale: int|float):
         '''
         Given a number greater than zero,
         multiplies the current quarterLength of the
@@ -1224,13 +1235,13 @@ class Tuplet(prebase.ProtoM21Object):
 
     def setDurationType(
         self,
-        durType: t.Union[str, int, float, fractions.Fraction],
-        dots=0
-    ):
+        durType: str|int|float|fractions.Fraction,
+        dots: int = 0,
+    ) -> None:
         '''
         Set both durationActual and durationNormal from either a string type or
-        a quarterLength.  optional dots can add dots to a string Type (or I suppose
-        a quarterLength...but why?)
+        a quarterLength.  optional dots can add dots to a string type (or I suppose
+        a quarterLength.)
 
         >>> a = duration.Tuplet()
         >>> a.tupletMultiplier()
@@ -1256,17 +1267,17 @@ class Tuplet(prebase.ProtoM21Object):
         >>> a.setDurationType(4.0)
         >>> a.totalTupletLength()
         8.0
-
         '''
         self._checkFrozen()
-        if common.isNum(durType) and not isinstance(durType, str):
+        if not isinstance(durType, str):
             durType = convertQuarterLengthToType(durType)
 
         self.durationActual = durationTupleFromTypeDots(durType, dots)
         self.durationNormal = durationTupleFromTypeDots(durType, dots)
 
-    def setRatio(self, actual, normal):
-        '''Set the ratio of actual divisions to represented in normal divisions.
+    def setRatio(self, actual: int, normal: int) -> None:
+        '''
+        Set the ratio of actual divisions to represented in normal divisions.
         A triplet is 3 actual in the time of 2 normal.
 
         >>> a = duration.Tuplet()
@@ -1295,7 +1306,7 @@ class Tuplet(prebase.ProtoM21Object):
         self.numberNotesActual = actual
         self.numberNotesNormal = normal
 
-    def totalTupletLength(self):
+    def totalTupletLength(self) -> OffsetQL:
         '''
         The total duration in quarter length of the tuplet as defined,
         assuming that enough notes existed to fill all entire tuplet as defined.
@@ -1368,17 +1379,19 @@ class Tuplet(prebase.ProtoM21Object):
 
     # PUBLIC PROPERTIES #
     @property
-    def durationActual(self):
+    def durationActual(self) -> DurationTuple|None:
         '''
         durationActual is a DurationTuple that represents the notes that are
         actually present and counted in a tuplet.  For instance, in a 7
         dotted-eighth in the place of 2 double-dotted quarter notes tuplet,
-        the duration actual would be...
+        the duration actual would be this:
 
         >>> d = duration.Tuplet(7, 2)
+        >>> print(d.durationActual)
+        None
         >>> d.durationActual = duration.Duration('eighth', dots=1)
 
-        Notice that the Duration object gets converted to a DurationTuple
+        Notice that the Duration object gets converted to a DurationTuple.
 
         >>> d.durationActual
         DurationTuple(type='eighth', dots=1, quarterLength=0.75)
@@ -1390,10 +1403,10 @@ class Tuplet(prebase.ProtoM21Object):
         return self._durationActual
 
     @durationActual.setter
-    def durationActual(self, dA: t.Union[DurationTuple, 'Duration']):
+    def durationActual(self, dA: DurationTuple|Duration|str|None):
         self._checkFrozen()
 
-        if isinstance(dA, DurationTuple):
+        if isinstance(dA, DurationTuple) or dA is None:
             self._durationActual = dA
         elif isinstance(dA, Duration):
             if len(dA.components) > 1:
@@ -1404,17 +1417,19 @@ class Tuplet(prebase.ProtoM21Object):
             self._durationActual = durationTupleFromTypeDots(dA, dots=0)
 
     @property
-    def durationNormal(self) -> DurationTuple:
+    def durationNormal(self) -> DurationTuple|None:
         '''
         durationNormal is a DurationTuple that represents the notes that
         would be present in the space normally (if there were no tuplets).  For instance, in a 7
         dotted-eighth in the place of 2 double-dotted quarter notes tuplet,
-        the durationNormal would be...
+        the durationNormal would be:
 
         >>> d = duration.Tuplet(7, 2)
+        >>> print(d.durationNormal)
+        None
         >>> d.durationNormal = duration.Duration('quarter', dots=2)
 
-        Notice that the Duration object gets converted to a DurationTuple
+        Notice that the Duration object gets converted to a DurationTuple:
 
         >>> d.durationNormal
         DurationTuple(type='quarter', dots=2, quarterLength=1.75)
@@ -1426,9 +1441,9 @@ class Tuplet(prebase.ProtoM21Object):
         return self._durationNormal
 
     @durationNormal.setter
-    def durationNormal(self, dN):
+    def durationNormal(self, dN: DurationTuple|Duration|str|None):
         self._checkFrozen()
-        if isinstance(dN, DurationTuple):
+        if isinstance(dN, DurationTuple) or dN is None:
             self._durationNormal = dN
         elif isinstance(dN, Duration):
             if len(dN.components) > 1:
@@ -1564,7 +1579,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
 
     # CLASS VARIABLES #
 
-    isGrace = False
+    isGrace = False  # grace is stored as separate class.
 
     __slots__ = (
         '_linked',
@@ -1577,75 +1592,110 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         '_unlinkedType',
         '_dotGroups',
         'expressionIsInferred',
-        '_client'
+        'client',
     )
 
-    _DOC_ATTR = {'expressionIsInferred':
-                 '''
-                 Boolean indicating whether this duration was created from a
-                 number rather than a type and thus can be reexpressed.
-                 '''}
+    _DOC_ATTR = {
+        'expressionIsInferred': '''
+             Boolean indicating whether this duration was created from a
+             number rather than a type and thus can be changed to another
+             expression.  For instance the duration of 0.5 is generally
+             an eighth note, but in the middle of a triplet group might be
+             better written as a dotted-eighth triplet.  If expressionIsInferred
+             is True then `music21` can change it according to context.  If
+             False, then the type, dots, and tuplets are considered immutable.
+
+             >>> d = duration.Duration(0.5)
+             >>> d.expressionIsInferred
+             True
+
+             >>> d = duration.Duration('eighth')
+             >>> d.expressionIsInferred
+             False
+             ''',
+        'client': '''
+            A duration's "client" is the object that holds this
+            duration as a property.  It is informed whenever the duration changes.
+
+            >>> n = note.Note('C#5', type='whole')
+            >>> d = n.duration
+            >>> d.client is n
+            True
+            ''',
+    }
 
     # INITIALIZER #
 
-    def __init__(self, *arguments, **keywords):
+    def __init__(self,
+                 typeOrDuration: str|OffsetQLIn|DurationTuple|None = None,
+                 /,
+                 *,
+                 type: str|None = None,  # pylint: disable=redefined-builtin
+                 dots: int = 0,
+                 quarterLength: OffsetQLIn|None = None,
+                 durationTuple: DurationTuple|None = None,
+                 components: Iterable[DurationTuple]|None = None,
+                 client: base.Music21Object|None = None,
+                 **keywords):
         # First positional argument is assumed to be type string or a quarterLength.
         # no need for super() on ProtoM21 or SlottedObjectMixin
 
         # store a reference to the object that has this duration object as a property
-        self._client = None
+        # Will assign at end, so as not to informClient during creation.
+        self.client: base.Music21Object|None = None
 
         self._componentsNeedUpdating = False
         self._quarterLengthNeedsUpdating = False
         self._typeNeedsUpdating = False
 
-        self._unlinkedType: t.Optional[str] = None
-        self._dotGroups: t.Tuple[int, ...] = (0,)
-        self._tuplets: t.Tuple['Tuplet', ...] = ()  # an empty tuple
+        self._unlinkedType: str|None = None
+        self._dotGroups: tuple[int, ...] = (0,)
+        self._tuplets: tuple['Tuplet', ...] = ()  # an empty tuple
         self._qtrLength: OffsetQL = 0.0
 
         # DurationTuples go here
-        self._components: t.List[DurationTuple] = []
+        self._components: tuple[DurationTuple, ...] = ()
 
         # defer updating until necessary
         self._quarterLengthNeedsUpdating = False
         self._linked = True
 
         self.expressionIsInferred = False
-        for a in arguments:
-            if common.isNum(a) and 'quarterLength' not in keywords:
-                keywords['quarterLength'] = a
-            elif isinstance(a, str) and 'type' not in keywords:
-                keywords['type'] = a
-            elif isinstance(a, DurationTuple):
-                self.addDurationTuple(a)
+        if typeOrDuration is not None:
+            if isinstance(typeOrDuration, (int, float, fractions.Fraction)
+                          ) and quarterLength is None:
+                quarterLength = typeOrDuration
+            elif isinstance(typeOrDuration, str) and type is None:
+                type = typeOrDuration
+            elif isinstance(typeOrDuration, DurationTuple) and durationTuple is None:
+                durationTuple = typeOrDuration
             else:
-                raise TypeError(f'Cannot parse argument {a}')
+                raise TypeError(
+                    f'Cannot parse argument {typeOrDuration} or conflicts with keywords'
+                )
 
-        if 'durationTuple' in keywords:
-            self.addDurationTuple(keywords['durationTuple'])
+        if durationTuple is not None:
+            self.addDurationTuple(durationTuple, _skipInform=True)
 
-        if 'dots' in keywords and keywords['dots'] is not None:
-            storeDots = int(keywords['dots'])
-        else:
-            storeDots = 0
-
-        if 'components' in keywords:
-            self.components = keywords['components']
+        if components is not None:
+            self.components = t.cast(tuple[DurationTuple, ...], components)
             # this is set in _setComponents
             # self._quarterLengthNeedsUpdating = True
-        if 'type' in keywords:
-            nt = durationTupleFromTypeDots(keywords['type'], storeDots)
-            self.addDurationTuple(nt)
+
+        if type is not None:
+            nt = durationTupleFromTypeDots(type, dots)
+            self.addDurationTuple(nt, _skipInform=True)
         # permit as keyword so can be passed from notes
-        elif 'quarterLength' in keywords:
-            self.quarterLength = keywords['quarterLength']
+        elif quarterLength is not None:
+            self.quarterLength = quarterLength
             self.expressionIsInferred = True
 
-        if 'client' in keywords:
-            self.client = keywords['client']
+        # now assign the client so further changes are informed.
+        self.client = client
+
 
     # SPECIAL METHODS #
+
     def __eq__(self, other):
         '''
         Two durations are the same if their type, dots, tuplets, and
@@ -1659,7 +1709,6 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> aDur != bDur
         True
 
-
         >>> cDur == bDur
         True
 
@@ -1668,16 +1717,26 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> dDur == eDur
         True
 
-        >>> tupDur1 = duration.Duration(2 / 3)
-        >>> tupDur2 = duration.Duration(2 / 3)
+        >>> tupDur1 = duration.Duration(2/3)
+        >>> tupDur2 = duration.Duration(2/3)
         >>> tupDur1 == tupDur2
         True
+
+        A grace duration never equals an ordinary Duration:
 
         >>> graceDur1 = tupDur1.getGraceDuration()
         >>> graceDur1 == tupDur1
         False
+
+        But two grace durations of the same value are equal:
+
         >>> graceDur2 = tupDur2.getGraceDuration()
         >>> graceDur1 == graceDur2
+        True
+
+        A :class:`FrozenDuration` equals a Duration of the same value:
+
+        >>> duration.FrozenDuration('half') == duration.Duration('half')
         True
 
         Link status must be the same:
@@ -1685,9 +1744,53 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> tupDur1.linked = False
         >>> tupDur1 == tupDur2
         False
+
+        If both durations have :attr:`expressionIsInferred` set to True (such as
+        if they were parsed from MIDI), then their expression (type, dots,
+        tuplets, and components) can be freely changed according to context, so
+        only the `quarterLength` needs to match.  Here a plain eighth note is
+        equal to a dotted eighth under a 3:2 triplet, since both span half a
+        quarter length and both are free to be re-expressed:
+
+        >>> plainDur = duration.Duration(0.5)
+        >>> plainDur.type
+        'eighth'
+        >>> altDur = duration.Duration(type='eighth', dots=1)
+        >>> altDur.appendTuplet(duration.Tuplet(3, 2))
+        >>> altDur.quarterLength
+        0.5
+        >>> altDur.expressionIsInferred = True
+        >>> plainDur == altDur
+        True
+
+        But if either duration's expression is *not* inferred, then type, dots,
+        tuplets, and components must all match as before:
+
+        >>> altDur.expressionIsInferred = False
+        >>> plainDur == altDur
+        False
+
+        * Changed in v11:
+
+          - if both durations have `expressionIsInferred` True,
+            only `quarterLength` must match.
+          - equality does not depend on classes being identical, so
+            FrozenDuration('half') equals Duration('half') etc.
         '''
-        if type(other) is not type(self):
+        if not isinstance(other, Duration):
             return False
+        # grace durations only equal other grace durations
+        if self.isGrace != other.isGrace:
+            return False
+
+        if self.linked != other.linked:
+            return False
+
+        # When both expressions are inferred from quarterLength, callers are
+        # free to re-express the type, dots, tuplets, and components, so only
+        # the quarterLength is meaningful for equality.
+        if self.expressionIsInferred and other.expressionIsInferred:
+            return self.quarterLength == other.quarterLength
 
         if self.isComplex != other.isComplex:
             return False
@@ -1705,57 +1808,36 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             return False
         if self.quarterLength != other.quarterLength:
             return False
-        if self.linked != other.linked:
-            return False
 
         return True
 
     def _reprInternal(self):
-        if self.linked is True:
+        if self.linked:
             return str(self.quarterLength)
         else:
             return f'unlinked type:{self.type} quarterLength:{self.quarterLength}'
 
-    # unwrap weakref for pickling
     def __deepcopy__(self, memo):
         '''
-        Do some very fast creations...
+        Don't copy client when creating
         '''
-        if (self._componentsNeedUpdating is False
-                and len(self._components) == 1
+        if self._componentsNeedUpdating:
+            return common.defaultDeepcopy(self, memo, ignoreAttributes={'client'})
+
+        if (len(self._components) == 1
                 and self._dotGroups == (0,)
                 and self._linked is True
-                and not self._tuplets):  # 99% of notes...
+                and not self._tuplets):  # 99% of notes
             # ignore all but components
             return self.__class__(durationTuple=self._components[0])
-        elif (self._componentsNeedUpdating is False
-                and not self._components
-                and self._dotGroups == (0,)
-                and not self._tuplets
-                and self._linked is True):
+        elif (not self._components
+              and self._dotGroups == (0,)
+              and not self._tuplets
+              and self._linked is True):
             # ignore all
             return self.__class__()
         else:
-            return common.defaultDeepcopy(self, memo)
-
-    def __getstate__(self):
-        self._client = common.unwrapWeakref(self._client)
-        return SlottedObjectMixin.__getstate__(self)
-
-    def __setstate__(self, state):
-        SlottedObjectMixin.__setstate__(self, state)
-        self._client = common.wrapWeakref(self._client)
-
-    def _getClient(self):
-        return common.unwrapWeakref(self._client)
-
-    def _setClient(self, newClient):
-        self._client = common.wrapWeakref(newClient)
-
-    client = property(_getClient, _setClient, doc='''
-        A duration's "client" is the object that holds this
-        duration as a property.  It is informed whenever the duration changes.
-    ''')
+            return common.defaultDeepcopy(self, memo, ignoreAttributes={'client'})
 
     # PRIVATE METHODS #
 
@@ -1768,13 +1850,16 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         self._quarterLengthNeedsUpdating = False
         if self.linked and self.expressionIsInferred:
             qlc = quarterConversion(self._qtrLength)
-            self.components = list(qlc.components)
+            self.components = tuple(qlc.components)
             if qlc.tuplet is not None:
-                self.tuplets = (qlc.tuplet,)
+                self.tuplets = (copy.deepcopy(qlc.tuplet),)
+            else:
+                self._tuplets = ()
         self._componentsNeedUpdating = False
 
     # PUBLIC METHODS #
-    def _getLinked(self) -> bool:
+    @property
+    def linked(self) -> bool:
         '''
         Gets or sets the `.linked` property -- if linked (default) then type, dots, tuplets are
         always coherent with quarterLength.  If not, then they are separate.
@@ -1798,22 +1883,24 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         '''
         return self._linked
 
-    def _setLinked(self, value: bool):
+    @linked.setter
+    def linked(self, value: bool):
         if value not in (True, False):
             raise TypeError(f'Linked can only be True or False, not {value}')
         if self._quarterLengthNeedsUpdating:
             self._updateQuarterLength()
-        if value is False and self._linked is True:
+        if value is False and self._linked:
             self._unlinkedType = self.type
-        elif value is True and self._linked is False:
+        elif value is True and not self._linked:
             self._quarterLengthNeedsUpdating = True
             self._componentsNeedUpdating = True
 
         self._linked = value
 
-    linked = property(_getLinked, _setLinked)
-
-    def addDurationTuple(self, dur: t.Union[DurationTuple, 'Duration']):
+    def addDurationTuple(self,
+                         dur: DurationTuple|Duration|str|OffsetQLIn,
+                         *,
+                         _skipInform=False):
         '''
         Add a DurationTuple or a Duration's components to this Duration.
         Does not simplify the Duration.  For instance, adding two
@@ -1834,18 +1921,19 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         if isinstance(dur, DurationTuple):
             if isnan(dur.quarterLength):
                 raise ValueError('Invalid quarterLength for DurationTuple: nan')
-            self._components.append(dur)
+            self._components = self._components + (dur,)
         elif isinstance(dur, Duration):  # it's a Duration object
             for c in dur.components:
-                self._components.append(c)
+                self._components = self._components + (c,)
         else:  # it's a number that may produce more than one component
             for c in Duration(dur).components:
-                self._components.append(c)
+                self._components = self._components + (c,)
 
         if self.linked:
             self._quarterLengthNeedsUpdating = True
 
-        self.informClient()
+        if not _skipInform:
+            self.informClient()
 
     def appendTuplet(self, newTuplet: Tuplet) -> None:
         '''
@@ -1867,7 +1955,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         newTuplet.frozen = True
         self.tuplets = self._tuplets + (newTuplet,)
 
-    def augmentOrDiminish(self, amountToScale, retainComponents=False):
+    def augmentOrDiminish(self, amountToScale: OffsetQLIn, retainComponents=False) -> Duration:
         '''
         Given a number greater than zero, creates a new Duration object
         after
@@ -1875,8 +1963,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         duration by the number and resets the components
         for the duration (by default).
 
-        Returns a new duration that has
-        the new length.
+        Returns a new duration that has the new length.
 
         >>> aDur = duration.Duration()
         >>> aDur.quarterLength = 1.5  # dotted quarter
@@ -1904,7 +1991,6 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> bDur.components
         (DurationTuple(type='half', dots=0, quarterLength=2.0),
          DurationTuple(type='32nd', dots=0, quarterLength=0.125))
-
 
         By default, when augmenting or diminishing, we will delete any
         unusual components or tuplets:
@@ -1956,6 +2042,9 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> fDur.augmentOrDiminish(-1)
         Traceback (most recent call last):
         ValueError: amountToScale must be greater than zero
+
+        Note: for unlinked durations w/ tuplet scaling, amountToScale must already
+        be a Fraction.
         '''
         if not amountToScale > 0:
             raise ValueError('amountToScale must be greater than zero')
@@ -1971,6 +2060,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             self._quarterLengthNeedsUpdating = True
         else:
             post.tuplets = ()
+            # post.quarterLength will run opFrac unless it is unlinked.
             post.quarterLength = self.quarterLength * amountToScale
 
         return post
@@ -1999,18 +2089,17 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         0.0
         '''
         self._dotGroups = (0,)
-        self._components = []
+        self._components = ()
         self._componentsNeedUpdating = False
         self._quarterLengthNeedsUpdating = True
         self.informClient()
 
     def componentIndexAtQtrPosition(self, quarterPosition):
         '''
-        returns the index number of the duration component sounding at
+        Returns the index number of the duration component sounding at
         the given quarter position.
 
         Note that for 0 and the last value, the object is returned.
-
 
         >>> components = []
         >>> components.append(duration.Duration('quarter'))
@@ -2027,7 +2116,6 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         1
         >>> a.componentIndexAtQtrPosition(2.5)
         2
-
 
         this is odd behavior:
 
@@ -2064,23 +2152,20 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             return self.components[-1]
 
         currentPosition = 0.0
-        indexFound = None
-        for i in range(len(self.components)):
-            currentPosition = opFrac(currentPosition + self.components[i].quarterLength)
+        for i, component in enumerate(self.components):
+            currentPosition = opFrac(currentPosition + component.quarterLength)
             if currentPosition > quarterPosition:
-                indexFound = i
-                break
-        if indexFound is None:
-            raise DurationException(
-                'Could not match quarter length within an index.')
-        return indexFound
+                return i
+        raise DurationException(
+            'Could not match quarterLength within an index.')
 
-    def componentStartTime(self, componentIndex):
+    def componentStartTime(self, componentIndex: int) -> float:
         '''
         For a valid component index value, this returns the quarter note offset
         at which that component would start.
 
-        This does not handle fractional arguments.
+        This method does not handle fractional arguments, since components are stored
+        untupleted.
 
         >>> components = []
         >>> qdt = duration.DurationTuple('quarter', 0, 1.0)
@@ -2101,15 +2186,14 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         IndexError: invalid component index value 3 submitted;
                     value must be an integer between 0 and 2
         '''
-        if componentIndex not in range(len(self.components)):
+        if not (0 <= componentIndex < len(self.components)):
             raise IndexError(
                 f'invalid component index value {componentIndex} '
-                + f'submitted; value must be an integer between 0 and {len(self.components) - 1}')
+                f'submitted; value must be an integer between 0 and {len(self.components) - 1}'
+            )
+        components = self.components[:componentIndex]
+        return float(sum([c.quarterLength for c in components]))
 
-        currentPosition = 0.0
-        for i in range(componentIndex):
-            currentPosition += self.components[i].quarterLength
-        return currentPosition
 
     def consolidate(self):
         '''
@@ -2192,7 +2276,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
     def getGraceDuration(
         self,
         appoggiatura=False
-    ) -> t.Union['GraceDuration', 'AppoggiaturaDuration']:
+    ) -> GraceDuration|AppoggiaturaDuration:
         # noinspection PyShadowingNames
         '''
         Return a deepcopy of this Duration as a GraceDuration instance with the same types.
@@ -2223,7 +2307,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
 
         # create grace duration
         gd: GraceDuration
-        if appoggiatura is True:
+        if appoggiatura:
             gd = AppoggiaturaDuration()
         else:
             gd = GraceDuration()
@@ -2254,7 +2338,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         Returns False if there was no need to inform the client (like nothing has changed)
         or if `.client` is None.  Otherwise returns True.
         '''
-        if self._quarterLengthNeedsUpdating is True:
+        if self._quarterLengthNeedsUpdating:
             old_qtrLength = self._qtrLength
             self._updateQuarterLength()
             if self._qtrLength == old_qtrLength:
@@ -2267,29 +2351,30 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         return True
 
     def sliceComponentAtPosition(self, quarterPosition):
+        # noinspection PyShadowingNames
         '''
         Given a quarter position within a component, divide that
         component into two components.
 
-        >>> a = duration.Duration()
-        >>> a.clear()  # need to remove default
+        >>> d = duration.Duration()
+        >>> d.clear()  # need to remove default
         >>> components = []
 
-        >>> a.addDurationTuple(duration.Duration('quarter'))
-        >>> a.addDurationTuple(duration.Duration('quarter'))
-        >>> a.addDurationTuple(duration.Duration('quarter'))
-        >>> a.quarterLength
+        >>> d.addDurationTuple(duration.Duration('quarter'))
+        >>> d.addDurationTuple(duration.Duration('quarter'))
+        >>> d.addDurationTuple(duration.Duration('quarter'))
+        >>> d.quarterLength
         3.0
-        >>> a.sliceComponentAtPosition(0.5)
-        >>> a.quarterLength
+        >>> d.sliceComponentAtPosition(0.5)
+        >>> d.quarterLength
         3.0
-        >>> len(a.components)
+        >>> len(d.components)
         4
-        >>> a.components[0].type
+        >>> d.components[0].type
         'eighth'
-        >>> a.components[1].type
+        >>> d.components[1].type
         'eighth'
-        >>> a.components[2].type
+        >>> d.components[2].type
         'quarter'
         '''
         # this may return a Duration object; we are not sure
@@ -2318,7 +2403,8 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         d1 = durationTupleFromQuarterLength(slicePoint)
         d2 = durationTupleFromQuarterLength(remainder)
 
-        self._components[sliceIndex: (sliceIndex + 1)] = [d1, d2]
+        components = self.components[:sliceIndex] + (d1, d2) + self._components[sliceIndex + 1:]
+        self._components = components
         # lengths should be the same as it was before
         self._updateQuarterLength()
 
@@ -2326,19 +2412,34 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         '''
         Advanced Method:
 
-        returns the current components WITHOUT running the component updater.
+        Returns the current components WITHOUT running the component updater.
 
-        Needed by some internal methods.
+        Needed by some internal methods.  Components are made on the fly.
 
-        >>> d = duration.Duration()
+        >>> d = duration.Duration(1.25)
         >>> d.currentComponents()
-        []
+        ()
+
+        Like in quantum physics, an observation affects the state:
+
+        >>> d.type
+        'complex'
+        >>> d.currentComponents()
+        (DurationTuple(type='quarter', dots=0, quarterLength=1.0),
+         DurationTuple(type='16th', dots=0, quarterLength=0.25))
+
+        Generally, just look at `.components`
+
+        >>> d = duration.Duration(1.25)
+        >>> d.components
+        (DurationTuple(type='quarter', dots=0, quarterLength=1.0),
+         DurationTuple(type='16th', dots=0, quarterLength=0.25))
         '''
         return self._components
 
     def splitDotGroups(self, *, inPlace=False):
         '''
-        splits a dotGroup-duration (of 1 component) into a new duration of two
+        Splits a dotGroup-duration (of 1 component) into a new duration of two
         components.  Returns a new duration
 
         Probably does not handle properly tuplets of dot-groups.
@@ -2425,9 +2526,9 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         '''
         Look to components and determine quarter length.
 
-        Changed in v7. -- made private.  And faster
+        * Changed in v7: made private and faster.
         '''
-        if self.linked is False:
+        if not self.linked:
             return
 
         if self._dotGroups == (0,) and not self.tuplets and len(self.components) == 1:
@@ -2443,7 +2544,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
 
     # PUBLIC PROPERTIES #
     @property
-    def components(self) -> t.Tuple[DurationTuple, ...]:
+    def components(self) -> tuple[DurationTuple, ...]:
         '''
         Returns or sets a tuple of the component DurationTuples of this
         Duration object
@@ -2457,7 +2558,6 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> d = duration.Duration(1/3)
         >>> d.components
         (DurationTuple(type='eighth', dots=0, quarterLength=0.5),)
-
 
         With a complex duration it becomes clearer why multiple components are needed.
         Here is a duration that cannot be expressed as a single note.
@@ -2488,10 +2588,10 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         '''
         if self._componentsNeedUpdating:
             self._updateComponents()
-        return tuple(self._components)
+        return self._components
 
     @components.setter
-    def components(self, value: t.Iterable[DurationTuple]):
+    def components(self, value: Iterable[DurationTuple]):
         # previously, self._componentsNeedUpdating was not set here
         # this needs to be set because if _componentsNeedUpdating is True
         # new components will be derived from quarterLength
@@ -2505,20 +2605,19 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             # must be cleared
 
     @property
-    def dotGroups(self) -> t.Tuple[int, ...]:
+    def dotGroups(self) -> tuple[int, ...]:
         '''
-        Dot groups are medieval dotted-dotted notes (written one above another).
+        Dot groups are a convenience for transcribing medieval music.
+        They represent dotted-dotted notes (written one above another).
         For instance a half note with dotGroups = (1, 1) represents a dotted half note that
         is itself dotted.  Worth 9 eighth notes (dotted-half tied to dotted-quarter).  It
         is not the same as a double-dotted half note, which is only worth 7 eighth notes.
 
-        >>> from music21 import duration
         >>> a = duration.Duration()
         >>> a.type = 'half'
         >>> a.dotGroups
         (0,)
         >>> a.dots = 1
-
 
         >>> a.dotGroups = (1, 1)
         >>> a.quarterLength
@@ -2532,12 +2631,14 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             return self._dotGroups
 
     @dotGroups.setter
-    def dotGroups(self, value: t.Tuple[int, ...]):
+    def dotGroups(self, value: tuple[int, ...]):
         if not isinstance(value, tuple):
             raise TypeError('only tuple dotGroups values can be used with this method.')
-        # removes dots from all components...
-        for i in range(len(self._components)):
-            self._components[i] = durationTupleFromTypeDots(self._components[i].type, 0)
+        # removes dots from all components
+        componentsGenerator = (
+            durationTupleFromTypeDots(component.type, 0) for component in self._components
+        )
+        self._components = tuple(componentsGenerator)
 
         self._dotGroups = value
         self._quarterLengthNeedsUpdating = True
@@ -2600,7 +2701,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> d.quarterLength
         3.998046875
 
-        Infinite dots... (an Easter egg...)
+        Infinite dots gives an Easter egg:
 
         >>> from math import inf
         >>> d.type = 'half'
@@ -2628,16 +2729,18 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         if not common.isNum(value):
             raise TypeError('only numeric dot values can be used with this method.')
 
-        # easter egg...
+        # Easter egg
         if value == inf:
             self.type = nextLargerType(self.type)
             self.dots = 0
             return
 
+        components = list(self._components)
         for i, dt in enumerate(self._components):
-            self._components[i] = durationTupleFromTypeDots(dt.type, value)
+            components[i] = durationTupleFromTypeDots(dt.type, value)
+        self._components = tuple(components)
         self._quarterLengthNeedsUpdating = True
-        if self.linked is True:
+        if self.linked:
             self.expressionIsInferred = False
         self.informClient()
 
@@ -2745,7 +2848,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         '''
         Returns True if this Duration has more than one DurationTuple object on
         the `component` list.  That is to say if it's a single Duration that
-        need multiple tied noteheads to represent.
+        needs multiple tied noteheads to represent.
 
         >>> aDur = duration.Duration()
         >>> aDur.quarterLength = 1.375
@@ -2773,7 +2876,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             return False
 
     @property
-    def ordinal(self) -> t.Union[int, str, None]:
+    def ordinal(self) -> int|str|None:
         '''
         Get the ordinal value of the Duration, where whole is 4,
         half is 5, etc.
@@ -2787,7 +2890,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         8
 
         Complex values have an ordinal of the string 'complex'.  This might
-        change to NaN in v8.
+        change to NaN in a later version.
 
         >>> d.quarterLength = 2.5
         >>> d.ordinal
@@ -2829,28 +2932,9 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             tot += c.quarterLength
         return tot
 
-    def _getQuarterLength(self) -> OffsetQL:
-        if self._quarterLengthNeedsUpdating:
-            self._updateQuarterLength()
-        return self._qtrLength
-
-    def _setQuarterLength(self, value: OffsetQLIn):
-        if self.linked is False:
-            self._qtrLength = value
-        elif (self._qtrLength != value
-                or self._componentsNeedUpdating  # skip a type update for next type check
-                or self.type == 'inexpressible'):
-            value = opFrac(value)
-            if value == 0.0 and self.linked is True:
-                self.clear()
-            self._qtrLength = value
-            self.expressionIsInferred = True
-            self._componentsNeedUpdating = True
-            self._quarterLengthNeedsUpdating = False
-
-            self.informClient()
-
-    quarterLength = property(_getQuarterLength, _setQuarterLength, doc='''
+    @property
+    def quarterLength(self) -> OffsetQL:
+        '''
         Returns the quarter note length or Sets the quarter note length to
         the specified value. May be expressed as a float or Fraction.
 
@@ -2866,39 +2950,68 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         3.5
 
         >>> for thisUnit in a.components:
-        ...    print(duration.unitSpec(thisUnit))
-        (3.5, 'half', 2, None, None, None)
+        ...    print(thisUnit.quarterLength, thisUnit.type, thisUnit.dots)
+        3.5 half 2
 
-        >>> a.quarterLength = 2.5
-        >>> a.quarterLength
+        A duration of 2.5 quarter notes has to be represented as more than one
+        component.
+
+        >>> b = duration.Duration()
+        >>> b.quarterLength = 2.5
+        >>> b.quarterLength
         2.5
 
-        >>> for thisUnit in a.components:
-        ...    print(duration.unitSpec(thisUnit))
-        (2.0, 'half', 0, None, None, None)
-        (0.5, 'eighth', 0, None, None, None)
+        >>> for thisUnit in b.components:
+        ...    print(thisUnit.quarterLength, thisUnit.type, thisUnit.dots)
+        2.0 half 0
+        0.5 eighth 0
 
         Note that integer values of quarter lengths get
         silently converted to floats (internally opFracs):
 
-        >>> b = duration.Duration()
-        >>> b.quarterLength = 5
-        >>> b.quarterLength
+        >>> c = duration.Duration()
+        >>> c.quarterLength = 5
+        >>> c.quarterLength
         5.0
-        >>> b.type  # complex because 5qL cannot be expressed as a single note.
+        >>> c.type  # complex because 5 quarters cannot be expressed as a single note.
         'complex'
 
         Float values will be converted to fractions if they are inexpressible exactly
         as floats:
 
-        >>> b = duration.Duration()
-        >>> b.quarterLength = 1/3
-        >>> b.quarterLength
+        >>> d = duration.Duration()
+        >>> d.quarterLength = 1/3
+        >>> d.quarterLength
         Fraction(1, 3)
-        ''')
+        '''
+        if self._quarterLengthNeedsUpdating:
+            self._updateQuarterLength()
+        return self._qtrLength
+
+    @quarterLength.setter
+    def quarterLength(self, value: OffsetQLIn):
+        if not self.linked:
+            # linked durations get this check for free from opFrac below.
+            if not isfinite(value):
+                raise ValueError(
+                    f'quarterLength must be a finite number, not {value!r}'
+                )
+            self._qtrLength = value
+        elif (self._qtrLength != value
+                or self._componentsNeedUpdating  # skip a type update for next type check
+                or self.type == 'inexpressible'):
+            value = opFrac(value)
+            if value == 0.0 and self.linked:
+                self.clear()
+            self._qtrLength = value
+            self.expressionIsInferred = True
+            self._componentsNeedUpdating = True
+            self._quarterLengthNeedsUpdating = False
+
+            self.informClient()
 
     @property
-    def tuplets(self) -> t.Tuple[Tuplet, ...]:
+    def tuplets(self) -> tuple[Tuplet, ...]:
         '''
         Return a tuple of Tuplet objects.
         Setting tuplets will inform the client (Note) that the duration has changed.
@@ -2908,8 +3021,10 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         return self._tuplets
 
     @tuplets.setter
-    def tuplets(self, tupletTuple: t.Iterable[Tuplet]):
+    def tuplets(self, tupletTuple: Iterable[Tuplet]):
         # environLocal.printDebug(['assigning tuplets in Duration', tupletTuple])
+        if self._componentsNeedUpdating:
+            self._updateComponents()
         self._tuplets = tuple(tupletTuple)
         self._quarterLengthNeedsUpdating = True
         self.informClient()
@@ -2921,7 +3036,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         This method is needed for MusicXML time-modification among other
         places.
 
-        No tuplets...
+        No tuplets:
 
         >>> complexDur = duration.Duration('eighth')
         >>> complexDur.aggregateTupletMultiplier()
@@ -2965,7 +3080,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> a.quarterLength
         0.25
         '''
-        if self.linked is False:
+        if not self.linked:
             if self._unlinkedType is None:  # pragma: no cover
                 raise DurationException(
                     'linked property setter failed to set _unlinkedType, please open a bug report'
@@ -2984,7 +3099,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         if value not in ordinalTypeFromNum and value not in ('inexpressible', 'complex'):
             raise ValueError(f'no such type exists: {value}')
 
-        if self.linked is True:
+        if self.linked:
             nt = durationTupleFromTypeDots(value, self.dots)
             self.components = (nt,)
             self._quarterLengthNeedsUpdating = True
@@ -2994,6 +3109,126 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         else:
             self._unlinkedType = value
 
+
+class FrozenDuration(common.objects.FrozenObject, Duration):
+    '''
+    A FrozenDuration is one that must have all of its arguments specified
+    at the time of construction.  After that, it is immutable, like a Tuple
+    and thus can be shared across different objects (like in MeterTerminals)
+    or used as a hash.
+
+    >>> fd = duration.FrozenDuration(type='half', dots=2)
+    >>> fd.quarterLength
+    3.5
+    >>> fd.dots = 1
+    Traceback (most recent call last):
+    TypeError: This FrozenDuration instance is immutable.
+
+    FrozenDurations can be used as set/dict keys with stability.
+
+    >>> {fd}
+    {<music21.duration.FrozenDuration 3.5>}
+
+    Copying a FrozenDuration returns the original, so it is super fast.
+
+    >>> import copy
+    >>> copy.deepcopy(fd) is fd
+    True
+    '''
+    __slots__ = ()
+
+    def __init__(self, *arguments, **keywords):
+        super().__init__(*arguments, **keywords)
+        self._updateComponents()
+        self._updateQuarterLength()
+
+    def __deepcopy__(self, memo=None):
+        '''
+        Immutable objects return themselves
+        '''
+        return self
+
+    def __copy__(self):
+        '''
+        Immutable objects return themselves
+        '''
+        return self
+
+    def unfreeze(self) -> Duration:
+        '''
+        Return a :class:`Duration` with the same value that can be changed.
+
+        >>> fd = duration.FrozenDuration(type='half', dots=1)
+        >>> d = fd.unfreeze()
+        >>> d
+        <music21.duration.Duration 3.0>
+        >>> type(d) is duration.Duration
+        True
+
+        Changing it leaves the original alone:
+
+        >>> d.dots = 0
+        >>> d.quarterLength
+        2.0
+        >>> fd.dots
+        1
+
+        Tuplets come along too, as copies:
+
+        >>> fd2 = duration.FrozenDuration(2/3)
+        >>> d2 = fd2.unfreeze()
+        >>> d2.tuplets
+        (<music21.duration.Tuplet 3/2/quarter>,)
+        >>> d2.tuplets is fd2.tuplets
+        False
+
+        * New in v11.
+
+        AI-assisted (Claude).
+        '''
+        # Skips __init__, since __setstate__ overwrites everything it sets.  Tuplets
+        # are the only part that can change, so they alone need copying.
+        new = Duration.__new__(Duration)
+        new.__setstate__(self.__getstate__())
+        if self._tuplets:
+            new._tuplets = copy.deepcopy(self._tuplets)
+        new.client = None
+        return new
+
+    def augmentOrDiminish(self, amountToScale: OffsetQLIn, retainComponents=False) -> Duration:
+        '''
+        Like :meth:`Duration.augmentOrDiminish`, but always returns an ordinary
+        Duration, which can be changed.
+
+        >>> fd = duration.FrozenDuration(quarterLength=1.0)
+        >>> d = fd.augmentOrDiminish(0.5)
+        >>> d
+        <music21.duration.Duration 0.5>
+        >>> type(d) is duration.Duration
+        True
+        '''
+        return self.unfreeze().augmentOrDiminish(
+            amountToScale, retainComponents=retainComponents)
+
+    def splitDotGroups(self, *, inPlace=False) -> Duration:
+        '''
+        Like :meth:`Duration.splitDotGroups`, but `inPlace` must be False since a
+        FrozenDuration cannot be changed.
+
+        >>> fd = duration.FrozenDuration(quarterLength=1.0)
+        >>> fd.splitDotGroups()
+        <music21.duration.Duration 1.0>
+
+        >>> fd.splitDotGroups(inPlace=True)
+        Traceback (most recent call last):
+        TypeError: This FrozenDuration instance is immutable.
+        '''
+        if inPlace:
+            raise TypeError(f'This {type(self).__name__} instance is immutable.')
+        # unfreeze() already made the copy, so split it in place -- no second copy.
+        thawed = self.unfreeze()
+        thawed.splitDotGroups(inPlace=True)
+        return thawed
 
 class GraceDuration(Duration):
     '''
@@ -3038,7 +3273,7 @@ class GraceDuration(Duration):
     # CLASS VARIABLES #
 
     # TODO: What does 'amount of time' mean here?
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'stealTimePrevious': '''
                 Float number from 0.0 to 1.0, or None (default) for the proportion
                 of the previous duration to steal from the previous note.''',
@@ -3057,8 +3292,10 @@ class GraceDuration(Duration):
     )
     # INITIALIZER #
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    def __init__(self,
+                 typeOrDuration: str|OffsetQLIn|DurationTuple|None = None,
+                 **keywords):
+        super().__init__(typeOrDuration, **keywords)
         # update components to derive types; this sets ql, but this
         # will later be removed
         if self._componentsNeedUpdating:
@@ -3068,7 +3305,7 @@ class GraceDuration(Duration):
         newComponents = []
         for c in self.components:
             newComponents.append(DurationTuple(c.type, c.dots, 0.0))
-        self.components = newComponents  # set new components
+        self.components = tuple(newComponents)  # set new components
 
         # make time is encoded in musicxml as divisions; here it can
         # be encoded as a duration; but should it be the duration suggested by the grace?
@@ -3076,8 +3313,8 @@ class GraceDuration(Duration):
         self._slash = None
         self.slash = True  # can be True, False, or None; make None go to True?
         # values are unit interval percentages
-        self.stealTimePrevious: t.Union[float, None] = None
-        self.stealTimeFollowing: t.Union[float, None] = None
+        self.stealTimePrevious: float|None = None
+        self.stealTimeFollowing: float|None = None
 
 
     # PUBLIC PROPERTIES #
@@ -3114,7 +3351,7 @@ class GraceDuration(Duration):
 
 class AppoggiaturaDuration(GraceDuration):
     '''
-    Renamed in v.6 to correct spelling.
+    Renamed in v6 to correct spelling.
     '''
     # CLASS VARIABLES #
 
@@ -3122,8 +3359,10 @@ class AppoggiaturaDuration(GraceDuration):
 
     # INITIALIZER #
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    def __init__(self,
+                 typeOrDuration: str|OffsetQLIn|DurationTuple|None = None,
+                 **keywords):
+        super().__init__(typeOrDuration, **keywords)
         self.slash = False  # can be True, False, or None; make None go to True?
         self.makeTime = True
 
@@ -3140,34 +3379,23 @@ class TupletFixer:
     brackets and time modification values of the tuplet so that they
     reflect proper beaming, etc.  It does not alter the quarterLength
     of any notes.
+
+    See :meth:`~music21.duration.TupletFixer.findTupletGroups` and
+    :meth:`~music21.duration.TupletFixer.fixBrokenTupletDuration` for
+    demonstrations.
     '''
+    def __init__(self, streamIn: stream.Stream|None = None):
+        self.streamIn: stream.Stream|None = streamIn
+        self.allTupletGroups: list[list[note.GeneralNote]] = []
 
-    def __init__(self, streamIn=None):
-        self.streamIn = streamIn
-
-        self.allTupletGroups = None
-        self.currentTupletNotes = None
-        self.currentTupletDefinition = None
-        self.totalTupletDuration = None
-        self.currentTupletDuration = None
-
-        self._resetValues()
-
-    def setStream(self, streamIn):
+    def setStream(self, streamIn: stream.Stream) -> None:
         '''
         Define a stream to work on and reset all temporary variables.
         '''
         self.streamIn = streamIn
-        self._resetValues()
-
-    def _resetValues(self):
         self.allTupletGroups = []
-        self.currentTupletNotes = []
-        self.currentTupletDefinition = None
-        self.totalTupletDuration = None
-        self.currentTupletDuration = None
 
-    def findTupletGroups(self, incorporateGroupings=False):
+    def findTupletGroups(self, incorporateGroupings: bool = False) -> list[list[note.GeneralNote]]:
         # noinspection PyShadowingNames
         '''
         Finds all tuplets in the stream and puts them into groups.
@@ -3218,35 +3446,40 @@ class TupletFixer:
         >>> len(tupletGroups[0])
         9
         '''
+        if self.streamIn is None:
+            raise ValueError('Call setStream(Stream) before running.')
+
         self.allTupletGroups = []
-        currentTupletGroup = []
+        currentTupletGroup: list[note.GeneralNote] = []
         tupletActive = False
         for n in self.streamIn.notesAndRests:
             if not n.duration.tuplets:  # most common case first
-                if tupletActive is True:
+                if tupletActive:
                     self.allTupletGroups.append(currentTupletGroup)
                     currentTupletGroup = []
                     tupletActive = False
                 continue
-            else:
-                if tupletActive is False:
-                    tupletActive = True
-                currentTupletGroup.append(n)
-                if incorporateGroupings and n.duration.tuplets[0].type == 'stop':
-                    self.allTupletGroups.append(currentTupletGroup)
-                    currentTupletGroup = []
-                    tupletActive = False
+            if not tupletActive:
+                tupletActive = True
+            currentTupletGroup.append(n)
+            if incorporateGroupings and n.duration.tuplets[0].type == 'stop':
+                self.allTupletGroups.append(currentTupletGroup)
+                currentTupletGroup = []
+                tupletActive = False
         if tupletActive:
             self.allTupletGroups.append(currentTupletGroup)
 
         return self.allTupletGroups
 
-    def fixBrokenTupletDuration(self, tupletGroup):
+    def fixBrokenTupletDuration(self, tupletGroup: list[note.GeneralNote]) -> None:
+        # noinspection PyShadowingNames
         r'''
-        tries to fix cases like triplet quarter followed by triplet
+        Tries to fix cases like triplet quarter followed by triplet
         eighth to be a coherent tuplet.
 
-        requires a tuplet group from findTupletGroups() or TupletFixer.allTupletGroups
+        Requires a tuplet group from `findTupletGroups()` or TupletFixer.allTupletGroups.
+        Note: this works on a single tupletGroup while `findTupletGroups()`
+        returns a list of groups.
 
         >>> s = stream.Stream()
 
@@ -3261,16 +3494,38 @@ class TupletFixer:
         Fraction(1, 3)
         >>> s.append(n2)
 
+        Here are the current tuplets for the two notes:
+
         >>> n1.duration.tuplets[0]
         <music21.duration.Tuplet 3/2/quarter>
         >>> n2.duration.tuplets[0]
         <music21.duration.Tuplet 3/2/eighth>
 
-        >>> tf = duration.TupletFixer(s)  # no need to flatten this stream
+        Notice how the first note is waiting for 3 triplet quarters to
+        complete itself.  But it could be 2/3 of a quarter note divided into
+        eighth note triplets.  TupletFixer will work on this.
+
+        It takes in a flattened stream, like this one:
+
+        >>> tf = duration.TupletFixer(s)
+
+        Find the tuplet groups.  Returning a list of one group, which has
+        two notes in it:
+
         >>> tupletGroups = tf.findTupletGroups()
         >>> tupletGroups
         [[<music21.note.Note C>, <music21.note.Note D>]]
-        >>> tf.fixBrokenTupletDuration(tupletGroups[0])
+
+        Now fix that single group:
+
+        >>> tg0 = tupletGroups[0]
+        >>> [n.duration.tuplets[0].type for n in tg0]
+        [None, None]
+
+        >>> tf.fixBrokenTupletDuration(tg0)
+
+        Now the first quarter-note triplet knows that its group
+        will be complete after the next note:
 
         >>> n1.duration.tuplets[0]
         <music21.duration.Tuplet 3/2/eighth>
@@ -3279,93 +3534,227 @@ class TupletFixer:
         >>> n2.duration.tuplets[0]
         <music21.duration.Tuplet 3/2/eighth>
 
+        Note that the tuplet type is not affected by this call:
+
+        >>> [n.duration.tuplets[0].type for n in tg0]
+        [None, None]
+
+        To do that, call :func:`~music21.stream.makeNotation.makeTupletBrackets`
+        on the flattened stream:
+
+        >>> stream.makeNotation.makeTupletBrackets(s, inPlace=True)
+        >>> [n.duration.tuplets[0].type for n in tg0]
+        ['start', 'stop']
+
         More complex example, from a piece by Josquin:
 
         >>> humdrumExcerpt = '**kern *M3/1 3.c 6d 3e 3f 3d 3%2g 3e 3f#'
         >>> humdrumLines = '\n'.join(humdrumExcerpt.split())
+
+        There is a side format of humdrum that the Josquin Research Project uses
+        for long notes like the 3%2.
+
+        >>> saved_JRP_flavor = humdrum.spineParser.flavors['JRP']  #_DOCS_HIDE
         >>> humdrum.spineParser.flavors['JRP'] = True
+
+        Since Humdrum parsing is going to apply TupletFixer, we will temporarily
+        disable it:
+
+        >>> saved_fixed_broken = duration.TupletFixer.fixBrokenTupletDuration
+        >>> duration.TupletFixer.fixBrokenTupletDuration = lambda x,y: None
+
         >>> s = converter.parse(humdrumLines, format='humdrum')
 
         >>> m1 = s.parts.first().measure(1)
+        >>> m1.show('text', addEndTimes=True)
+        {0.0 - 0.0} <music21.meter.TimeSignature 3/1>
+        {0.0 - 2.0} <music21.note.Note C>
+        {2.0 - 2.6667} <music21.note.Note D>
+        {2.6667 - 4.0} <music21.note.Note E>
+        {4.0 - 5.3333} <music21.note.Note F>
+        {5.3333 - 6.6667} <music21.note.Note D>
+        {6.6667 - 9.3333} <music21.note.Note G>
+        {9.3333 - 10.6667} <music21.note.Note E>
+        {10.6667 - 12.0} <music21.note.Note F#>
+
+        >>> duration.TupletFixer.fixBrokenTupletDuration = saved_fixed_broken
+        >>> humdrum.spineParser.flavors['JRP'] = saved_JRP_flavor  #_DOCS_HIDE
         >>> tf = duration.TupletFixer(m1)
         >>> tupletGroups = tf.findTupletGroups(incorporateGroupings=True)
-        >>> tf.fixBrokenTupletDuration(tupletGroups[-1])
+        >>> tupletGroups
+        [[<music21.note.Note C>, <music21.note.Note D>, <music21.note.Note E>],
+         [<music21.note.Note F>, <music21.note.Note D>, <music21.note.Note G>,
+          <music21.note.Note E>, <music21.note.Note F#>]]
+
+        There's a problem with the last group: it contains 5 notes and the
+        third note is twice as long as the others, so none of them form a coherent
+        triplet.
+
+        >>> [n.duration.tuplets[0] for n in tupletGroups[1]]
+        [<music21.duration.Tuplet 3/2/half>, <music21.duration.Tuplet 3/2/half>,
+         <music21.duration.Tuplet 3/2/whole>,
+         <music21.duration.Tuplet 3/2/half>, <music21.duration.Tuplet 3/2/half>]
+        >>> [n.duration.tuplets[0].type for n in tupletGroups[1]]
+        ['start', None, None, None, 'stop']
+
+        Fix the last broken tuplet group.
+
+        >>> tf.fixBrokenTupletDuration(tupletGroups[1])
+        >>> [n.duration.tuplets[0] for n in tupletGroups[1]]
+        [<music21.duration.Tuplet 3/2/whole>, <music21.duration.Tuplet 3/2/whole>,
+         <music21.duration.Tuplet 3/2/whole>,
+         <music21.duration.Tuplet 3/2/whole>, <music21.duration.Tuplet 3/2/whole>]
+
+        Note that the changes appear in the notes in the Stream as well.
+
         >>> m1.last().duration.tuplets[0]
         <music21.duration.Tuplet 3/2/whole>
-        >>> m1.last().duration.quarterLength
-        Fraction(4, 3)
+
+        Again, TupletFixer is automatically called when parsing from Humdrum.
+        (MusicXML specifies its tuplet groups explicitly.) But you may need it
+        when building up a stream from scratch in your own projects.
         '''
+        SMALL_SENTINEL = 1000
+        LARGE_SENTINEL = -1
+
         if not tupletGroup:
             return
         firstTup = tupletGroup[0].duration.tuplets[0]
         totalTupletDuration = opFrac(firstTup.totalTupletLength())
-        currentTupletDuration = 0.0
-        smallestTupletTypeOrdinal = None
-        largestTupletTypeOrdinal = None
+        currentTupletDuration: OffsetQL = 0.0
+        smallestTupletTypeOrdinal: int = SMALL_SENTINEL
+        largestTupletTypeOrdinal: int = LARGE_SENTINEL
 
         for n in tupletGroup:
             currentTupletDuration = opFrac(currentTupletDuration + n.duration.quarterLength)
             thisTup = n.duration.tuplets[0]
-            thisTupType = thisTup.durationActual.type
+            tupDurationActual = thisTup.durationActual
+            if t.TYPE_CHECKING:
+                assert tupDurationActual is not None
+
+            thisTupType = tupDurationActual.type
             thisTupTypeOrdinal = ordinalTypeFromNum.index(thisTupType)
 
-            if smallestTupletTypeOrdinal is None:
+            if smallestTupletTypeOrdinal == SMALL_SENTINEL:
                 smallestTupletTypeOrdinal = thisTupTypeOrdinal
             elif thisTupTypeOrdinal > smallestTupletTypeOrdinal:
                 smallestTupletTypeOrdinal = thisTupTypeOrdinal
 
-            if largestTupletTypeOrdinal is None:
+            if largestTupletTypeOrdinal == LARGE_SENTINEL:
                 largestTupletTypeOrdinal = thisTupTypeOrdinal
             elif thisTupTypeOrdinal < largestTupletTypeOrdinal:
                 largestTupletTypeOrdinal = thisTupTypeOrdinal
 
         if currentTupletDuration == totalTupletDuration:
             return
+
+        excessRatio = opFrac(currentTupletDuration / totalTupletDuration)
+        inverseExcessRatio = opFrac(1 / excessRatio)
+
+        if excessRatio == int(excessRatio):  # divide tuplets into smaller
+            largestTupletType = ordinalTypeFromNum[largestTupletTypeOrdinal]
+
+            for n in tupletGroup:
+                normalDots = 0
+                n.duration.tuplets[0].frozen = False  # bad
+                if n.duration.tuplets[0].durationNormal is not None:
+                    normalDots = n.duration.tuplets[0].durationNormal.dots
+                n.duration.tuplets[0].durationNormal = durationTupleFromTypeDots(
+                    largestTupletType, normalDots)
+                actualDots = 0
+                if n.duration.tuplets[0].durationActual is not None:
+                    actualDots = n.duration.tuplets[0].durationActual.dots
+                n.duration.tuplets[0].durationActual = durationTupleFromTypeDots(
+                    largestTupletType, actualDots)
+                n.duration.tuplets[0].frozen = True
+                n.duration.informClient()
+
+        elif inverseExcessRatio == int(inverseExcessRatio):  # redefine tuplets by GCD
+            smallestTupletType = ordinalTypeFromNum[smallestTupletTypeOrdinal]
+            for n in tupletGroup:
+                normalDots = 0
+                n.duration.tuplets[0].frozen = False  # bad
+                if n.duration.tuplets[0].durationNormal is not None:
+                    normalDots = n.duration.tuplets[0].durationNormal.dots
+                # TODO: this should be frozen!
+                durTuple = durationTupleFromTypeDots(smallestTupletType, normalDots)
+                n.duration.tuplets[0].durationNormal = durTuple
+
+                actualDots = 0
+                if n.duration.tuplets[0].durationActual is not None:
+                    actualDots = n.duration.tuplets[0].durationActual.dots
+                durTuple = durationTupleFromTypeDots(smallestTupletType,
+                                                     actualDots)
+                n.duration.tuplets[0].durationActual = durTuple
+                n.duration.tuplets[0].frozen = True
+                n.duration.informClient()
+        # else: pass
+
+
+class TupletSearchState:  # pylint: disable=W0201
+    '''
+    Private helper for makeNotation.consolidateCompletedTuplets().
+    '''
+    def __init__(self, onlyIfTied=True) -> None:
+        self.onlyIfTied: bool = onlyIfTied
+        self.reset()
+
+    def reset(self) -> None:
+        self.to_consolidate: list[note.GeneralNote | None] = []
+        self.partial_tuplet_sum: OffsetQL = 0.0
+        self.last_tuplet: Tuplet|None = None
+        self.completion_target: OffsetQL|None = None
+
+    def advance_tuplet_sum(self, gn: note.GeneralNote) -> None:
+        self.partial_tuplet_sum = opFrac(self.partial_tuplet_sum + gn.quarterLength)
+
+    def append(self, gn: note.GeneralNote) -> None:
+        if self.to_consolidate:
+            self.to_consolidate.append(gn)
         else:
-            excessRatio = opFrac(currentTupletDuration / totalTupletDuration)
-            inverseExcessRatio = opFrac(1 / excessRatio)
+            self.partial_tuplet_sum = gn.quarterLength
+            if not gn.duration.tuplets:
+                raise ValueError
+            self.last_tuplet = gn.duration.tuplets[0]
+            if t.TYPE_CHECKING:
+                assert self.last_tuplet is not None
+            self.completion_target = self.last_tuplet.totalTupletLength()
+            self.to_consolidate.append(gn)
 
-            if excessRatio == int(excessRatio):  # divide tuplets into smaller
-                largestTupletType = ordinalTypeFromNum[largestTupletTypeOrdinal]
+    def mark_no_consolidation(self) -> None:
+        self.to_consolidate.append(None)
 
-                for n in tupletGroup:
-                    normalDots = 0
-                    n.duration.tuplets[0].frozen = False  # bad
-                    if n.duration.tuplets[0].durationNormal is not None:
-                        normalDots = n.duration.tuplets[0].durationNormal.dots
-                    n.duration.tuplets[0].durationNormal = durationTupleFromTypeDots(
-                        largestTupletType, normalDots)
-                    actualDots = 0
-                    if n.duration.tuplets[0].durationActual is not None:
-                        actualDots = n.duration.tuplets[0].durationActual.dots
-                    n.duration.tuplets[0].durationActual = durationTupleFromTypeDots(
-                        largestTupletType, actualDots)
-                    n.duration.tuplets[0].frozen = True
-                    n.duration.informClient()
+    def get_consolidatable_notes(self) -> list[note.GeneralNote]:
+        if not all(self.is_reexpressible(gn) for gn in self.to_consolidate):
+            return []
+        return t.cast(list['note.GeneralNote'], self.to_consolidate)
 
-            elif inverseExcessRatio == int(inverseExcessRatio):  # redefine tuplets by GCD
-                smallestTupletType = ordinalTypeFromNum[smallestTupletTypeOrdinal]
-                for n in tupletGroup:
-                    normalDots = 0
-                    n.duration.tuplets[0].frozen = False  # bad
-                    if n.duration.tuplets[0].durationNormal is not None:
-                        normalDots = n.duration.tuplets[0].durationNormal.dots
-                    # TODO: this should be frozen!
-                    durTuple = durationTupleFromTypeDots(smallestTupletType, normalDots)
-                    n.duration.tuplets[0].durationNormal = durTuple
+    def is_reexpressible(self, gn: note.GeneralNote | None) -> bool:
+        return (
+            gn is not None
+            and gn.duration.expressionIsInferred
+            and len(gn.duration.tuplets) < 2
+            and (gn.isRest or gn.tie is not None or not self.onlyIfTied)
+        )
 
-                    actualDots = 0
-                    if n.duration.tuplets[0].durationActual is not None:
-                        actualDots = n.duration.tuplets[0].durationActual.dots
-                    durTuple = durationTupleFromTypeDots(smallestTupletType,
-                                                         actualDots)
-                    n.duration.tuplets[0].durationActual = durTuple
-                    n.duration.tuplets[0].frozen = True
-                    n.duration.informClient()
+    def should_be_tested(self, gn: note.GeneralNote) -> bool:
+        if not self.to_consolidate:
+            return True
+        prev_gn = gn.previous('GeneralNote', activeSiteOnly=True)
+        return (
+            (
+                # rests_match?
+                (gn.isRest and prev_gn.isRest)
+                # notes match?
+                or (not gn.isRest and not prev_gn.isRest and gn.pitches == prev_gn.pitches)
+            )
+            # And no gaps.
+            and opFrac(prev_gn.offset + prev_gn.quarterLength) == gn.offset
+            # And tuplet matches.
+            and len(gn.duration.tuplets) == 1
+            and gn.duration.tuplets[0] == self.last_tuplet
+        )
 
-            else:
-                pass
-                # print('Crazy!', currentTupletDuration, totalTupletDuration, excess)
 
 # -------------------------------------------------------------------------------
 
@@ -3405,26 +3794,48 @@ class TestExternal(unittest.TestCase):
 class Test(unittest.TestCase):
 
     def testCopyAndDeepcopy(self):
-        '''Test copying all objects defined in this module
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
+
+    def testFrozenDurationEquality(self):
+        # A FrozenDuration equals the Duration it represents, in either order.
+        d = Duration(2.0)
+        fd = FrozenDuration(quarterLength=2.0)
+        self.assertEqual(d, fd)
+        self.assertEqual(fd, d)
+        self.assertFalse(d != fd)
+        self.assertFalse(fd != d)
+
+        # Equal however they were made, though their internal flags differ.
+        self.assertEqual(Duration(type='half'), fd)
+        self.assertEqual(fd, Duration(type='half'))
+
+        # Same value frozen-vs-frozen is equal; a different value is not.
+        self.assertEqual(FrozenDuration(quarterLength=2.0), fd)
+        self.assertNotEqual(fd, Duration(1.0))
+        self.assertNotEqual(Duration(1.0), fd)
+
+        # A grace duration never equals an ordinary one, in either order.
+        grace = d.getGraceDuration()
+        self.assertNotEqual(grace, d)
+        self.assertNotEqual(d, grace)
+
+    def testAugmentOrDiminishUnbuiltTuplet(self):
         '''
-        import sys
-        import types
-        for part in sys.modules[self.__module__].__dict__:
-            match = False
-            for skip in ['_', '__', 'Test', 'Exception']:
-                if part.startswith(skip) or part.endswith(skip):
-                    match = True
-            if match:
-                continue
-            name = getattr(sys.modules[self.__module__], part)
-            # noinspection PyTypeChecker
-            if callable(name) and not isinstance(name, types.FunctionType):
-                try:  # see if obj can be made w/ args
-                    obj = name()
-                except TypeError:
-                    continue
-                copy.copy(obj)
-                copy.deepcopy(obj)
+        A duration made from a quarter length has not yet worked out its
+        tuplet; scaling it must not bring the old tuplet back.
+        '''
+        d = Duration(fractions.Fraction(1, 24))
+        scaled = d.augmentOrDiminish(1.5)
+        self.assertEqual(scaled.tuplets, ())
+        self.assertEqual(scaled.quarterLength, 0.0625)
+        self.assertEqual(scaled.type, '64th')
+
+        d = Duration(fractions.Fraction(1, 24))
+        self.assertEqual(len(d.tuplets), 1)
+        scaled = d.augmentOrDiminish(1.5)
+        self.assertEqual(scaled.tuplets, ())
+        self.assertEqual(scaled.quarterLength, 0.0625)
 
     def testTuple(self):
         # create a tuplet with 5 dotted eighths in the place of 3 double-dotted
@@ -3461,12 +3872,12 @@ class Test(unittest.TestCase):
         self.assertEqual(tup2.tupletMultiplier(), fractions.Fraction(2, 3))
 
         dur3.tuplets = (tup1, tup2)
-        self.assertEqual(dur3.quarterLength, opFrac(7 / 10))
+        self.assertEqual(dur3.quarterLength, opFrac(7/10))
 
         myTuplet = Tuplet()
-        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2 / 3))
+        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2/3))
         myTuplet.tupletActual = [5, durationTupleFromTypeDots('eighth', 0)]
-        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2 / 5))
+        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2/5))
 
     def testTupletTypeComplete(self):
         '''
@@ -3595,7 +4006,7 @@ class Test(unittest.TestCase):
         # test halfs and doubles
 
         for ql, half, double in [(2, 1, 4), (0.5, 0.25, 1), (1.5, 0.75, 3),
-                                 (2 / 3, 1 / 3, 4 / 3)]:
+                                 (2/3, 1/3, 4/3)]:
 
             d = Duration()
             d.quarterLength = ql
@@ -3611,50 +4022,48 @@ class Test(unittest.TestCase):
         a.type = 'eighth'
         tup1 = Tuplet(3, 2, 'eighth')
         a.appendTuplet(tup1)
-        self.assertEqual(a.quarterLength, opFrac(1 / 3))
-        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2 / 3))
+        self.assertEqual(a.quarterLength, opFrac(1/3))
+        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2/3))
         self.assertEqual(repr(a.tuplets[0].durationNormal),
                          "DurationTuple(type='eighth', dots=0, quarterLength=0.5)")
 
         b = a.augmentOrDiminish(2)
-        self.assertEqual(b.quarterLength, opFrac(2 / 3))
-        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(b.quarterLength, opFrac(2/3))
+        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(b.tuplets[0].durationNormal),
                          "DurationTuple(type='quarter', dots=0, quarterLength=1.0)")
 
         c = b.augmentOrDiminish(0.25)
-        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(c.tuplets[0].durationNormal),
                          "DurationTuple(type='16th', dots=0, quarterLength=0.25)")
 
         # testing tuplets on Durations
         a = Duration()
-        a.quarterLength = 1 / 3
-        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        a.quarterLength = 1/3
+        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(a.tuplets[0].durationNormal),
                          "DurationTuple(type='eighth', dots=0, quarterLength=0.5)")
 
         b = a.augmentOrDiminish(2)
-        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(b.tuplets[0].durationNormal),
                          "DurationTuple(type='quarter', dots=0, quarterLength=1.0)")
 
         c = b.augmentOrDiminish(0.25)
-        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(c.tuplets[0].durationNormal),
                          "DurationTuple(type='16th', dots=0, quarterLength=0.25)")
 
     def testUnlinkedTypeA(self):
-        from music21 import duration
-
-        du = duration.Duration()
+        du = Duration()
         du.linked = False
         du.quarterLength = 5.0
         du.type = 'quarter'
         self.assertEqual(du.quarterLength, 5.0)
         self.assertEqual(du.type, 'quarter')
 
-        d = duration.Duration()
+        d = Duration()
         self.assertTrue(d.linked)  # note set
         d.linked = False
         d.type = 'quarter'
@@ -3679,16 +4088,15 @@ class Test(unittest.TestCase):
         self.assertEqual(d.type, '16th')
         self.assertFalse(d.linked)  # note set
 
-
-#         d = duration.Duration()
-#         d.setTypeUnlinked('quarter')
-#         self.assertEqual(d.type, 'quarter')
-#         self.assertEqual(d.quarterLength, 0.0)  # note set
-#         self.assertFalse(d.linked)  # note set
-#
-#         d.setQuarterLengthUnlinked(20)
-#         self.assertEqual(d.quarterLength, 20.0)
-#         self.assertFalse(d.linked)  # note set
+        # d = duration.Duration()
+        # d.setTypeUnlinked('quarter')
+        # self.assertEqual(d.type, 'quarter')
+        # self.assertEqual(d.quarterLength, 0.0)  # note set
+        # self.assertFalse(d.linked)  # note set
+        #
+        # d.setQuarterLengthUnlinked(20)
+        # self.assertEqual(d.quarterLength, 20.0)
+        # self.assertFalse(d.linked)  # note set
 
 
     def x_testStrangeMeasure(self):
@@ -3702,16 +4110,15 @@ class Test(unittest.TestCase):
 
     def testSimpleSetQuarterLength(self):
         d = Duration()
-        d.quarterLength = 1 / 3
+        d.quarterLength = 1/3
         self.assertEqual(repr(d.quarterLength), 'Fraction(1, 3)')
-        self.assertEqual(d._components, [])
+        self.assertEqual(d._components, ())
         self.assertTrue(d._componentsNeedUpdating)
         self.assertEqual(str(d.components),
                          "(DurationTuple(type='eighth', dots=0, quarterLength=0.5),)")
         self.assertFalse(d._componentsNeedUpdating)
         self.assertFalse(d._quarterLengthNeedsUpdating)
         self.assertEqual(repr(d.quarterLength), 'Fraction(1, 3)')
-        self.assertEqual(str(unitSpec(d)), "(Fraction(1, 3), 'eighth', 0, 3, 2, 'eighth')")
 
     def testTupletDurations(self):
         '''
@@ -3722,59 +4129,59 @@ class Test(unittest.TestCase):
         # Before the fix, the duration was "Quarter Tuplet of 5/3rds (3/5 QL)"
         self.assertEqual(
             'Eighth Triplet (1/3 QL)',
-            Duration(fractions.Fraction(1 / 3)).fullName
+            Duration(fractions.Fraction(1/3)).fullName
         )
         self.assertEqual(
             'Quarter Triplet (2/3 QL)',
-            Duration(fractions.Fraction(2 / 3)).fullName
+            Duration(fractions.Fraction(2/3)).fullName
         )
 
         self.assertEqual(
             '16th Quintuplet (1/5 QL)',
-            Duration(fractions.Fraction(1 / 5)).fullName
+            Duration(fractions.Fraction(1/5)).fullName
         )
         self.assertEqual(
             'Eighth Quintuplet (2/5 QL)',
-            Duration(fractions.Fraction(2 / 5)).fullName
+            Duration(fractions.Fraction(2/5)).fullName
         )
         self.assertEqual(
             'Dotted Eighth Quintuplet (3/5 QL)',
-            Duration(fractions.Fraction(3 / 5)).fullName
+            Duration(fractions.Fraction(3/5)).fullName
         )
         self.assertEqual(
             'Quarter Quintuplet (4/5 QL)',
-            Duration(fractions.Fraction(4 / 5)).fullName
+            Duration(fractions.Fraction(4/5)).fullName
         )
 
         self.assertEqual(
             '16th Septuplet (1/7 QL)',
-            Duration(fractions.Fraction(1 / 7)).fullName
+            Duration(fractions.Fraction(1/7)).fullName
         )
         self.assertEqual(
             'Eighth Septuplet (2/7 QL)',
-            Duration(fractions.Fraction(2 / 7)).fullName
+            Duration(fractions.Fraction(2/7)).fullName
         )
         self.assertEqual(
             'Dotted Eighth Septuplet (3/7 QL)',
-            Duration(fractions.Fraction(3 / 7)).fullName
+            Duration(fractions.Fraction(3/7)).fullName
         )
         self.assertEqual(
             'Quarter Septuplet (4/7 QL)',
-            Duration(fractions.Fraction(4 / 7)).fullName
+            Duration(fractions.Fraction(4/7)).fullName
         )
         self.assertEqual(
             'Dotted Quarter Septuplet (6/7 QL)',
-            Duration(fractions.Fraction(6 / 7)).fullName
+            Duration(fractions.Fraction(6/7)).fullName
         )
 
     def testTinyDuration(self):
         # e.g. delta from chordify: 1/9 - 1/8 = 1/72
         # exercises quarterLengthToNonPowerOf2Tuplet()
-        d = Duration(1 / 72)
+        d = Duration(1/72)
         self.assertEqual(d.type, 'inexpressible')
 
         # this failure happens earlier in quarterConversion()
-        d = Duration(1 / 2049)
+        d = Duration(1/2049)
         self.assertEqual(d.type, 'inexpressible')
 
     def testExpressionIsInferred(self):
@@ -3802,6 +4209,52 @@ class Test(unittest.TestCase):
         # attribute assignments that could occur in any order
         self.assertEqual(d.expressionIsInferred, False)
 
+    def testEqualityExpressionIsInferred(self):
+        '''
+        When both durations infer their expression from quarterLength, only
+        quarterLength must match for equality (GH #1970).
+        '''
+        # A plain quarter note and a half note in a 2:1 tuplet both span one
+        # quarter length but differ in type and tuplets.
+        plainDur = Duration(1.0)
+        altDur = Duration('half')
+        altDur.appendTuplet(Tuplet(2, 1))
+        self.assertEqual(altDur.quarterLength, 1.0)
+        self.assertNotEqual(plainDur.type, altDur.type)
+        self.assertNotEqual(plainDur.tuplets, altDur.tuplets)
+
+        # altDur's expression is not inferred (built from a type), so strict
+        # comparison applies and they are not equal.
+        self.assertFalse(altDur.expressionIsInferred)
+        self.assertNotEqual(plainDur, altDur)
+
+        # Marking altDur's expression as inferred relaxes the comparison to
+        # quarterLength only.
+        altDur.expressionIsInferred = True
+        self.assertEqual(plainDur, altDur)
+        self.assertEqual(altDur, plainDur)  # symmetric
+
+        # Differing quarterLength is still unequal even when both are inferred.
+        altDur2 = Duration(2.0)
+        self.assertTrue(altDur2.expressionIsInferred)
+        self.assertNotEqual(plainDur, altDur2)
+
+        # Link status is still checked before the inference shortcut: an
+        # unlinked duration with the same quarterLength is never equal.
+        unlinkedDur = Duration(1.0)
+        unlinkedDur.linked = False
+        self.assertEqual(unlinkedDur.quarterLength, 1.0)
+        self.assertNotEqual(plainDur, unlinkedDur)
+
+        # Inference must be mutual: one inferred, one not -> strict.
+        eighthDur = Duration(0.5)
+        typedQuarter = Duration(type='quarter')
+        self.assertFalse(typedQuarter.expressionIsInferred)
+        # Same type/dots/QL, so equal even without inference relaxation.
+        self.assertEqual(plainDur, typedQuarter)
+        # But an inferred eighth is not equal to a typed quarter.
+        self.assertNotEqual(eighthDur, typedQuarter)
+
     def testExceptions(self):
         '''
         These errors are user errors, so they raise generic exceptions
@@ -3820,7 +4273,7 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             Duration(float('nan'))
 
-        d = Duration(1 / 3)
+        d = Duration(1/3)
         with self.assertRaises(TypeError):
             d.linked = 'do not link'
         with self.assertRaises(ValueError):
@@ -3840,10 +4293,62 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             gd.slash = 'none'
 
+    def testSmallRound(self):
+        '''
+        Test that some small rounding errors do not
+        give division by zero errors anymore.
+        '''
+        # Up to 65536, off errors are considered intentional
+        # and not floating point errors (users should
+        # use midi quantization tools to get rounded matches)
+        d = Duration(16384/65535)
+        self.assertEqual(d.quarterLength, fractions.Fraction(16384, 65535))
+        self.assertEqual(d.type, 'inexpressible')
+
+        with self.assertRaises(DurationException):
+            quarterLengthToClosestType(0)
+
+        self.assertEqual(convertQuarterLengthToType(0), 'zero')
+        self.assertEqual(quarterLengthToClosestType(16384/65535),
+                         ('16th', False))
+        self.assertEqual(dottedMatch(0), (False, False))
+
+        # above denominators of 65536 (2**16), small deviations
+        # are considered close enough to round to exact matches
+        o = quarterConversion(65536 / (65536 * 2 - 1))
+        self.assertIsInstance(o, QuarterLengthConversion)
+        c = o.components
+        self.assertEqual(len(c), 1)
+        c0 = c[0]
+        self.assertIsInstance(c0, DurationTuple)
+        self.assertEqual(c0.quarterLength, 0.75)
+
+        # strangely (and this behavior can/should change)
+        # it is currently converted as a triplet DOTTED eighth note
+        # rather than a normal eighth!
+        self.assertEqual(c0.type, 'eighth')
+        self.assertEqual(c0.dots, 1)
+        self.assertTrue(o.tuplet)
+        self.assertEqual(o.tuplet.tupletMultiplier(), fractions.Fraction(2, 3))
+
+    def testQuarterLengthWithoutTupletDropsTuplets(self):
+        from music21 import note
+        n = note.Note(quarterLength=0.25)
+        n.duration.appendTuplet(Tuplet(5, 4))
+        n.quarterLength = 1.5
+        self.assertEqual(n.duration.tuplets, ())
+        self.assertEqual(n.duration.type, 'quarter')
+        self.assertEqual(n.duration.dots, 1)
+        self.assertEqual(n.quarterLength, 1.5)
+
+        n.quarterLength = 1/3
+        self.assertEqual(len(n.duration.tuplets), 1)
+        self.assertEqual(n.duration.tuplets[0].tupletMultiplier(), fractions.Fraction(2, 3))
+
 
 # -------------------------------------------------------------------------------
 # define presented order in documentation
-_DOC_ORDER: t.List[t.Union[t.Type, t.Callable]] = [
+_DOC_ORDER: DocOrder = [
     Duration, Tuplet, GraceDuration, convertQuarterLengthToType, TupletFixer,
 ]
 

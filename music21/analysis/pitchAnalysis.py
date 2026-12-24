@@ -1,28 +1,27 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         analysis/pitchAnalysis.py
 # Purpose:      Tools for analyzing pitches
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2017 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2017 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
-import collections
+from __future__ import annotations
 
-_MOD = 'analysis.pitchAnalysis'
+import collections
 
 def pitchAttributeCount(s, pitchAttr='name'):
     '''
     Return a collections.Counter of pitch class usage (count)
     by selecting an attribute of the Pitch object.
 
-    Changed in 4.0: Returns a collections.Counter object.
+    * Changed in v4: Returns a collections.Counter object.
 
     >>> bach = corpus.parse('bach/bwv324.xml')
     >>> pcCount = analysis.pitchAnalysis.pitchAttributeCount(bach, 'pitchClass')
     >>> for n in sorted(pcCount):
-    ...     print("%2d: %2d" % (n, pcCount[n]))
+    ...     print(f'{n:2d}: {pcCount[n]:2d}')
      0:  3
      2: 26
      3:  3
@@ -32,20 +31,18 @@ def pitchAttributeCount(s, pitchAttr='name'):
      9: 17
     11: 14
 
-
     List in most common order:
 
     >>> nameCount = analysis.pitchAnalysis.pitchAttributeCount(bach, 'name')
     >>> for n, count in nameCount.most_common(3):
-    ...     print("%2s: %2d" % (n, nameCount[n]))
+    ...     print(f'{n:>2s}: {nameCount[n]:2d}')
      D: 26
      A: 17
     F#: 15
 
-
     >>> nameOctaveCount = analysis.pitchAnalysis.pitchAttributeCount(bach, 'nameWithOctave')
     >>> for n in sorted(nameOctaveCount):
-    ...     print("%3s: %2d" % (n, nameOctaveCount[n]))
+    ...     print(f'{n:>3s}: {nameOctaveCount[n]:2d}')
      A2:  2
      A3:  5
      A4: 10

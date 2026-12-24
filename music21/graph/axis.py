@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         graph/axis.py
 # Purpose:      Classes for extracting one dimensional data for graphs
@@ -7,14 +6,15 @@
 #               Michael Scott Asato Cuthbert
 #               Evan Lynch
 #
-# Copyright:    Copyright © 2009-2022 Michael Scott Asato Cuthbert
-#               and the music21 Project
+# Copyright:    Copyright © 2009-2023 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Definitions for extracting data from a Stream to place on one axis of a
 :class:`~music21.graph.plot.PlotStream` or similar object.
 '''
+from __future__ import annotations
+
 import collections
 import math
 import re
@@ -35,6 +35,10 @@ from music21.analysis import elements as elementAnalysis
 from music21.analysis import pitchAnalysis
 
 
+if t.TYPE_CHECKING:
+    from music21 import note
+
+
 USE_GRACE_NOTE_SPACING = -1
 
 
@@ -45,7 +49,7 @@ class Axis(prebase.ProtoM21Object):
     Client should be a .plot.PlotStream or None.  Eventually a Stream may be allowed,
     but not yet.
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'axisName': 'the name of the axis.  One of "x" or "y" or for 3D Plots, "z"',
         'minValue': '''
             None or number representing the axis minimum.  Default None.
@@ -82,7 +86,7 @@ class Axis(prebase.ProtoM21Object):
 
     labelDefault = 'an axis'
     axisDataMap = {'x': 0, 'y': 1, 'z': 2}
-    quantities: t.Tuple[str, ...] = ('generic', 'one', 'nothing', 'blank')
+    quantities: tuple[str, ...] = ('generic', 'one', 'nothing', 'blank')
 
     def __init__(self, client=None, axisName='x'):
         if isinstance(client, str):
@@ -117,7 +121,6 @@ class Axis(prebase.ProtoM21Object):
         >>> axStream = graph.axis.DynamicsAxis(s, axisName='y')
         >>> axStream
         <music21.graph.axis.DynamicsAxis: y axis for Part>
-
         '''
         c = self.client
         if c is not None:
@@ -180,9 +183,9 @@ class Axis(prebase.ProtoM21Object):
         else:
             return c.streamObj
 
-    def extractOneElement(self, n, formatDict):
+    def extractOneElement(self, n: note.GeneralNote, formatDict: dict[str, t.Any]) -> t.Any:
         '''
-        Override in subclasses...
+        Override in subclasses
         '''
         return 1
 
@@ -292,7 +295,7 @@ class PitchAxis(Axis):
     '''
     Axis subclass for dealing with Pitches
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'showEnharmonic': '''
             bool on whether to show both common enharmonics in labels, default True
             ''',
@@ -309,17 +312,17 @@ class PitchAxis(Axis):
             ''',
     }
     labelDefault = 'Pitch'
-    quantities: t.Tuple[str, ...] = ('pitchGeneric', )
+    quantities: tuple[str, ...] = ('pitchGeneric', )
 
-    def __init__(self, client=None, axisName='x'):
+    def __init__(self, client=None, axisName='x') -> None:
         super().__init__(client, axisName)
-        self.showOctaves = 'few'
+        self.showOctaves: bool|t.Literal['few'] = 'few'
         self.showEnharmonic = True
         self.blankLabelUnused = True
         self.hideUnused = True
 
     @staticmethod
-    def makePitchLabelsUnicode(ticks):
+    def makePitchLabelsUnicode(ticks: list[tuple[t.Any, str]]) -> list[tuple[t.Any, str]]:
         # noinspection PyShadowingNames
         '''
         Given a list of ticks, replace all labels with alternative/unicode symbols where necessary.
@@ -407,7 +410,7 @@ class PitchAxis(Axis):
             label = None
             if not weights:  # get a default
                 if self.hideUnused:
-                    continue  # don't append any ticks...
+                    continue  # don't append any ticks
                 if not self.blankLabelUnused:
                     label = getattr(p, attributeCounter)
                 else:  # use an empty label to maintain spacing
@@ -421,7 +424,7 @@ class PitchAxis(Axis):
                     sub.append(accidentalLabelToUnicode(name))
                 label = '/'.join(sub)
 
-            if self.showOctaves is False:
+            if not self.showOctaves:
                 label = re.sub(r'\d', '', label)
             elif self.showOctaves == 'few':
                 matchOctave = re.search(r'\d', label)
@@ -444,17 +447,18 @@ class PitchClassAxis(PitchAxis):
     By default, axis is not set from data, but set to 0, 11
     '''
     labelDefault = 'Pitch Class'
-    quantities: t.Tuple[str, ...] = ('pitchClass', 'pitchclass', 'pc')
+    quantities: tuple[str, ...] = ('pitchClass', 'pitchclass', 'pc')
 
-    def __init__(self, client=None, axisName='x'):
-        self.showOctaves = False
+    def __init__(self, client=None, axisName='x') -> None:
+        self.showOctaves: bool|t.Literal['few'] = False
         super().__init__(client, axisName)
         self.minValue = 0
         self.maxValue = 11
 
-    def extractOneElement(self, n, formatDict):
+    def extractOneElement(self, n, formatDict) -> int|None:
         if hasattr(n, 'pitch'):
             return n.pitch.pitchClass
+        return None
 
     def ticks(self):
         '''
@@ -487,7 +491,6 @@ class PitchClassAxis(PitchAxis):
         7 G
         9 A
         11 B
-
 
         >>> s = corpus.parse('bach/bwv281.xml')
         >>> plotS = graph.plot.PlotStream(s)
@@ -524,7 +527,7 @@ class PitchClassAxis(PitchAxis):
         10 B♭
         11 B
 
-        .showEnharmonic will change here...
+        `.showEnharmonic` will change here:
 
         >>> s.append(note.Note('A#4'))
         >>> s.append(note.Note('G#4'))
@@ -563,11 +566,10 @@ class PitchClassAxis(PitchAxis):
         10 B♭
         11 B
 
-
         OMIT_FROM_DOCS
 
         TODO: this ultimately needs to look at key signature/key to determine
-        defaults for undefined notes where blankLabelUnused is False...
+            defaults for undefined notes where blankLabelUnused is False.
         '''
         # keys are integers
         # name strings are keys, and enharmonic are thus different
@@ -576,10 +578,10 @@ class PitchClassAxis(PitchAxis):
 
 class PitchSpaceAxis(PitchAxis):
     '''
-    Axis subclass for dealing with PitchSpace (MIDI numbers...)
+    Axis subclass for dealing with PitchSpace (MIDI numbers)
     '''
     labelDefault = 'Pitch'
-    quantities: t.Tuple[str, ...] = ('pitchSpace', 'pitch', 'pitchspace', 'ps')
+    quantities: tuple[str, ...] = ('pitchSpace', 'pitch', 'pitchspace', 'ps')
 
     def extractOneElement(self, n, formatDict):
         if hasattr(n, 'pitch'):
@@ -643,7 +645,7 @@ class PitchSpaceOctaveAxis(PitchSpaceAxis):
     An axis similar to pitch classes, but just shows the octaves
     '''
     labelDefault = 'Octave'
-    quantities: t.Tuple[str, ...] = ('octave', 'octaves')
+    quantities: tuple[str, ...] = ('octave', 'octaves')
 
     def __init__(self, client=None, axisName='x'):
         super().__init__(client, axisName)
@@ -678,7 +680,7 @@ class PitchSpaceOctaveAxis(PitchSpaceAxis):
 #     Axis subclass for dealing with Diatonic Values (.diatonicNoteNum)
 #     '''
 #     labelDefault = 'Step'
-#     quantities: t.Tuple[str, ...] = ('diatonic', 'diatonicNoteNum')
+#     quantities: tuple[str, ...] = ('diatonic', 'diatonicNoteNum')
 #
 #     def extractOneElement(self, n, formatDict):
 #         if hasattr(n, 'pitch'):
@@ -738,7 +740,7 @@ class PositionAxis(Axis):
     '''
     Axis subclass for dealing with Positions
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'graceNoteQL': '''
             length to substitute a grace note or other Zero-length element for.
             Default is the length of a 64th note (1/16 of a QL)
@@ -746,7 +748,7 @@ class PositionAxis(Axis):
     }
 
     labelDefault = 'Position'
-    quantities: t.Tuple[str, ...] = ('position', 'positions')
+    quantities: tuple[str, ...] = ('position', 'positions')
 
     def __init__(self, client=None, axisName='x'):
         super().__init__(client, axisName)
@@ -757,7 +759,7 @@ class OffsetAxis(PositionAxis):
     '''
     Axis subclass for dealing with Offsets
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'useMeasures': '''
             bool or None for whether offsets (False) or measure numbers (True) should be used
             in the case of an offset access.  Default, None, meaning to check whether
@@ -782,12 +784,12 @@ class OffsetAxis(PositionAxis):
 
     }
     labelDefault = 'Offset'
-    quantities: t.Tuple[str, ...] = ('offset', 'measure', 'offsets', 'measures', 'time')
+    quantities: tuple[str, ...] = ('offset', 'measure', 'offsets', 'measures', 'time')
 
     def __init__(self, client=None, axisName='x'):
         super().__init__(client, axisName)
         self.useMeasures = None
-        # self.displayMeasureNumberZero = False  # not used...
+        # self.displayMeasureNumberZero = False  # not used
         self.offsetStepSize = 10
         self.mostMeasureTicksToShow = 20
         self.minMaxMeasureOnly = False
@@ -852,7 +854,6 @@ class OffsetAxis(PositionAxis):
         >>> ax.ticks()
         [(0.0, '0'), (9.0, '3'), (21.0, '6'), (29.0, '8')]
 
-
         We can also plot on a part:
 
         >>> soprano = bach.parts.first()
@@ -869,7 +870,6 @@ class OffsetAxis(PositionAxis):
         >>> ax.ticks()
         [(0.0, '0'), (29.0, '8')]
 
-
         Only show ticks between minValue and maxValue (in offsets):
 
         >>> ax.minMaxMeasureOnly = False
@@ -877,7 +877,6 @@ class OffsetAxis(PositionAxis):
         >>> ax.maxValue = 12
         >>> ax.ticks()
         [(9.0, '3')]
-
 
         Double bars and other heavy bars always show up.
         (Let's get a new axis object to see.)
@@ -947,8 +946,8 @@ class OffsetAxis(PositionAxis):
                 #     continue  # skip
                 # if key == sorted(offsetMap.keys())[-1]:
                 #    continue  # skip last
-                # assume we can get the first Measure in the lost if
-                # measurers; this may not always be True
+                # assume we can get the first Measure in the list if
+                # there are measures; this may not always be True
                 mNoToUse.append(key)
         # environLocal.printDebug(['ticksOffset():', 'mNotToUse', mNoToUse])
 
@@ -1011,10 +1010,10 @@ class OffsetAxis(PositionAxis):
         >>> ax = graph.axis.OffsetAxis(p, 'x')
         >>> om = ax.getOffsetMap()
         >>> om
-        OrderedDict([(0.0, [<music21.stream.Measure 0 offset=0.0>]),
-                     (1.0, [<music21.stream.Measure 1 offset=1.0>]),
-                     (5.0, [<music21.stream.Measure 2 offset=5.0>]),
-                     ...])
+        OrderedDict({0.0: [<music21.stream.Measure 0 offset=0.0>],
+                     1.0: [<music21.stream.Measure 1 offset=1.0>],
+                     5.0: [<music21.stream.Measure 2 offset=5.0>],
+                     ...})
 
         Same if called on a single part:
 
@@ -1022,10 +1021,10 @@ class OffsetAxis(PositionAxis):
         >>> ax = graph.axis.OffsetAxis(p, 'x')
         >>> om2 = ax.getOffsetMap()
         >>> om2
-        OrderedDict([(0.0, [<music21.stream.Measure 0 offset=0.0>]),
-                     (1.0, [<music21.stream.Measure 1 offset=1.0>]),
-                     (5.0, [<music21.stream.Measure 2 offset=5.0>]),
-                     ...])
+        OrderedDict({0.0: [<music21.stream.Measure 0 offset=0.0>],
+                     1.0: [<music21.stream.Measure 1 offset=1.0>],
+                     5.0: [<music21.stream.Measure 2 offset=5.0>],
+                     ...})
 
         But empty if called on a single Measure ...
 
@@ -1034,7 +1033,6 @@ class OffsetAxis(PositionAxis):
         >>> om3 = ax.getOffsetMap()
         >>> om3
         {}
-
         '''
         s = self.stream
         if s is None:
@@ -1107,7 +1105,7 @@ class QuarterLengthAxis(PositionAxis):
     '''
     Axis subclass for dealing with QuarterLengths
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'useLogScale': '''
             bool or int for whether to scale numbers logarithmically.  Adds (log2) to the
             axis label if used.  If True (default) then log2 is assumed.  If an int, then
@@ -1120,16 +1118,16 @@ class QuarterLengthAxis(PositionAxis):
     }
 
     labelDefault = 'Quarter Length'
-    quantities: t.Tuple[str, ...] = ('quarterLength',
-                                     'ql',
-                                     'quarterlengths',
-                                     'durations',
-                                     'duration',
-                                     )
+    quantities: tuple[str, ...] = ('quarterLength',
+                                   'ql',
+                                   'quarterlengths',
+                                   'durations',
+                                   'duration',
+                                   )
 
-    def __init__(self, client=None, axisName='x'):
+    def __init__(self, client=None, axisName='x') -> None:
         super().__init__(client, axisName)
-        self.useLogScale = True
+        self.useLogScale: bool|int = True
         self.useDurationNames = False
 
     def extractOneElement(self, n, formatDict):
@@ -1260,13 +1258,13 @@ class OffsetEndAxis(OffsetAxis):
     '''
     An Axis that gives beginning and ending values for each element
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'noteSpacing': '''
             amount in QL to leave blank between untied notes.
             (default = self.graceNoteQL)
             '''
     }
-    quantities: t.Tuple[str, ...] = ('offsetEnd', 'timespans', 'timespan')
+    quantities: tuple[str, ...] = ('offsetEnd', 'timespans', 'timespan')
 
     def __init__(self, client=None, axisName='x', noteSpacing=USE_GRACE_NOTE_SPACING):
         super().__init__(client, axisName)
@@ -1295,7 +1293,7 @@ class DynamicsAxis(Axis):
     Axis subclass for dealing with Dynamics
     '''
     labelDefault = 'Dynamic'
-    quantities: t.Tuple[str, ...] = ('dynamic', 'dynamics', 'volume')
+    quantities: tuple[str, ...] = ('dynamic', 'dynamics', 'volume')
 
     def setBoundariesFromData(self, values=None):
         if values is None:
@@ -1322,14 +1320,13 @@ class DynamicsAxis(Axis):
         >>> ax.maxValue = 6
         >>> ax.ticks()
         [(3, '$ppp$'), (4, '$pp$'), (5, '$p$'), (6, '$mp$')]
-
         '''
         ticks = []
         if self.minValue is None:
             self.setBoundariesFromData()
         for i in range(self.minValue, self.maxValue + 1):
             # place string in tex format for italic display
-            ticks.append((i, r'$%s$' % dynamics.shortNames[i]))
+            ticks.append((i, f'${dynamics.shortNames[i]}$'))
         return ticks
 
 # -----------------------------------------------------------------------------
@@ -1350,14 +1347,14 @@ class CountingAxis(Axis):
     >>> plotS.data
     [(42.0, 1, {}), (45.0, 1, {}), (46.0, 1, {}), (47.0, 5, {}), (49.0, 6, {}), ...]
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'countAxes': '''
             a string or tuple of strings representing an axis or axes to use in counting
             ''',
     }
 
     labelDefault = 'Count'
-    quantities: t.Tuple[str, ...] = ('count', 'quantity', 'frequency', 'counting')
+    quantities: tuple[str, ...] = ('count', 'quantity', 'frequency', 'counting')
 
     def __init__(self, client=None, axisName='y'):
         super().__init__(client, axisName)

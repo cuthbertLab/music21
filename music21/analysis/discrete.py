@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         discrete.py
 # Purpose:      Framework for modular, windowed analysis
@@ -7,7 +6,7 @@
 #               Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010-2022 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-2023 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -22,24 +21,30 @@ The :class:`music21.analysis.discrete.KrumhanslSchmuckler`
 (for algorithmic key detection) and
 :class:`music21.analysis.discrete.Ambitus` (for pitch range analysis) provide examples.
 '''
-# TODO: make an analysis.base for the Discrete and analyzeStream aspects, then create
-#     range and key modules in analysis
-
-import unittest
-import typing as t
+from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterable, Sequence
+import typing as t
+import unittest
+
+from music21 import environment
 from music21 import exceptions21
 from music21 import harmony
 from music21 import interval
 from music21 import note
 from music21 import key
+from music21 import percussion
 from music21 import pitch
 
+if t.TYPE_CHECKING:
+    from music21 import stream
 
-from music21 import environment
 environLocal = environment.Environment('analysis.discrete')
 
+
+# TODO: make an analysis.base for the Discrete and analyzeStream aspects, then create
+#     range and key modules in analysis
 
 # -----------------------------------------------------------------------------
 class DiscreteAnalysisException(exceptions21.Music21Exception):
@@ -58,7 +63,7 @@ class DiscreteAnalysis:
     '''
     # define in subclass
     name = ''
-    identifiers: t.List[str] = []
+    identifiers: list[str] = []
 
     def __init__(self, referenceStream=None):
         # store a reference stream if needed
@@ -73,7 +78,7 @@ class DiscreteAnalysis:
         # store alternative solutions, which may be sorted or not
         self.alternativeSolutions = []
 
-    def _rgbToHex(self, rgb: t.Sequence[t.Union[float, int]]) -> str:
+    def _rgbToHex(self, rgb: Sequence[float|int]) -> str:
         '''
         Utility conversion method
 
@@ -85,7 +90,7 @@ class DiscreteAnalysis:
         rgb = round(rgb[0]), round(rgb[1]), round(rgb[2])
         return f'#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}'
 
-    def _hexToRgb(self, value: str) -> t.List[int]:
+    def _hexToRgb(self, value: str) -> list[int]:
         '''
         Utility conversion method for six-digit hex values to RGB lists.
 
@@ -147,15 +152,18 @@ class DiscreteAnalysis:
                 post.append(solution)
         return post
 
-    def solutionLegend(self, compress=False):
-        '''A list of pairs showing all discrete results and the assigned color.
+    def solutionLegend(self, compress: bool = False) -> list[
+        list[str|list[tuple[int|str, str|None]]]
+    ]:
+        '''
+        A list of pairs showing all discrete results and the assigned color.
         Data should be organized to be passed to
         :class:`music21.graph.GraphColorGridLegend`.
 
         If `compress` is True, the legend will only show values for solutions
         that have been encountered.
         '''
-        pass
+        return []
 
     def solutionUnitString(self):
         '''
@@ -173,7 +181,7 @@ class DiscreteAnalysis:
     def process(self, sStream):
         '''
         Given a Stream, apply the analysis to all components of this Stream.
-        Expected return is a solution (method specific) and a color value.
+        Expected return is a solution (method-specific) and a color value.
         '''
         pass
 
@@ -204,7 +212,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
     # favor eb minor
     # C- major cannot be determined if no enharmonics are present
     # C# major can be determined w/o enharmonics
-    keysValidMajor = (
+    keysValidMajor: tuple[str, ...] = (
         'C', 'C#', 'C-',
         'D-', 'D',
         'E-', 'E',
@@ -214,7 +222,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
         'B-', 'B',
     )
 
-    keysValidMinor = (
+    keysValidMinor: tuple[str, ...] = (
         'C', 'C#',
         'D', 'D#',
         'E-', 'E',
@@ -293,7 +301,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
                 # add to dictionary
                 dst[validKey.name] = self._rgbToHex(rgbStep)
 
-    def _getSharpFlatCount(self, subStream) -> t.Tuple[int, int]:
+    def _getSharpFlatCount(self, subStream) -> tuple[int, int]:
         # noinspection PyShadowingNames
         '''
         Determine count of sharps and flats in a Stream
@@ -314,7 +322,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
                     sharpCount += 1
         return sharpCount, flatCount
 
-    def getWeights(self, weightType='major') -> t.List[float]:
+    def getWeights(self, weightType='major') -> list[float]:
         '''
         Returns the key weights. To provide different key weights,
         subclass and override this method. The defaults here are KrumhanslSchmuckler.
@@ -335,7 +343,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
 
     def _getPitchClassDistribution(self, streamObj):
         '''
-        Given a flat Stream, obtain a pitch class distribution.
+        Given a flat Stream, return a pitch class distribution.
         The value of each pitch class is scaled by its duration in quarter lengths.
 
         >>> a = analysis.discrete.KrumhanslSchmuckler()
@@ -361,11 +369,9 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
 
         for n in streamObj.notes:
             length = n.quarterLength
-            if n.isChord:
-                for m in n.pitchClasses:
-                    pcDist[m] += length
-            else:
-                pcDist[n.pitch.pitchClass] += length
+            for p in n.pitches:
+                pcDist[p.pitchClass] += length
+
         return pcDist
 
     # noinspection SpellCheckingInspection
@@ -384,7 +390,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
                 solution[i] += (toneWeights[(j - i) % 12] * pcDistribution[j])
         return solution
 
-    def _getLikelyKeys(self, keyResults, differences):
+    def _getLikelyKeys(self, keyResults, differences) -> list[t.Any]|None:
         ''' Takes in a list of probable key results in points and returns a
             list of keys in letters, sorted from most likely to least likely.
         '''
@@ -392,7 +398,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
         if keyResults is None:
             return None
 
-        likelyKeys: t.List[t.Any] = [0] * 12
+        likelyKeys: list[t.Any] = [0] * 12
         a = sorted((result, pc) for (pc, result) in enumerate(keyResults))
         a.reverse()
 
@@ -402,22 +408,23 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
             # environLocal.printDebug(['added likely key', likelyKeys[pc]])
         return likelyKeys
 
-    def _getDifference(self, keyResults, pcDistribution, weightType):
-        ''' Takes in a list of numerical probable key results and returns the
-            difference of the top two keys
+    def _getDifference(self, keyResults, pcDistribution, weightType) -> None|list[float]:
+        '''
+        Takes in a list of numerical probable key results and returns the
+        difference of the top two keys.
         '''
         # case of empty analysis
         if keyResults is None:
             return None
 
-        solution: t.List[t.Union[int, float]] = [0.0] * 12
+        solution: list[float] = [0.0] * 12
         top = [0.0] * 12
         bottomRight = [0.0] * 12
         bottomLeft = [0.0] * 12
 
         toneWeights = self.getWeights(weightType)
-        profileAverage = float(sum(toneWeights)) / len(toneWeights)
-        histogramAverage = float(sum(pcDistribution)) / len(pcDistribution)
+        profileAverage = sum(toneWeights) / len(toneWeights)
+        histogramAverage = sum(pcDistribution) / len(pcDistribution)
 
         for i in range(len(solution)):
             for j in range(len(toneWeights)):
@@ -431,12 +438,14 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
                     pcDistribution[j] - histogramAverage) ** 2)
 
                 if bottomRight[i] == 0 or bottomLeft[i] == 0:
-                    solution[i] = 0
+                    solution[i] = 0.0
                 else:
-                    solution[i] = float(top[i]) / ((bottomRight[i] * bottomLeft[i]) ** 0.5)
+                    solution[i] = float(top[i] / ((bottomRight[i] * bottomLeft[i]) ** 0.5))
         return solution
 
-    def solutionLegend(self, compress=False):
+    def solutionLegend(self, compress: bool = False) -> list[
+        list[str|list[tuple[int|str, str|None]]]
+    ]:
         '''
         Returns a list of lists of possible results for the creation of a legend.
 
@@ -472,16 +481,18 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
             keySortOrderFiltered = _keySortOrder
 
         data = []
-        valid = None
+        valid: tuple[str, ...] = ()
 
+        yLabel: str
         for yLabel in ['Major', 'Minor']:
             if yLabel == 'Major':
                 valid = self.keysValidMajor
             elif yLabel == 'Minor':
                 valid = self.keysValidMinor
-            row = []
-            row.append(yLabel)
-            pairs = []
+
+            row: list[str|list[tuple[int|str, str|None]]] = [yLabel]
+            pairs: list[tuple[int|str, str|None]] = []
+            color: str|None
             for keyPitch in [pitch.Pitch(p) for p in keySortOrderFiltered]:
                 try:
                     color = self.solutionToColor([keyPitch, yLabel])
@@ -493,6 +504,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
                         mask = True
                 if keyPitch.name not in valid:
                     mask = True
+
                 if mask:
                     # set as white to maintain spacing
                     color = '#ffffff'
@@ -553,14 +565,12 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
 
     def _bestKeyEnharmonic(self, pitchObj, mode, sStream=None):
         '''
-
         >>> ks = analysis.discrete.KrumhanslSchmuckler()
         >>> s = converter.parse('tinynotation: 4/4 b-4 e- f g-')
         >>> ks._bestKeyEnharmonic(pitch.Pitch('e#'), 'minor', s)
         <music21.pitch.Pitch F>
         >>> ks._bestKeyEnharmonic(pitch.Pitch('f-'), 'major', s)
         <music21.pitch.Pitch E>
-
         '''
         if pitchObj is None:
             return None
@@ -605,7 +615,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
         Takes in a Stream or sub-Stream and performs analysis
         on all contents of the Stream. The
         :class:`~music21.analysis.windowed.WindowedAnalysis`
-        windowing system can be used to get numerous results
+        windowing system can be used to get many results
         by calling this method.
 
         Returns two values, a solution data list and a color string.
@@ -613,7 +623,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
         The data list contains a key (as a string), a mode
         (as a string), and a correlation value (degree of certainty)
         '''
-        sStream = sStream.flatten().notesAndRests
+        sStream = sStream.flatten().notesAndRests.getElementsNotOfClass(note.Unpitched)
         # this is the sample distribution used in the paper, for some testing purposes
         # pcDistribution = [7, 0, 5, 0, 7, 16, 0, 16, 0, 15, 6, 0]
 
@@ -626,7 +636,7 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
         # values are the result of _getLikelyKeys
         # each first index is the sorted results; there will be 12
         # each first index is tuple
-        # the tuple defines a Pitch, as well as the differences value
+        # the tuple defines a Pitch, as well as the difference value
         # from _getDifference
 
         # if likelyKeysMajor is None or likelyKeysMinor is None:
@@ -686,7 +696,6 @@ class KeyWeightKeyAnalysis(DiscreteAnalysis):
         Note that all alternative solutions are returned as Key objects and stored
         on a list found at Key.alternateInterpretations.
 
-
         >>> s = corpus.parse('bach/bwv66.6')
         >>> p = analysis.discrete.KrumhanslSchmuckler()
         >>> p.getSolution(s)  # this seems correct
@@ -717,12 +726,12 @@ class KrumhanslSchmuckler(KeyWeightKeyAnalysis):
     Implementation of Krumhansl-Schmuckler/Kessler weightings for
     Krumhansl-Schmuckler key determination algorithm.
 
-    Values from from http://extras.humdrum.org/man/keycor/, which describes these
+    Values from https://extras.humdrum.org/man/keycor/, which describes these
     weightings as "Strong tendency to identify the dominant key as the tonic."
 
-    Changed in v.6.3 -- it used to be that these were different from the
-    Kessler profiles, but that was likely a typo.  Thus, KrumhanslKessler and
-    KrumhanslSchmuckler are synonyms of each other.
+    * Changed in v6.3: it used to be that these were different from the
+      Kessler profiles, but that was likely a typo.  Thus, KrumhanslKessler and
+      KrumhanslSchmuckler are synonyms of each other.
     '''
     _DOC_ALL_INHERITED = False
     name = 'Krumhansl Schmuckler/Kessler Key Analysis'
@@ -765,7 +774,7 @@ class AardenEssen(KeyWeightKeyAnalysis):
     '''
     Implementation of Aarden-Essen weightings for Krumhansl-Schmuckler key determination algorithm.
 
-    Values from from http://extras.humdrum.org/man/keycor/, which
+    Values from https://extras.humdrum.org/man/keycor/, which
     describes these weightings as "Weak tendency to identify the subdominant key as the tonic."
 
     (N.B. -- we are not sure exactly where the minor weightings come from, and recommend
@@ -775,10 +784,10 @@ class AardenEssen(KeyWeightKeyAnalysis):
     name = 'Aarden Essen Key Analysis'
     identifiers = ['key.aarden', 'key.essen', 'key.aarden-essen', 'key.aardenessen',
                    'aarden', 'essen', 'aarden-essen', 'aardenessen',
+
+                   # adding these identifiers makes this the default
+                   'key', 'keyscape',
                    ]
-    # adding these identifiers make this the default
-    identifiers.append('key')
-    identifiers.append('keyscape')
 
     def __init__(self, referenceStream=None):
         super().__init__(referenceStream=referenceStream)
@@ -810,7 +819,7 @@ class SimpleWeights(KeyWeightKeyAnalysis):
     Implementation of simple weights by Craig Sapp for Krumhansl-Schmuckler
     key determination algorithm.
 
-    Values from from http://extras.humdrum.org/man/keycor/, which describes
+    Values from https://extras.humdrum.org/man/keycor/, which describes
     these weightings as "Performs most consistently with large regions of music,
     becomes noisier with smaller regions of music."
     '''
@@ -847,7 +856,7 @@ class BellmanBudge(KeyWeightKeyAnalysis):
     '''
     Implementation of Bellman-Budge weightings for Krumhansl-Schmuckler key determination algorithm.
 
-    Values from from http://extras.humdrum.org/man/keycor/, which describes these
+    Values from https://extras.humdrum.org/man/keycor/, which describes these
     weightings as "No particular tendencies for confusions with neighboring keys."
     '''
     _DOC_ALL_INHERITED = False
@@ -869,8 +878,7 @@ class BellmanBudge(KeyWeightKeyAnalysis):
         >>> len(a.getWeights('minor'))
         12
         >>> a.getWeights('major')
-        [16.8..., 0.8..., 12.9..., 1.4..., ...]
-
+        [16.8, 0.86, 12.95, 1.41, ...]
         '''
         weightType = weightType.lower()
         # note: only one value is different from KrumhanslSchmuckler
@@ -887,7 +895,7 @@ class TemperleyKostkaPayne(KeyWeightKeyAnalysis):
     Implementation of Temperley-Kostka-Payne weightings for Krumhansl-Schmuckler
     key determination algorithm.
 
-    Values from from http://extras.humdrum.org/man/keycor/, which describes
+    Values from https://extras.humdrum.org/man/keycor/, which describes
     these weightings as "Strong tendency to identify the relative major as the tonic
     in minor keys. Well-balanced for major keys."
     '''
@@ -903,7 +911,8 @@ class TemperleyKostkaPayne(KeyWeightKeyAnalysis):
         super().__init__(referenceStream=referenceStream)
 
     def getWeights(self, weightType='major'):
-        ''' Returns the key weights.
+        '''
+        Returns the key weights.
 
         >>> a = analysis.discrete.TemperleyKostkaPayne()
         >>> len(a.getWeights('major'))
@@ -944,14 +953,14 @@ class Ambitus(DiscreteAnalysis):
     # provide possible string matches for this processor
     identifiers = ['ambitus', 'span']
 
-    def __init__(self, referenceStream=None):
+    def __init__(self, referenceStream: stream.Stream|None = None):
         super().__init__(referenceStream=referenceStream)
         # Store the min and max Pitch instances for referenceStream
         # set by getPitchSpan(), which is called by _generateColors()
-        self.minPitchObj: t.Optional[pitch.Pitch] = None
-        self.maxPitchObj: t.Optional[pitch.Pitch] = None
+        self.minPitchObj: pitch.Pitch|None = None
+        self.maxPitchObj: pitch.Pitch|None = None
 
-        self._pitchSpanColors = OrderedDict()
+        self._pitchSpanColors: OrderedDict[int, str] = OrderedDict()
         self._generateColors()
 
     def _generateColors(self, numColors=None):
@@ -973,7 +982,10 @@ class Ambitus(DiscreteAnalysis):
         if numColors is None:
             if self._referenceStream is not None:
                 # get total range for entire piece
-                self.minPitchObj, self.maxPitchObj = self.getPitchSpan(self._referenceStream)
+                pitchSpanReturn = self.getPitchSpan(self._referenceStream)
+                if pitchSpanReturn is None:
+                    return
+                self.minPitchObj, self.maxPitchObj = pitchSpanReturn
                 maxPitch = int(self.maxPitchObj.ps - self.minPitchObj.ps)
             else:
                 maxPitch = 130  # a large default
@@ -994,14 +1006,14 @@ class Ambitus(DiscreteAnalysis):
 
         # environLocal.printDebug([self._pitchSpanColors])
 
-    def getPitchSpan(self, subStream) -> t.Optional[t.Tuple[pitch.Pitch, pitch.Pitch]]:
+    def getPitchSpan(self, subStream) -> tuple[pitch.Pitch, pitch.Pitch]|None:
         '''
         For a given subStream, return a tuple consisting of the two pitches
         with the minimum and maximum pitch space value.
 
-        This public method may be used by other classes.
+        This public method may be used by other classes.  It ignores ChordSymbol objects.
 
-        ignores ChordSymbol objects...
+        Demonstration:
 
         >>> s = corpus.parse('bach/bwv66.6')
         >>> p = analysis.discrete.Ambitus()
@@ -1030,7 +1042,6 @@ class Ambitus(DiscreteAnalysis):
         >>> s.insert(4, harmony.ChordSymbol('C6'))
         >>> p.getPitchSpan(s) is None
         True
-
         '''
         if subStream is self._referenceStream and self.minPitchObj and self.maxPitchObj:
             return self.minPitchObj, self.maxPitchObj
@@ -1041,11 +1052,11 @@ class Ambitus(DiscreteAnalysis):
             return None
 
         # find the min and max pitch space value for all pitches
-        psFound: t.List[float] = []
-        pitchesFound: t.List[pitch.Pitch] = []
+        psFound: list[float] = []
+        pitchesFound: list[pitch.Pitch] = []
         for n in justNotes:
             # environLocal.printDebug([n])
-            pitches: t.Iterable[pitch.Pitch] = ()
+            pitches: Iterable[pitch.Pitch] = ()
             if isinstance(n, note.GeneralNote) and not isinstance(n, harmony.ChordSymbol):
                 pitches = n.pitches
             psFound += [p.ps for p in pitches]
@@ -1066,7 +1077,9 @@ class Ambitus(DiscreteAnalysis):
 
         return minPitchObj, maxPitchObj
 
-    def solutionLegend(self, compress=False):
+    def solutionLegend(self, compress: bool = False) -> list[
+        list[str|list[tuple[int|str, str|None]]]
+    ]:
         '''
         Return legend data.
 
@@ -1101,7 +1114,6 @@ class Ambitus(DiscreteAnalysis):
         >>> x = p.process(s.parts[1])
         >>> [len(y) for y in [x for x in p.solutionLegend(compress=True)]]
         [2, 2]
-
         '''
         colorsUsed = []
         if compress:
@@ -1109,7 +1121,7 @@ class Ambitus(DiscreteAnalysis):
 
         data = []
 
-        colors = {}  # a filtered dictionary
+        colors: dict[int, str] = {}  # a filtered dictionary
         for i in range(len(self._pitchSpanColors.keys())):
             if compress:
                 if self._pitchSpanColors[i] not in colorsUsed:
@@ -1125,9 +1137,8 @@ class Ambitus(DiscreteAnalysis):
 
         # split keys into two groups for two rows (optional)
         for keyGroup in [keysTopRow, keysBottomRow]:
-            row = []
-            row.append('')  # empty row label
-            pairs = []
+            row: list[str|list[tuple[int|str, str|None]]] = ['']  # empty row label
+            pairs: list[tuple[int|str, str|None]] = []
             for i in keyGroup:
                 color = colors[i]  # get form colors
                 pairs.append((i, color))
@@ -1142,9 +1153,8 @@ class Ambitus(DiscreteAnalysis):
         '''
         return 'Half-Steps'
 
-    def solutionToColor(self, solution):
+    def solutionToColor(self, solution: int|None) -> str:
         '''
-
         >>> p = analysis.discrete.Ambitus()
         >>> s = stream.Stream()
         >>> c = chord.Chord(['a2', 'b4', 'c8'])
@@ -1247,7 +1257,7 @@ class MelodicIntervalDiversity(DiscreteAnalysis):
 
                 if nNext is not None:
                     # environLocal.printDebug(['creating interval from notes:', n, nNext, i])
-                    i = interval.notesToInterval(n, nNext)
+                    i = interval.Interval(n, nNext)
                     if ignoreUnison:  # will apply to enharmonic eq unisons
                         if i.chromatic.semitones == 0:
                             continue
@@ -1261,10 +1271,6 @@ class MelodicIntervalDiversity(DiscreteAnalysis):
                     else:
                         found[i.directedName][1] += 1  # increment counter
 
-#         def compare(x, y):
-#             return abs(x.chromatic.semitones) - abs(y.chromatic.semitones)
-#         found.sort(cmp=compare)
-
         return found
 
     def process(self, sStream, ignoreDirection=True):
@@ -1275,7 +1281,8 @@ class MelodicIntervalDiversity(DiscreteAnalysis):
         return len(uniqueIntervals), self.solutionToColor(len(uniqueIntervals))
 
     def getSolution(self, sStream):
-        '''Solution is the number of unique intervals.
+        '''
+        Solution is the number of unique intervals.
         '''
         solution, unused_color = self.process(sStream.flatten())
         return solution
@@ -1284,7 +1291,11 @@ class MelodicIntervalDiversity(DiscreteAnalysis):
 # -----------------------------------------------------------------------------
 # public access function
 
-def analyzeStream(streamObj, *args, **keywords):
+def analyzeStream(
+    streamObj: stream.Stream,
+    method: str,
+    **keywords
+):
     '''
     Public interface to discrete analysis methods to be applied
     to a Stream given as an argument. Methods return process-specific data format.
@@ -1310,30 +1321,21 @@ def analyzeStream(streamObj, *args, **keywords):
     >>> analysis.discrete.analyzeStream(s, 'span')
     <music21.interval.Interval m21>
 
-
     Note that the same results can be obtained by calling "analyze" directly on the stream object:
     >>> s.analyze('key')
     <music21.key.Key of f# minor>
     >>> s.analyze('span')
     <music21.interval.Interval m21>
-
     '''
-    method = None
-    if 'method' in keywords:
-        method = keywords['method']
-
-    if args:
-        method = args[0]
-
     if method == 'range':
         # getPitchRanges() was removed in v7
         # this synonym is being added for compatibility
         method = 'span'
 
-    match = analysisClassFromMethodName(method)
+    analysisClassName: type[DiscreteAnalysis]|None = analysisClassFromMethodName(method)
 
-    if match is not None:
-        obj = match()  # NOTE: Cuthbert, this was previously analysisClassName()? - out of scope
+    if analysisClassName is not None:
+        obj = analysisClassName()
         # environLocal.printDebug(['analysis method used:', obj])
         return obj.getSolution(streamObj)
 
@@ -1342,7 +1344,7 @@ def analyzeStream(streamObj, *args, **keywords):
 
 
 # noinspection SpellCheckingInspection
-def analysisClassFromMethodName(method):
+def analysisClassFromMethodName(method: str) -> type[DiscreteAnalysis]|None:
     '''
     Returns an analysis class given a method name, or None if none can be found
 
@@ -1355,7 +1357,7 @@ def analysisClassFromMethodName(method):
     >>> acfmn('span')
     <class 'music21.analysis.discrete.Ambitus'>
 
-    This one is fundamentally important...
+    This one is fundamentally important:
 
     >>> acfmn('key')
     <class 'music21.analysis.discrete.AardenEssen'>
@@ -1363,7 +1365,7 @@ def analysisClassFromMethodName(method):
     >>> print(repr(acfmn('unknown-format')))
     None
     '''
-    analysisClasses = [
+    analysisClasses: list[type[DiscreteAnalysis]] = [
         Ambitus,
         KrumhanslSchmuckler,
         AardenEssen,
@@ -1371,7 +1373,7 @@ def analysisClassFromMethodName(method):
         BellmanBudge,
         TemperleyKostkaPayne,
     ]
-    match = None
+    match: type[DiscreteAnalysis]|None = None
     for analysisClass in analysisClasses:
         # this is a very loose matching, as there are few classes now
         if (method.lower() in analysisClass.__name__.lower()
@@ -1406,6 +1408,9 @@ def analysisClassFromMethodName(method):
 
 
 class Test(unittest.TestCase):
+    def testCopyAndDeepcopy(self):
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def testKeyAnalysisKrumhansl(self):
         from music21 import converter
@@ -1425,8 +1430,7 @@ class Test(unittest.TestCase):
         likelyKeysMinor1.sort()
         allResults1 = likelyKeysMajor1 + likelyKeysMinor1
         # post = []
-        unused_post = sorted([(y, x) for x, y in allResults1])
-        # print(post)
+        # _post = sorted([(y, x) for x, y in allResults1])
 
         p.process(s2.flatten())
         likelyKeysMajor2, likelyKeysMinor2 = p._likelyKeys(s2.flatten())
@@ -1434,25 +1438,20 @@ class Test(unittest.TestCase):
         likelyKeysMinor2.sort()
         allResults2 = likelyKeysMajor2 + likelyKeysMinor2
         # post = []
-        unused_post = sorted([(y, x) for x, y in allResults2])
-        # print(post)
+        # _post = sorted([(y, x) for x, y in allResults2])
 
         likelyKeysMajor3, likelyKeysMinor3 = p._likelyKeys(s3.flatten())
         likelyKeysMajor3.sort()
         likelyKeysMinor3.sort()
-        allResults3 = likelyKeysMajor3 + likelyKeysMinor3
-        # post = []
-        unused_post = sorted([(y, x) for x, y in allResults3])
-        # print(post)
+        # allResults3 = likelyKeysMajor3 + likelyKeysMinor3
+        # _post = sorted([(y, x) for x, y in allResults3])
 
         avg = []
         for i in range(len(allResults1)):
             p, count1 = allResults1[i]
             p, count2 = allResults2[i]
             avg.append((p, (count1 + count2) / 2.0))
-        # post = []
-        unused_post = sorted([(y, x) for x, y in avg])
-        # print(post)
+        # _post = sorted([(y, x) for x, y in avg])
 
     def testIntervalDiversity(self):
         from music21 import stream
@@ -1579,7 +1578,20 @@ class Test(unittest.TestCase):
         s2.repeatAppend(note.Note('c#'), 2)
         k = s2.analyze('key')
         # Ensure all pitch classes are present
-        self.assertEqual(len(set(k.alternateInterpretations)), 23)
+        self.assertEqual(len(k.alternateInterpretations), 23)
+
+    def testKeyAnalysisIgnoresUnpitched(self):
+        from music21 import stream
+        s = stream.Stream()
+        s.append(note.Unpitched())
+        s.append(percussion.PercussionChord([
+            note.Unpitched(),
+            note.Note('E-4'),
+            note.Note('B-4'),
+        ]))
+
+        k = s.analyze('key')
+        self.assertEqual(k.name, 'E- major')
 
 
 # define presented order in documentation

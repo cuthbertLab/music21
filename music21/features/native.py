@@ -1,22 +1,26 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         features.native.py
 # Purpose:      music21 feature extractors
 #
 # Authors:      Christopher Ariza
 #
-# Copyright:    Copyright © 2011 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Original music21 feature extractors.
-'''
-import unittest
-import typing as t
 
-from music21.features import base as featuresModule
-from music21 import text
+Type annotations in this module were added with AI assistance (Claude).
+'''
+from __future__ import annotations
+
+import unittest
+
 from music21 import environment
+from music21.features import base as featuresModule
+from music21 import harmony
+from music21 import text
+
 environLocal = environment.Environment('features.native')
 
 # ------------------------------------------------------------------------------
@@ -80,20 +84,14 @@ class QualityFeature(featuresModule.FeatureExtractor):
     >>> f2.vector
     [1]
 
-
     OMIT_FROM_DOCS
 
     # for monophonic melodies
     # incomplete measures / pickups for monophonic melodies
-
     '''
     id = 'P22'
-
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Quality'
-        self.description = '''
+    name = 'Quality'
+    description = '''
             Set to 0 if the Key or KeySignature indicates that
             a recording is major, set to 1 if it indicates
             that it is minor.
@@ -101,41 +99,28 @@ class QualityFeature(featuresModule.FeatureExtractor):
             modes in the keys, analyze the piece to
             discover what mode it is most likely in.
             '''
-        self.isSequential = True
-        self.dimensions = 1
 
-    def process(self):
+    def process(self) -> None:
         '''
         Do processing necessary, storing result in feature.
+
+        The piece's Keys decide the result when they are all major or all
+        minor, as in transposing parts that state different keys;
+        otherwise the piece is analyzed.
         '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
+
         allKeys = self.data['flat.getElementsByClass(Key)']
-        keyFeature: t.Optional[int] = None
-        if len(allKeys) == 1:
-            k0 = allKeys[0]
-            if k0.mode == 'major':
-                keyFeature = 0
-            elif k0.mode == 'minor':
-                keyFeature = 1
-            self.feature.vector[0] = keyFeature
+        seenModes = {k.mode for k in allKeys}
+        if seenModes == {'major'}:
+            self.feature.vector[0] = 0
+            return
+        elif seenModes == {'minor'}:
+            self.feature.vector[0] = 1
             return
 
-        useKey = None
-        if len(allKeys) == 1:
-            useKey = allKeys[0]
-        elif len(allKeys) > 1:
-            seen_modes = set()
-            for k in allKeys:
-                seen_modes.add(k.mode)
-            if len(seen_modes) == 1:
-                # there might, for instance be lots of different parts
-                # all giving the same mode.  (maybe not the same key
-                # because of transposition).  It doesn't matter which
-                # key we use for this.
-                useKey = allKeys[0]
-            # else -- back to analysis.
-
-        if useKey is None:
-            useKey = self.data['flat.analyzedKey']
+        useKey = self.data['flat.analyzedKey']
 
         analyzedMode = useKey.mode
         if analyzedMode == 'major':
@@ -169,19 +154,17 @@ class TonalCertainty(featuresModule.FeatureExtractor):
     [0.0]
     '''
     id = 'K1'  # TODO: need id
+    name = 'Tonal Certainty'
+    description = ('A floating point magnitude value that suggest tonal '
+                   'certainty based on automatic key analysis.')
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Tonal Certainty'
-        self.description = ('A floating point magnitude value that suggest tonal '
-                            'certainty based on automatic key analysis.')
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         self.feature.vector[0] = self.data['flat.analyzedKey.tonalCertainty']
 
 
@@ -201,15 +184,10 @@ class FirstBeatAttackPrevalence(featuresModule.FeatureExtractor):
     TODO: Implement!
     '''
     id = 'MP1'
-
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'First Beat Attack Prevalence'
-        self.description = ('Fraction of first beats of a measure that have notes '
-                            'that start on this beat.')
-        self.dimensions = 1
-        self.discrete = False
+    name = 'First Beat Attack Prevalence'
+    description = ('Fraction of first beats of a measure that have notes '
+                   'that start on this beat.')
+    discrete = False
 
 
 # ------------------------------------------------------------------------------
@@ -224,18 +202,15 @@ class UniqueNoteQuarterLengths(featuresModule.FeatureExtractor):
     [3]
     '''
     id = 'QL1'
+    name = 'Unique Note Quarter Lengths'
+    description = 'The number of unique note quarter lengths.'
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Unique Note Quarter Lengths'
-        self.description = 'The number of unique note quarter lengths.'
-        self.dimensions = 1
-        self.discrete = True
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         count = 0
         histo = self.data['flat.notes.quarterLengthHistogram']
         for key in histo:
@@ -253,18 +228,16 @@ class MostCommonNoteQuarterLength(featuresModule.FeatureExtractor):
     [1.0]
     '''
     id = 'QL2'
+    name = 'Most Common Note Quarter Length'
+    description = 'The value of the most common quarter length.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Most Common Note Quarter Length'
-        self.description = 'The value of the most common quarter length.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         histo = self.data['flat.notes.quarterLengthHistogram']
         maximum = 0
         ql = 0
@@ -278,24 +251,24 @@ class MostCommonNoteQuarterLength(featuresModule.FeatureExtractor):
 
 class MostCommonNoteQuarterLengthPrevalence(featuresModule.FeatureExtractor):
     '''
+    Fraction of notes that have the most common quarter length.
+
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.MostCommonNoteQuarterLengthPrevalence(s)
     >>> fe.extract().vector
     [0.60...]
     '''
     id = 'QL3'
+    name = 'Most Common Note Quarter Length Prevalence'
+    description = 'Fraction of notes that have the most common quarter length.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Most Common Note Quarter Length Prevalence'
-        self.description = 'Fraction of notes that have the most common quarter length.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         summation = 0  # count of all
         histo = self.data['flat.notes.quarterLengthHistogram']
         if not histo:
@@ -311,7 +284,8 @@ class MostCommonNoteQuarterLengthPrevalence(featuresModule.FeatureExtractor):
 
 
 class RangeOfNoteQuarterLengths(featuresModule.FeatureExtractor):
-    '''Difference between the longest and shortest quarter lengths.
+    '''
+    Difference between the longest and shortest quarter lengths.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.RangeOfNoteQuarterLengths(s)
@@ -319,18 +293,16 @@ class RangeOfNoteQuarterLengths(featuresModule.FeatureExtractor):
     [1.5]
     '''
     id = 'QL4'
+    name = 'Range of Note Quarter Lengths'
+    description = 'Difference between the longest and shortest quarter lengths.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Range of Note Quarter Lengths'
-        self.description = 'Difference between the longest and shortest quarter lengths.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         histo = self.data['flat.notes.quarterLengthHistogram']
         if not histo:
             raise NativeFeatureException('input lacks notes')
@@ -350,7 +322,8 @@ class RangeOfNoteQuarterLengths(featuresModule.FeatureExtractor):
 
 
 class UniquePitchClassSetSimultaneities(featuresModule.FeatureExtractor):
-    '''Number of unique pitch class simultaneities.
+    '''
+    Number of unique pitch class simultaneities.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.UniquePitchClassSetSimultaneities(s)
@@ -358,18 +331,16 @@ class UniquePitchClassSetSimultaneities(featuresModule.FeatureExtractor):
     [27]
     '''
     id = 'CS1'
+    name = 'Unique Pitch Class Set Simultaneities'
+    description = 'Number of unique pitch class simultaneities.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Unique Pitch Class Set Simultaneities'
-        self.description = 'Number of unique pitch class simultaneities.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         count = 0
         histo = self.data['chordify.flat.getElementsByClass(Chord).pitchClassSetHistogram']
         for key in histo:
@@ -380,7 +351,8 @@ class UniquePitchClassSetSimultaneities(featuresModule.FeatureExtractor):
 
 
 class UniqueSetClassSimultaneities(featuresModule.FeatureExtractor):
-    '''Number of unique set class simultaneities.
+    '''
+    Number of unique set class simultaneities.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.UniqueSetClassSimultaneities(s)
@@ -388,18 +360,16 @@ class UniqueSetClassSimultaneities(featuresModule.FeatureExtractor):
     [14]
     '''
     id = 'CS2'
+    name = 'Unique Set Class Simultaneities'
+    description = 'Number of unique set class simultaneities.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Unique Set Class Simultaneities'
-        self.description = 'Number of unique set class simultaneities.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         count = 0
         histo = self.data['chordify.flat.getElementsByClass(Chord).setClassHistogram']
         for key in histo:
@@ -411,7 +381,8 @@ class UniqueSetClassSimultaneities(featuresModule.FeatureExtractor):
 
 class MostCommonPitchClassSetSimultaneityPrevalence(
         featuresModule.FeatureExtractor):
-    '''Fraction of all pitch class simultaneities that are the most common simultaneity.
+    '''
+    Fraction of all pitch class simultaneities that are the most common simultaneity.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.MostCommonPitchClassSetSimultaneityPrevalence(s)
@@ -419,19 +390,17 @@ class MostCommonPitchClassSetSimultaneityPrevalence(
     [0.134...]
     '''
     id = 'CS3'
+    name = 'Most Common Pitch Class Set Simultaneity Prevalence'
+    description = ('Fraction of all pitch class simultaneities that are '
+                   'the most common simultaneity.')
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Most Common Pitch Class Set Simultaneity Prevalence'
-        self.description = ('Fraction of all pitch class simultaneities that are '
-                            'the most common simultaneity.')
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         summation = 0  # count of all
         histo = self.data['chordify.flat.getElementsByClass(Chord).pitchClassSetHistogram']
         maxKey = 0  # max found for any one key
@@ -461,23 +430,20 @@ class MostCommonSetClassSimultaneityPrevalence(featuresModule.FeatureExtractor):
     >>> s2 = corpus.parse('schoenberg/opus19', 6)
     >>> fe2 = features.native.MostCommonSetClassSimultaneityPrevalence(s2)
     >>> fe2.extract().vector
-    [0.228...]
+    [0.235...]
     '''
     id = 'CS4'
+    name = 'Most Common Set Class Simultaneity Prevalence'
+    description = ('Fraction of all set class simultaneities that '
+                   'are the most common simultaneity.')
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Most Common Set Class Simultaneity Prevalence'
-        self.description = ('Fraction of all set class simultaneities that '
-                            'are the most common simultaneity.')
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
+    def process(self) -> None:
         '''
         Do processing necessary, storing result in feature.
         '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         summation = 0  # count of all
         histo = self.data['chordify.flat.getElementsByClass(Chord).setClassHistogram']
         if not histo:
@@ -505,18 +471,16 @@ class MajorTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
     [0.46...]
     '''
     id = 'CS5'
+    name = 'Major Triad Simultaneity Prevalence'
+    description = 'Percentage of all simultaneities that are major triads.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Major Triad Simultaneity Prevalence'
-        self.description = 'Percentage of all simultaneities that are major triads.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         total = len(self.data['chordify.flat.getElementsByClass(Chord)'])
         histo = self.data['chordify.flat.getElementsByClass(Chord).typesHistogram']
@@ -529,7 +493,8 @@ class MajorTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
 
 
 class MinorTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
-    '''Percentage of all simultaneities that are minor triads.
+    '''
+    Percentage of all simultaneities that are minor triads.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.MinorTriadSimultaneityPrevalence(s)
@@ -537,18 +502,16 @@ class MinorTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
     [0.211...]
     '''
     id = 'CS6'
+    name = 'Minor Triad Simultaneity Prevalence'
+    description = 'Percentage of all simultaneities that are minor triads.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Minor Triad Simultaneity Prevalence'
-        self.description = 'Percentage of all simultaneities that are minor triads.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         total = len(self.data['chordify.flat.getElementsByClass(Chord)'])
         histo = self.data['chordify.flat.getElementsByClass(Chord).typesHistogram']
@@ -561,7 +524,8 @@ class MinorTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
 
 
 class DominantSeventhSimultaneityPrevalence(featuresModule.FeatureExtractor):
-    '''Percentage of all simultaneities that are dominant seventh.
+    '''
+    Percentage of all simultaneities that are dominant seventh.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.DominantSeventhSimultaneityPrevalence(s)
@@ -569,18 +533,16 @@ class DominantSeventhSimultaneityPrevalence(featuresModule.FeatureExtractor):
     [0.076...]
     '''
     id = 'CS7'
+    name = 'Dominant Seventh Simultaneity Prevalence'
+    description = 'Percentage of all simultaneities that are dominant seventh.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Dominant Seventh Simultaneity Prevalence'
-        self.description = 'Percentage of all simultaneities that are dominant seventh.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         total = len(self.data['chordify.flat.getElementsByClass(Chord)'])
         histo = self.data['chordify.flat.getElementsByClass(Chord).typesHistogram']
@@ -593,7 +555,8 @@ class DominantSeventhSimultaneityPrevalence(featuresModule.FeatureExtractor):
 
 
 class DiminishedTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
-    '''Percentage of all simultaneities that are diminished triads.
+    '''
+    Percentage of all simultaneities that are diminished triads.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.DiminishedTriadSimultaneityPrevalence(s)
@@ -601,18 +564,16 @@ class DiminishedTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
     [0.019...]
     '''
     id = 'CS8'
+    name = 'Diminished Triad Simultaneity Prevalence'
+    description = 'Percentage of all simultaneities that are diminished triads.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Diminished Triad Simultaneity Prevalence'
-        self.description = 'Percentage of all simultaneities that are diminished triads.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         total = len(self.data['chordify.flat.getElementsByClass(Chord)'])
         histo = self.data['chordify.flat.getElementsByClass(Chord).typesHistogram']
@@ -627,8 +588,7 @@ class DiminishedTriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
 class TriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
     '''
     Gives the proportion of all simultaneities which form triads (major,
-    minor, diminished, or augmented)
-
+    minor, diminished, or augmented).
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.TriadSimultaneityPrevalence(s)
@@ -637,21 +597,19 @@ class TriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
     >>> s2 = corpus.parse('schoenberg/opus19', 2)
     >>> fe2 = features.native.TriadSimultaneityPrevalence(s2)
     >>> fe2.extract().vector
-    [0.021739...]
+    [0.02272727...]
     '''
     id = 'CS9'
+    name = 'Triad Simultaneity Prevalence'
+    description = 'Proportion of all simultaneities that form triads.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Triad Simultaneity Prevalence'
-        self.description = 'Proportion of all simultaneities that form triads.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         total = len(self.data['chordify.flat.getElementsByClass(Chord)'])
         histo = self.data['chordify.flat.getElementsByClass(Chord).typesHistogram']
@@ -664,7 +622,8 @@ class TriadSimultaneityPrevalence(featuresModule.FeatureExtractor):
 
 
 class DiminishedSeventhSimultaneityPrevalence(featuresModule.FeatureExtractor):
-    '''Percentage of all simultaneities that are diminished seventh chords.
+    '''
+    Percentage of all simultaneities that are diminished seventh chords.
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.native.DiminishedSeventhSimultaneityPrevalence(s)
@@ -672,18 +631,16 @@ class DiminishedSeventhSimultaneityPrevalence(featuresModule.FeatureExtractor):
     [0.0]
     '''
     id = 'CS10'
+    name = 'Diminished Seventh Simultaneity Prevalence'
+    description = 'Percentage of all simultaneities that are diminished seventh chords.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Diminished Seventh Simultaneity Prevalence'
-        self.description = 'Percentage of all simultaneities that are diminished seventh chords.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         total = len(self.data['chordify.flat.getElementsByClass(Chord)'])
         histo = self.data['chordify.flat.getElementsByClass(Chord).typesHistogram']
@@ -715,18 +672,16 @@ class IncorrectlySpelledTriadPrevalence(featuresModule.FeatureExtractor):
     [0.02...]
     '''
     id = 'CS11'
+    name = 'Incorrectly Spelled Triad Prevalence'
+    description = 'Percentage of all triads that are spelled incorrectly.'
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Incorrectly Spelled Triad Prevalence'
-        self.description = 'Percentage of all triads that are spelled incorrectly.'
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         histo = self.data['chordify.flat.getElementsByClass(Chord).typesHistogram']
         if not histo:
@@ -756,7 +711,7 @@ class ChordBassMotionFeature(featuresModule.FeatureExtractor):
     of all chord motion of music21.harmony.Harmony objects
     that move up by i-half-steps. (a half-step motion down would
     be stored in i = 11).  i = 0 is always 0.0 since consecutive
-    chords on the same pitch are ignored (unless there are 0 or 1 harmonies, in which case it is 1)
+    chords on the same pitch are ignored (unless there are 0 or 1 harmonies, in which case it is 1).
 
     Sample test on Dylan's Blowing In The Wind (not included), showing all
     motion is 3rds, 6ths, or especially 4ths and 5ths.
@@ -765,31 +720,29 @@ class ChordBassMotionFeature(featuresModule.FeatureExtractor):
     fe = features.native.ChordBassMotionFeature(s)
     fe.extract().vector
 
-    [0.0, 0.0, 0.0, 0.0416..., 0.0416..., 0.166..., 0.0, 0.54166..., 0.0, 0.0, 0.2083... 0.0]
+    [0.0, 0.0, 0.2083..., 0.0, 0.0, 0.54166..., 0.0, 0.166..., 0.0416..., 0.0416..., 0.0, 0.0]
 
     For comparison, the Beatles Here Comes the Sun has more tone motion
 
-    [0.0, 0.05..., 0.14..., 0.03..., 0.06..., 0.3..., 0.008..., 0.303...,
-     0.0, 0.0, 0.07..., 0.008...]
+    [0.0, 0.008..., 0.07..., 0.0, 0.0, 0.303..., 0.008..., 0.3...,
+     0.06..., 0.03..., 0.14..., 0.05...]
 
     Post 1990s music has a lot more semitone motion.
-
     '''
     id = 'CS12'
+    name = 'Chord Bass Motion'
+    description = ('12-element vector showing the fraction of chords that move '
+                   'by x semitones (where x=0 is always 0 unless there are 0 '
+                   'or 1 harmonies, in which case it is 1).')
+    dimensions = 12
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Chord Bass Motion'
-        self.description = ('12-element vector showing the fraction of chords that move '
-                            'by x semitones (where x=0 is always 0 unless there are 0 '
-                            'or 1 harmonies, in which case it is 1).')
-        self.dimensions = 12
-        self.discrete = False
-
-    def process(self):
-        '''Do processing necessary, storing result in feature.
+    def process(self) -> None:
         '''
+        Do processing necessary, storing result in feature.
+        '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # use for total number of chords
         harms = self.data['flat.getElementsByClass(Harmony)']
 
@@ -798,6 +751,8 @@ class ChordBassMotionFeature(featuresModule.FeatureExtractor):
         lastHarm = None
 
         for thisHarm in harms:
+            if isinstance(thisHarm, harmony.NoChord):
+                continue
             if lastHarm is None:
                 lastHarm = thisHarm
             else:
@@ -814,7 +769,7 @@ class ChordBassMotionFeature(featuresModule.FeatureExtractor):
                 if lastBass.pitchClass == thisBass.pitchClass:
                     pass
                 else:
-                    halfStepMotion = (lastBass.pitchClass - thisBass.pitchClass) % 12
+                    halfStepMotion = (thisBass.pitchClass - lastBass.pitchClass) % 12
                     totMotion[halfStepMotion] += 1
                     totalHarmonicMotion += 1
                     lastHarm = thisHarm
@@ -851,20 +806,17 @@ class LandiniCadence(featuresModule.FeatureExtractor):
     Return a boolean if one or more Parts end with a Landini-like cadential figure.
     '''
     id = 'MC1'
+    name = 'Ends With Landini Melodic Contour'
+    description = ('Boolean that indicates the presence of a Landini-like '
+                   'cadential figure in one or more parts.')
+    discrete = False
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Ends With Landini Melodic Contour'
-        self.description = ('Boolean that indicates the presence of a Landini-like '
-                            'cadential figure in one or more parts.')
-        self.dimensions = 1
-        self.discrete = False
-
-    def process(self):
+    def process(self) -> None:
         '''
         Do processing necessary, storing result in feature.
         '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         # store plausible ending half step movements
         # these need to be lists for comparison
         match = [[-2, 3], [-1, -2, 3]]
@@ -907,9 +859,8 @@ class LandiniCadence(featuresModule.FeatureExtractor):
 
 class LanguageFeature(featuresModule.FeatureExtractor):
     '''
-    language of text as a number
-    the number is the index of text.LanguageDetector.languageCodes + 1
-    or 0 if there is no language.
+    Language of the text as a number. The number is the index of
+    text.LanguageDetector.languageCodes + 1, or 0 if there is no language.
 
     Detect that the language of a Handel aria is Italian.
 
@@ -917,24 +868,22 @@ class LanguageFeature(featuresModule.FeatureExtractor):
     >>> fe = features.native.LanguageFeature(s)
     >>> fe.extract().vector
     [3]
-
     '''
     id = 'TX1'
+    name = 'Language Feature'
+    description = ('Language of the lyrics of the piece given as a numeric '
+                   'value from text.LanguageDetector.mostLikelyLanguageNumeric().')
 
-    def __init__(self, dataOrStream=None, *arguments, **keywords):
-        super().__init__(dataOrStream=dataOrStream, *arguments, **keywords)
-
-        self.name = 'Language Feature'
-        self.description = ('Language of the lyrics of the piece given as a numeric '
-                            'value from text.LanguageDetector.mostLikelyLanguageNumeric().')
-        self.dimensions = 1
-        self.discrete = True
+    def __init__(self, dataOrStream=None, **keywords) -> None:
+        super().__init__(dataOrStream=dataOrStream, **keywords)
         self.languageDetector = text.LanguageDetector()
 
-    def process(self):
+    def process(self) -> None:
         '''
         Do processing necessary, storing result in feature.
         '''
+        if self.data is None or self.feature is None:  # pragma: no cover
+            raise ValueError('Cannot process without a data instance or feature.')
         storedLyrics = self.data['assembledLyrics']
         self.feature.vector[0] = self.languageDetector.mostLikelyLanguageNumeric(storedLyrics)
 
@@ -975,6 +924,28 @@ featureExtractors = [
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
 
+    def testChordBassMotionNoChord(self):
+        from music21 import features
+        from music21 import stream
+
+        def motionVector(figures):
+            s = stream.Stream()
+            for figure in figures:
+                if figure == 'N.C.':
+                    s.append(harmony.NoChord())
+                else:
+                    s.append(harmony.ChordSymbol(figure))
+            return features.native.ChordBassMotionFeature(s).extract().vector
+
+        for figures in (['C', 'N.C.', 'G', 'C'],
+                        ['N.C.', 'C', 'G', 'C'],
+                        ['C', 'G', 'C', 'N.C.']):
+            vector = motionVector(figures)
+            self.assertEqual(vector[5], 0.5)
+            self.assertEqual(vector[7], 0.5)
+            self.assertEqual(sum(vector), 1.0)
+        self.assertEqual(motionVector(['C', 'N.C.']), [1.0] + [0.0] * 11)
+
     def testIncorrectlySpelledTriadPrevalence(self):
         from music21 import stream
         from music21 import features
@@ -988,6 +959,22 @@ class Test(unittest.TestCase):
 
         fe = features.native.IncorrectlySpelledTriadPrevalence(s)
         self.assertEqual(str(fe.extract().vector[0]), '0.5')
+
+    def testChordBassMotionFeature(self):
+        '''
+        C up to D is index 2, D down to B is index 9, and B down to B- is
+        index 11.
+        '''
+        from music21 import features
+        from music21 import stream
+
+        s = stream.Stream()
+        for figure in ['C', 'D', 'B', 'B-']:
+            s.append(harmony.ChordSymbol(figure))
+        fe = features.native.ChordBassMotionFeature(s)
+        third = 1/3
+        self.assertEqual(fe.extract().vector,
+                         [0.0, 0.0, third, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, third, 0.0, third])
 
     def testLandiniCadence(self):
         from music21 import converter
@@ -1004,6 +991,25 @@ class Test(unittest.TestCase):
         s = converter.parse('tinynotation: 3/4 f#4 e a g2')
         fe = features.native.LandiniCadence(s)
         self.assertEqual(fe.extract().vector[0], 0)
+
+    def testQualityModalKey(self):
+        '''
+        A Key with a mode other than major or minor is analyzed, here as
+        d minor; a major Key is used as stated.
+        '''
+        from music21 import converter
+        from music21 import features
+        from music21 import key
+
+        s = converter.parse("tinynotation: 4/4 d4 f a d' c' b a f e d2.")
+        dorian = key.Key('d', 'dorian')
+        s.measure(1).insert(0, dorian)
+        fe = features.native.QualityFeature(s)
+        self.assertEqual(fe.extract().vector, [1])
+
+        s.measure(1).replace(dorian, key.Key('F'))
+        fe = features.native.QualityFeature(s)
+        self.assertEqual(fe.extract().vector, [0])
 
 
 if __name__ == '__main__':

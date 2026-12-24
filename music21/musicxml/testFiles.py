@@ -1,11 +1,11 @@
-﻿# -*- coding: utf-8 -*-
-# ------------------------------------------------------------------------------
+﻿# ------------------------------------------------------------------------------
 # Name:         testFiles.py
 # Purpose:      MusicXML test files
 #
 # Authors:      Christopher Ariza
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
 
 import unittest
 
@@ -425,7 +425,6 @@ chantQuemQueritis = '''<?xml version="1.0" standalone="no"?>
         </measure>
     </part>
 </score-partwise>
-
 '''
 
 
@@ -8015,7 +8014,6 @@ schumannOp48No1 = '''<?xml version="1.0" encoding="UTF-8"?>
   </part>
   <!--=========================================================-->
 </score-partwise>
-
 '''
 
 
@@ -11118,7 +11116,6 @@ mozartTrioK581Excerpt = '''<?xml version="1.0" standalone="no"?>
         </measure>
     </part>
 </score-partwise>
-
 '''
 
 
@@ -13299,7 +13296,6 @@ binchoisMagnificat = '''<?xml version="1.0" encoding="utf-8"?>
     </measure>
   </part>
 </score-partwise>
-
 '''
 
 
@@ -16070,34 +16066,151 @@ tabTest = '''<?xml version="1.0" encoding="UTF-8" ?>
 '''
 
 
+pianoRepeatEndings = r'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+  <work>
+    <work-title>Piano-Repeat</work-title>
+    </work>
+  <part-list>
+    <score-part id="P1">
+      </score-part>
+    </part-list>
+  <part id="P1">
+    <measure number="1">
+      <barline location="left">
+        <bar-style>heavy-light</bar-style>
+        <repeat direction="forward"/>
+        </barline>
+      <attributes>
+        <divisions>1</divisions>
+        <key>
+          <fifths>0</fifths>
+          </key>
+        <time symbol="common">
+          <beats>4</beats>
+          <beat-type>4</beat-type>
+          </time>
+        <staves>2</staves>
+        <clef number="1">
+          <sign>G</sign>
+          <line>2</line>
+          </clef>
+        <clef number="2">
+          <sign>G</sign>
+          <line>2</line>
+          </clef>
+        </attributes>
+      <note>
+        <pitch>
+          <step>G</step>
+          <octave>4</octave>
+          </pitch>
+        <duration>4</duration>
+        <type>whole</type>
+        <staff>1</staff>
+        </note>
+      <backup>
+        <duration>4</duration>
+        </backup>
+      <note>
+        <pitch>
+          <step>G</step>
+          <octave>4</octave>
+          </pitch>
+        <duration>4</duration>
+        <type>whole</type>
+        <staff>2</staff>
+        </note>
+      </measure>
+    <measure number="2">
+      <barline location="left">
+        <ending number="1" type="start">1</ending>
+        </barline>
+      <note>
+        <pitch>
+          <step>A</step>
+          <octave>4</octave>
+          </pitch>
+        <duration>4</duration>
+        <type>whole</type>
+        <staff>1</staff>
+        </note>
+      <backup>
+        <duration>4</duration>
+        </backup>
+      <note>
+        <pitch>
+          <step>A</step>
+          <octave>4</octave>
+          </pitch>
+        <duration>4</duration>
+        <type>whole</type>
+        <staff>2</staff>
+        </note>
+      <barline location="right">
+        <bar-style>light-heavy</bar-style>
+        <ending number="1" type="stop"/>
+        <repeat direction="backward"/>
+        </barline>
+      </measure>
+    <measure number="3">
+      <barline location="left">
+        <ending number="2" type="start">2</ending>
+        </barline>
+      <note>
+        <pitch>
+          <step>B</step>
+          <octave>4</octave>
+          </pitch>
+        <duration>4</duration>
+        <type>whole</type>
+        <staff>1</staff>
+        </note>
+      <backup>
+        <duration>4</duration>
+        </backup>
+      <note>
+        <pitch>
+          <step>B</step>
+          <octave>4</octave>
+          </pitch>
+        <duration>4</duration>
+        <type>whole</type>
+        <staff>2</staff>
+        </note>
+      <barline location="right">
+        <bar-style>light-heavy</bar-style>
+        <ending number="2" type="discontinue"/>
+        </barline>
+      </measure>
+    </part>
+  </score-partwise>
+'''
+
+
+
 # ------------------------------------------------------------------------------
 # define all strings for access
 
 #
 # dictionary storing does not work
 
-# CONTENTS = {'mozartTrioK581Excerpt': mozartTrioK581Excerpt,
-#             'schumannOp48No1': schumannOp48No1,
-#         'chantQuemQueritis': chantQuemQueritis,
+# CONTENTS = {
+#     'mozartTrioK581Excerpt': mozartTrioK581Excerpt,
+#     'schumannOp48No1': schumannOp48No1,
+#     'chantQuemQueritis': chantQuemQueritis,
 #     'beethovenOp98': beethovenOp98,
-#             }
+# }
 #
 # ALL1 = CONTENTS.items()
 
 
-ALL = [chantQuemQueritis, mozartTrioK581Excerpt, schumannOp48No1,
-                binchoisMagnificat, edgefield82b, tabTest]
-
-
-def get(contentRequest):
-    '''Get test material by type of content
-
-    >>> from music21.musicxml.testFiles import get
-
-    >>> a = get('lyrics')
-    '''
-    if contentRequest in ['lyrics']:
-        return chantQuemQueritis
+ALL = [
+    chantQuemQueritis, mozartTrioK581Excerpt, schumannOp48No1,
+    binchoisMagnificat, edgefield82b, tabTest,
+    pianoRepeatEndings,
+]
 
 
 # ------------------------------------------------------------------------------

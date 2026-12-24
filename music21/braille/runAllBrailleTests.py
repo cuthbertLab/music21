@@ -1,23 +1,24 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         braille/runAllBrailleTests.py
 # Purpose:      Test runner for Bo-Cheng Jhan and others who would prefer
 #               to debug braille output with a minimum of screen reader output
 # Author:       Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2016 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2016 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 A Python 3 only module that runs all the braille Tests and no other tests.
 
-Does not run the doctests, unfortunately.  TODO: use mainTest somehow...
+Does not run the doctests, unfortunately.  TODO: use mainTest somehow
 
 This module produces a minimum of output which is most helpful
 to people who are programming music21 on a screen reader.
 
 For Bo-Cheng Jhan with my thanks.
 '''
+from __future__ import annotations
+
 import re
 import subprocess
 import sys

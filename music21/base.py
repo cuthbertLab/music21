@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         base.py
 # Purpose:      Music21 base classes and important utilities
@@ -6,8 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2006-2022 Michael Scott Asato Cuthbert and the music21
-#               Project
+# Copyright:    Copyright © 2006-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -27,8 +25,8 @@ available after importing `music21`.
 >>> music21.Music21Object
 <class 'music21.base.Music21Object'>
 
->>> music21.VERSION_STR
-'8.0.0a9'
+>>> music21.__version__
+'11.0.0b29'
 
 Alternatively, after doing a complete import, these classes are available
 under the module "base":
@@ -38,45 +36,46 @@ under the module "base":
 '''
 from __future__ import annotations
 
+import builtins
+from collections.abc import Generator, Iterable
 import copy
-import sys
-import types
+import functools
+from importlib.util import find_spec
+import typing as t
+from typing import overload  # Pycharm can't do alias
 import unittest
 import warnings
 import weakref
 
-from collections import namedtuple
-from importlib.util import find_spec
-
-# for type annotation only
-import fractions
-import typing as t
-from typing import overload
-
+from music21._version import __version__, __version_info__
 from music21 import common
 from music21.common.enums import ElementSearch, OffsetSpecial
 from music21.common.numberTools import opFrac
 from music21.common.types import OffsetQL, OffsetQLIn
-from music21 import environment
-from music21 import editorial
 from music21 import defaults
 from music21.derivation import Derivation
-from music21.duration import Duration, DurationException
+from music21.duration import Duration, DurationException, FrozenDuration
+from music21.editorial import Editorial  # import class directly to not conflict with property.
+from music21 import environment
+from music21 import exceptions21
 from music21 import prebase
-from music21 import sites
-from music21 import style  # pylint: disable=unused-import
-from music21.sites import SitesException
+from music21.sites import Sites, SitesException, WEAKREF_ACTIVE
+from music21.style import Style
 from music21.sorting import SortTuple, ZeroSortTupleLow, ZeroSortTupleHigh
 # needed for temporal manipulations; not music21 objects
 from music21 import tie
-from music21 import exceptions21
-from music21._version import __version__, __version_info__
-from music21.test.testRunner import mainTest
 
+if t.TYPE_CHECKING:
+    import fractions
+    from io import IOBase
+    import pathlib
+    from music21 import meter
+    from music21 import stream
+    from music21 import spanner
 
-_M21T = t.TypeVar('_M21T', bound='music21.base.Music21Object')
+    _M21T = t.TypeVar('_M21T', bound='music21.base.Music21Object')
 
-# all other music21 modules below...
+# all other music21 modules below
 
 # -----------------------------------------------------------------------------
 # version string and tuple must be the same
@@ -93,10 +92,6 @@ __all__ = [
     'Groups',
     'Music21Object',
     'ElementWrapper',
-
-    'VERSION',
-    'VERSION_STR',
-    'mainTest',
 ]
 
 # N.B. for PyDev "all" import working, we need to list this
@@ -133,19 +128,27 @@ class ElementException(exceptions21.Music21Exception):
 
 
 # -----------------------------------------------------------------------------
-# for contextSites searches...
-ContextTuple = namedtuple('ContextTuple', ['site', 'offset', 'recurseType'])
+# for contextSites searches
+class ContextTuple(t.NamedTuple):
+    site: stream.Stream
+    offset: OffsetQL
+    recurseType: stream.enums.RecursionType
+
+class ContextSortTuple(t.NamedTuple):
+    site: stream.Stream
+    offset: SortTuple
+    recurseType: stream.enums.RecursionType
 
 
 # pseudo class for returning splitAtX() type commands.
 class _SplitTuple(tuple):
     '''
     >>> st = base._SplitTuple([1, 2])
-    >>> st.spannerList = [3]
+    >>> st.spannerList = [expressions.Trill()]
     >>> st
     (1, 2)
     >>> st.spannerList
-    [3]
+    [<music21.expressions.Trill>]
     >>> a, b = st
     >>> a
     1
@@ -153,13 +156,48 @@ class _SplitTuple(tuple):
     2
     >>> st.__class__
     <class 'music21.base._SplitTuple'>
+
+    OMIT_FROM_DOCS
+
+    Might have been a mistake to make an implicit return make sure that
+    normal tuple comparisons work, but that things do not hash the same.
+
+    st2 has the same (1, 2) value as st1 but no spanners
+
+    >>> st2 = base._SplitTuple([1, 2])
+    >>> st == st2
+    False
+    >>> c = set()
+    >>> c.add(st)
+    >>> st2 in c
+    False
+
+    >>> st3 = base._SplitTuple([1, 2])
+    >>> st2 == st3
+    True
+
+    >>> st_big = base._SplitTuple([1, 3])
+    >>> st2 < st_big
+    True
     '''
     def __new__(cls, tupEls):
         # noinspection PyTypeChecker
-        return super(_SplitTuple, cls).__new__(cls, tuple(tupEls))
+        return super().__new__(cls, tuple(tupEls))
 
-    def __init__(self, tupEls):  # pylint: disable=super-init-not-called
-        self.spannerList = []
+    def __init__(self, tupEls: t.Any) -> None:
+        self.spannerList: list[spanner.Spanner] = []
+
+    def __eq__(self, other):
+        if not isinstance(other, _SplitTuple):
+            return False
+        if self.spannerList != other.spannerList:
+            return False
+        return super().__eq__(other)
+
+    def __hash__(self):
+        h1 = super().__hash__()
+        h2 = id(self.spannerList)
+        return hash((h1, h2))
 
 # -----------------------------------------------------------------------------
 # make subclass of set once that is defined properly
@@ -170,11 +208,12 @@ class Groups(list):  # no need to inherit from slotted object
     Groups is a list (subclass) of strings used to identify
     associations that an element might have.
 
+    (in the future, Groups will become a set subclass)
+
     The Groups object enforces that all elements must be strings, and that
     the same element cannot be provided more than once.
 
     NOTE: In the future, spaces will not be allowed in group names.
-
 
     >>> g = Groups()
     >>> g.append('hello')
@@ -196,13 +235,13 @@ class Groups(list):  # no need to inherit from slotted object
     # timing: a subclassed list and a set are almost the same speed
     # and set does not allow calling by number
 
-    # this speeds up creation slightly...
+    # this speeds up creation slightly
     __slots__ = ()
 
-    def _validName(self, value: str):
+    def _validName(self, value: str) -> None:
         if not isinstance(value, str):
             raise exceptions21.GroupException('Only strings can be used as group names, '
-                                              + f'not {value!r}')
+                                              f'not {value!r}')
         # if ' ' in value:
         #     raise exceptions21.GroupException('Spaces are not allowed as group names')
 
@@ -248,32 +287,69 @@ class Groups(list):  # no need to inherit from slotted object
 
         if len(self) != len(other):
             return False
-        sls = sorted(self)
-        slo = sorted(other)
 
-        for x in range(len(sls)):
-            if sls[x].lower() != slo[x].lower():
+        for eSelf, eOther in zip(sorted(self), sorted(other)):
+            if eSelf.lower() != eOther.lower():
                 return False
         return True
 
 
 # -----------------------------------------------------------------------------
+# these are two sentinel objects that are returned when getattr(self, attr) or
+# getattr(other, attr) fail, that ensure that the two failed attributes will
+# never equal each other.
+_EQUALITY_SENTINEL_SELF = object()
+_EQUALITY_SENTINEL_OTHER = object()
+
+
+@functools.cache
+def _getEqualityAttributes(cls) -> frozenset[str]:
+    '''
+    Get equality attributes for a class.  Cached.
+
+    >>> base._getEqualityAttributes(base.Music21Object)
+    frozenset({'duration'})
+    >>> 'location' in base._getEqualityAttributes(bar.Barline)
+    True
+    >>> 'pitch' in base._getEqualityAttributes(bar.Barline)
+    False
+    '''
+    equalityAttributes = set()
+    # equalityAttributesIgnore works, but not yet needed.
+    # equalityAttributesIgnore = set()
+    # for klass in [cls, *cls.mro()]:
+    #     if hasattr(klass, 'equalityAttributesIgnore'):
+    #         ka = klass.equalityAttributesIgnore
+    #         if isinstance(ka, str):  # mistake.  Happens TOO often:
+    #             ka = (ka,)
+    #         equalityAttributesIgnore |= set(ka)
+
+    for klass in [cls, *cls.mro()]:
+        if hasattr(klass, 'equalityAttributes'):
+            ka = klass.equalityAttributes
+            if isinstance(ka, str):  # mistake.  Happens TOO often:
+                ka = (ka,)
+            equalityAttributes |= set(ka)
+    # equalityAttributes.difference_update(equalityAttributesIgnore)
+    return frozenset(equalityAttributes)
 
 
 class Music21Object(prebase.ProtoM21Object):
     '''
-    Base class for all music21 objects.
+    Music21Object is the base class for all elements that can go into Streams.
+    Notes, Clefs, TimeSignatures are all subclasses of Music21Object.  Durations
+    and Pitches (which need to be attached to Notes, etc.) are not.
 
     All music21 objects have these pieces of information:
 
     1.  id: identification string unique to the object's container (optional).
         Defaults to the `id()` of the element.
-    2.  groups: a Groups object: which is a list of strings identifying
-        internal sub-collections (voices, parts, selections) to which this
-        element belongs
-    3.  duration: Duration object representing the length of the object
-    4.  activeSite: a reference to the currently active Stream or None
-    5.  offset: a floating point value, generally in quarter lengths,
+    2.  groups: a :class:`~music21.base.Groups` object: which is a
+        list of strings identifying internal sub-collections
+        (voices, parts, selections) to which this element belongs
+    3.  duration: :class:`~music21.duration.Duration` object representing the length of the object
+    4.  activeSite: a reference to the currently active :class:`~music21.stream.Stream` or None
+    5.  offset: a floating point or Fraction value, generally in quarter lengths,
         specifying the position of the object in a site.
     6.  priority: int representing the position of an object among all
         objects at the same offset.
@@ -287,31 +363,103 @@ class Music21Object(prebase.ProtoM21Object):
         if that is not desired.
     10. editorial: a :class:`~music21.editorial.Editorial` object
 
-
-
     Each of these may be passed in as a named keyword to any music21 object.
 
     Some of these may be intercepted by the subclassing object (e.g., duration
     within Note)
+
+    **Equality**
+
+    For historical reasons, music21 uses a different idea of object equality
+    for Music21Objects than recommended by modern Python standards.
+
+    Two Music21Objects are equal if they are the same class and same duration.
+
+    Their offset, activeSite, id, and groups do not matter for equality.
+
+    Since these two objects are therefore not interchangeable, they do not have
+    the same hash value.
+
+    >>> obj1 = base.Music21Object(id='obj1')
+    >>> obj2 = base.Music21Object(id='obj2')
+    >>> obj1 == obj2
+    True
+    >>> hash(obj1) == hash(obj2)
+    False
+
+    This has the strange side effect that structures that use equality to
+    report containment (such as lists and tuples) will report differently from
+    structures that use hash values to report containment (such as dicts and sets):
+
+    >>> obj1 in [obj2]
+    True
+    >>> obj1 in {obj2}
+    False
+
+    Subclasses need to apply stricter criteria for equality, like Barline does here
+    with `.location`
+
+    >>> bar1 = bar.Barline('double', 'left')
+    >>> bar2 = bar.Barline('double', 'right')
+    >>> bar1 == bar2
+    False
+    >>> bar2.location = 'left'
+    >>> bar1 == bar2
+    True
+    >>> bar1.duration.type = 'whole'  # Buh?
+    >>> bar1 == bar2
+    False
+
+    In general, a subclass of Music21Object must match all super-class criteria for
+    equality before they can be considered equal themselves.  However, there are some
+    exceptions.  For instance, RomanNumeral objects with the same figure and key are
+    equal even if their notes are in different octaves or have different doublings.
+
+    Developers creating their own Music21Object subclasses should add a class attribute
+    `equalityAttributes = ('one', 'two')`.  (Remember that as a tuple of strings, if there
+    is only one string, don't forget the trailing comma: `('only',)`.
+
+    >>> class CarolineShawBreathMark(base.Music21Object):
+    ...     equalityAttributes = ('direction',)
+    ...     def __init__(self, direction, speed):
+    ...         super().__init__(self)
+    ...         self.direction = direction
+    ...         self.speed = speed
+    >>> bm1 = CarolineShawBreathMark('in', 'fast')
+    >>> bm2 = CarolineShawBreathMark('out', 'fast')
+    >>> bm1 == bm2
+    False
+
+    "speed" is not in the equalityAttributes so it can differ while objects are still
+    equal.
+
+    >>> bm3 = CarolineShawBreathMark('in', 'slow')
+    >>> bm1 == bm3
+    True
     '''
 
-    classSortOrder: t.Union[int, float] = 20  # default classSortOrder
+    classSortOrder: int|float = 20  # default classSortOrder
     # these values permit fast class comparisons for performance critical cases
     isStream = False
 
-    _styleClass: t.Type[style.Style] = style.Style
+    _styleClass: type[Style] = Style
+
+    equalityAttributes: tuple[str, ...] = ('duration',)
+    # equalityAttributesIgnore: tuple[str, ...] = ()  # this must be defined anew in each subclass.
 
     # define order for presenting names in documentation; use strings
-    _DOC_ORDER: t.List[str] = []
+    _DOC_ORDER: list[str] = []
 
     # documentation for all attributes (not properties or methods)
-    _DOC_ATTR: t.Dict[str, str] = {
-        'groups': '''An instance of a :class:`~music21.base.Group`
+    _DOC_ATTR: dict[str, str] = {
+        'groups': '''An instance of a :class:`~music21.base.Groups`
             object which describes
             arbitrary `Groups` that this object belongs to.''',
+        'sites': '''a :class:`~music21.sites.Sites` object that stores
+            references to Streams that hold this object.''',
         'isStream': '''Boolean value for quickly identifying
             :class:`~music21.stream.Stream` objects (False by default).''',
-        'classSortOrder': '''Property which returns an number (int or otherwise)
+        'classSortOrder': '''Property which returns a number (int or otherwise)
             depending on the class of the Music21Object that
             represents a priority for an object based on its class alone --
             used as a tie for stream sorting in case two objects have the
@@ -345,59 +493,82 @@ class Music21Object(prebase.ProtoM21Object):
             ''',
     }
 
-    def __init__(self, *arguments, **keywords):
+    def __init__(self,
+                 id: str|int|None = None,  # pylint: disable=redefined-builtin
+                 groups: Groups|None = None,
+                 sites: Sites|None = None,
+                 duration: Duration|None = None,
+                 activeSite: stream.Stream|None = None,
+                 style: Style|None = None,
+                 editorial: Editorial|None = None,
+                 offset: OffsetQL = 0.0,
+                 quarterLength: OffsetQLIn|None = None,
+                 **keywords):
         # do not call super().__init__() since it just wastes time
-        self._id = None
+        self._id: str|int|None = id
         # None is stored as the internal location of an obj w/o any sites
-        self._activeSite: t.Union['music21.stream.Stream', weakref.ReferenceType, None] = None
+        self._activeSite: stream.Stream|weakref.ReferenceType|None = None
         # offset when no activeSite is available
-        self._naiveOffset: t.Union[float, fractions.Fraction] = 0.0
+        self._naiveOffset: OffsetQL = offset
 
         # offset when activeSite is already garbage collected/dead,
         # as in short-lived sites
         # like .getElementsByClass().stream()
-        self._activeSiteStoredOffset: t.Union[float, fractions.Fraction, None] = None
+        self._activeSiteStoredOffset: float|fractions.Fraction|None = None
 
         # store a derivation object to track derivations from other Streams
         # pass a reference to this object
-        self._derivation: t.Optional[Derivation] = None
+        self._derivation: Derivation|None = None
 
-        self._style: t.Optional[style.Style] = None
-        self._editorial: t.Optional[editorial.Editorial] = None
+        self._style: Style|None = style
+        self._editorial: Editorial|None = None
 
         # private duration storage; managed by property
-        self._duration: t.Optional[Duration] = None
+        self._duration: Duration|None = duration
+        if duration is not None:
+            try:
+                duration.client = self
+            except TypeError:
+                # a FrozenDuration has no client; if this changes, update the duration setter too
+                if not isinstance(duration, FrozenDuration):
+                    raise
         self._priority = 0  # default is zero
 
         # store cached values here:
-        self._cache: t.Dict[str, t.Any] = {}
+        self._cache: dict[str, t.Any] = {}
 
-        if 'id' in keywords:
-            self._id = keywords['id']
-
-        if 'groups' in keywords and keywords['groups'] is not None:
-            self.groups = keywords['groups']
-        else:
-            self.groups = Groups()
-
-        if 'sites' in keywords:
-            self.sites = keywords['sites']
-        else:
-            self.sites = sites.Sites()
+        self.groups = groups or Groups()
+        self.sites = sites or Sites()
 
         # a duration object is not created until the .duration property is
         # accessed with _getDuration(); this is a performance optimization
-        if 'duration' in keywords:
-            self.duration = keywords['duration']
-        if 'activeSite' in keywords:
-            self.activeSite = keywords['activeSite']
-        if 'style' in keywords:
-            self.style = keywords['style']
-        if 'editorial' in keywords:
-            self.editorial = keywords['editorial']
+        if activeSite is not None:
+            self.activeSite = activeSite
+        if quarterLength is not None:
+            self.duration.quarterLength = quarterLength
+
+    def __eq__(self, other) -> t.TypeGuard[t.Self]:
+        '''
+        Define equality for Music21Objects.  See main class docs.
+        '''
+        cls = t.cast(type, self.__class__)
+        if not isinstance(other, cls):
+            return False
+
+        for attr in _getEqualityAttributes(cls):
+            if (getattr(self, attr, _EQUALITY_SENTINEL_SELF)
+                    != getattr(other, attr, _EQUALITY_SENTINEL_OTHER)):
+                return False
+        return True
+
+    def __hash__(self) -> int:
+        '''
+        Restore hashing, but only on id(self)
+        '''
+        return id(self) >> 4
 
     @property
-    def id(self) -> t.Union[int, str]:
+    def id(self) -> int|str:
         '''
         A unique identification string or int; not to be confused with Python's
         built-in `id()` method. However, if not set, will return
@@ -410,17 +581,17 @@ class Music21Object(prebase.ProtoM21Object):
         '''
         if self._id is not None:
             return self._id
-        return id(self)
+        return builtins.id(self)
 
     @id.setter
-    def id(self, new_id: t.Union[int, str]):
+    def id(self, new_id: int|str):
         if isinstance(new_id, int) and new_id > defaults.minIdNumberToConsiderMemoryLocation:
             msg = 'Setting an ID that could be mistaken for a memory location '
             msg += f'is discouraged: got {new_id}'
-            warnings.warn(msg)
+            warnings.warn(msg, stacklevel=2)
         self._id = new_id
 
-    def mergeAttributes(self, other: 'Music21Object') -> None:
+    def mergeAttributes(self, other: Music21Object) -> None:
         '''
         Merge all elementary, static attributes. Namely,
         `id` and `groups` attributes from another music21 object.
@@ -440,120 +611,52 @@ class Music21Object(prebase.ProtoM21Object):
             self.id = other.id
         self.groups = copy.deepcopy(other.groups)
 
-    # PyCharm 2019 does not know that copy.deepcopy can take a memo argument
-    # noinspection PyArgumentList
-    def _deepcopySubclassable(self: _M21T,
-                              memo=None,
-                              ignoreAttributes=None,
-                              removeFromIgnore=None) -> _M21T:
+    def _deepcopySubclassable(self,
+                              memo: dict[int, t.Any]|None = None,
+                              *,
+                              ignoreAttributes: set[str]|None = None) -> t.Self:
         '''
         Subclassable __deepcopy__ helper so that the same attributes
-        do not need to be called
-        for each Music21Object subclass.
+        do not need to be called for each Music21Object subclass.
 
         ignoreAttributes is a set of attributes not to copy via
-        the default deepcopy style.
-        More can be passed to it.
+        the default deepcopy style. More can be passed to it.  But calling
+        functions are responsible
 
-        removeFromIgnore can be a set of attributes to remove
-        from ignoreAttributes of a superclass.
-
-        TODO: move to class attributes to cache.
+        * Changed in v9: removeFromIgnore removed;
+          never used and this is performance critical.
         '''
-        defaultIgnoreSet = {'_derivation', '_activeSite',
-                            'sites', '_duration', '_style', '_cache'}
+        defaultIgnoreSet = {'_derivation', '_activeSite', '_sites', '_cache'}
+        if not self.groups:
+            defaultIgnoreSet.add('groups')
+        # duration is smart enough to do itself.
+        # sites is smart enough to do itself
+
         if ignoreAttributes is None:
             ignoreAttributes = defaultIgnoreSet
         else:
             ignoreAttributes = ignoreAttributes | defaultIgnoreSet
 
-        if removeFromIgnore is not None:
-            ignoreAttributes = ignoreAttributes - removeFromIgnore
+        new = common.defaultDeepcopy(self, memo, ignoreAttributes=ignoreAttributes)
+        new._cache = {}
+        new._sites = Sites()
+        if 'groups' in defaultIgnoreSet:
+            new.groups = Groups()
 
-        # call class to get a new, empty instance
-        # TODO: this creates an extra duration object for notes... optimize...
-        new = self.__class__()
-        # environLocal.printDebug(['Music21Object.__deepcopy__', self, id(self)])
-        # for name in dir(self):
-        if '_duration' in ignoreAttributes:
-            # this can be done much faster in most cases...
-            d = self._duration
-            if d is not None:
-                clientStore = d._client
-                d._client = None
-                newValue = copy.deepcopy(d, memo)
-                d._client = clientStore
-                newValue.client = new
-                setattr(new, '_duration', newValue)
+        # was: keep the old ancestor but need to update the client
+        # 2.1 : NO, add a derivation of __deepcopy__ to the client
+        newDerivation = Derivation(client=new)
+        newDerivation.origin = self
+        newDerivation.method = '__deepcopy__'
+        new._derivation = newDerivation
+        # None activeSite is correct for new value
 
-        if '_derivation' in ignoreAttributes:
-            # was: keep the old ancestor but need to update the client
-            # 2.1 : NO, add a derivation of __deepcopy__ to the client
-            newDerivation = Derivation(client=new)
-            newDerivation.origin = self
-            newDerivation.method = '__deepcopy__'
-            setattr(new, '_derivation', newDerivation)
-
-        if '_activeSite' in ignoreAttributes:
-            # TODO: Fix this so as not to allow incorrect _activeSite (???)
-            # keep a reference, not a deepcopy
-            # do not use property: .activeSite; set to same weakref obj
-            # TODO: restore jan 2020 (was Jan 2018)
-            #            setattr(new, '_activeSite', None)
-            setattr(new, '_activeSite', self._activeSite)
-
-        if 'sites' in ignoreAttributes:
-            # we make a copy of the sites value even though it is obsolete because
-            # the spanners will need to be preserved and then set to the new value
-            # elsewhere.  The purgeOrphans call later will remove all but
-            # spanners and variants.
-            value = getattr(self, 'sites')
-            # this calls __deepcopy__ in Sites
-            newValue = copy.deepcopy(value, memo)
-            setattr(new, 'sites', newValue)
-        if '_style' in ignoreAttributes:
-            value = getattr(self, '_style', None)
-            if value is not None:
-                newValue = copy.deepcopy(value, memo)
-                setattr(new, '_style', newValue)
-
-        for name in self.__dict__:
-            if name.startswith('__'):
-                continue
-            if name in ignoreAttributes:
-                continue
-
-            attrValue = getattr(self, name)
-            # attributes that do not require special handling
-            try:
-                deeplyCopiedObject = copy.deepcopy(attrValue, memo)
-                setattr(new, name, deeplyCopiedObject)
-            except TypeError as te:  # pragma: no cover
-                if not isinstance(attrValue, Music21Object):
-                    # shallow copy then...
-                    try:
-                        shallowlyCopiedObject = copy.copy(attrValue)
-                        setattr(new, name, shallowlyCopiedObject)
-                        environLocal.printDebug(
-                            '__deepcopy__: Could not deepcopy '
-                            + f'{name} in {self}, not a Music21Object'
-                            + 'so making a shallow copy')
-                    except TypeError:
-                        # just link...
-                        environLocal.printDebug(
-                            '__deepcopy__: Could not copy (deep or shallow) '
-                            + f'{name} in {self}, not a Music21Object so just making a link'
-                        )
-                        setattr(new, name, attrValue)
-                else:  # raise error for our own problem.  # pragma: no cover
-                    raise Music21Exception(
-                        '__deepcopy__: Cannot deepcopy Music21Object '
-                        + f'{name} probably because it requires a default value in instantiation.'
-                    ) from te
+        # must do this after copying
+        new.purgeOrphans()
 
         return new
 
-    def __deepcopy__(self: _M21T, memo: t.Optional[t.Dict[int, t.Any]] = None) -> _M21T:
+    def __deepcopy__(self, memo: dict[int, t.Any]|None = None) -> t.Self:
         '''
         Helper method to copy.py's deepcopy function.  Call it from there.
 
@@ -592,22 +695,17 @@ class Music21Object(prebase.ProtoM21Object):
         >>> ('flute' in n.groups, 'flute' in b.groups)
         (False, True)
         '''
-        # environLocal.printDebug(['calling Music21Object.__deepcopy__', self])
-        new = self._deepcopySubclassable(memo)
-        # must do this after copying
-        new.purgeOrphans()
-        # environLocal.printDebug([self, 'end deepcopy', 'self._activeSite', self._activeSite])
-        return new
+        return self._deepcopySubclassable(memo)
 
-    def __getstate__(self) -> t.Dict[str, t.Any]:
+    def __getstate__(self) -> dict[str, t.Any]:
         state = self.__dict__.copy()
         state['_derivation'] = None
         state['_activeSite'] = None
         return state
 
-    def __setstate__(self, state: t.Dict[str, t.Any]):
+    def __setstate__(self, state: dict[str, t.Any]):
         # defining self.__dict__ upon initialization currently breaks everything
-        self.__dict__ = state  # pylint: disable=attribute-defined-outside-init
+        object.__setattr__(self, '__dict__', state)
 
     def _reprInternal(self) -> str:
         '''
@@ -651,11 +749,11 @@ class Music21Object(prebase.ProtoM21Object):
         >>> mObj.hasEditorialInformation
         True
         '''
-        # anytime something is changed here, change in style.StyleMixin and vice-versa
-        return not (self._editorial is None)
+        # any time something is changed here, change in style.StyleMixin and vice versa
+        return self._editorial is not None
 
     @property
-    def editorial(self) -> 'music21.editorial.Editorial':
+    def editorial(self) -> Editorial:
         '''
         a :class:`~music21.editorial.Editorial` object that stores editorial information
         (comments, footnotes, harmonic information, ficta).
@@ -674,15 +772,13 @@ class Music21Object(prebase.ProtoM21Object):
         # Dev note: because the property "editorial" shadows module editorial,
         # typing has to be in quotes.
 
-        # anytime something is changed here, change in style.StyleMixin and vice-versa
+        # anytime something is changed here, change in style.StyleMixin and vice versa
         if self._editorial is None:
-            self._editorial = editorial.Editorial()
+            self._editorial = Editorial()
         return self._editorial
 
     @editorial.setter
-    def editorial(self, ed: 'music21.editorial.Editorial'):
-        # Dev note: because the property "editorial" shadows module editorial,
-        # typing has to be in quotes.
+    def editorial(self, ed: Editorial):
         self._editorial = ed
 
     @property
@@ -704,11 +800,11 @@ class Music21Object(prebase.ProtoM21Object):
         >>> mObj.hasStyleInformation
         True
         '''
-        # anytime something is changed here, change in style.StyleMixin and vice-versa
-        return not (self._style is None)
+        # anytime something is changed here, change in style.StyleMixin and vice versa
+        return self._style is not None
 
     @property
-    def style(self) -> 'music21.style.Style':
+    def style(self) -> Style:
         '''
         Returns (or Creates and then Returns) the Style object
         associated with this object, or sets a new
@@ -730,9 +826,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n.style.absoluteX is None
         True
         '''
-        # Dev note: because property style shadows module style,
-        # typing has to be in quotes.
-        # anytime something is changed here, change in style.StyleMixin and vice-versa
+        # anytime something is changed here, change in style.StyleMixin and vice versa
         if not self.hasStyleInformation:
             StyleClass = self._styleClass
             self._style = StyleClass()
@@ -740,9 +834,7 @@ class Music21Object(prebase.ProtoM21Object):
         return self._style
 
     @style.setter
-    def style(self, newStyle: t.Optional['music21.style.Style']):
-        # Dev note: because property style shadows module style,
-        # typing has to be in quotes.
+    def style(self, newStyle: Style):
         self._style = newStyle
 
     # convenience.
@@ -778,9 +870,15 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n = note.Note()
         >>> n.derivation
         <Derivation of <music21.note.Note C> from None>
+
+        Make a copy of n but change the pitch to D to see which is which later:
+
         >>> import copy
         >>> n2 = copy.deepcopy(n)
-        >>> n2.pitch.step = 'D'  # for seeing easier...
+        >>> n2.pitch.step = 'D'
+
+        Because n2 was originally a copy of n, it has a derivation set to show it.
+
         >>> n2.derivation
         <Derivation of <music21.note.Note D> from <music21.note.Note C> via '__deepcopy__'>
         >>> n2.derivation.origin is n
@@ -799,10 +897,10 @@ class Music21Object(prebase.ProtoM21Object):
         return self._derivation
 
     @derivation.setter
-    def derivation(self, newDerivation: t.Optional[Derivation]) -> None:
+    def derivation(self, newDerivation: Derivation|None) -> None:
         self._derivation = newDerivation
 
-    def clearCache(self, **keywords):
+    def clearCache(self, **keywords) -> None:
         '''
         A number of music21 attributes (especially with Chords and RomanNumerals, etc.)
         are expensive to compute and are therefore cached.  Generally speaking
@@ -818,37 +916,36 @@ class Music21Object(prebase.ProtoM21Object):
         Look at :func:`~music21.common.decorators.cacheMethod` for the other half of this
         utility.
 
-        New in v.6 -- exposes previously hidden functionality.
+        * New in v6: exposes previously hidden functionality.
         '''
         # do not replace with self._cache.clear() -- leaves terrible
         # state for shallow copies.
-        self._cache: t.Dict[str, t.Any] = {}
+        self._cache = {}
 
     @overload
     def getOffsetBySite(
         self,
-        site: t.Union['music21.stream.Stream', None],
+        site: stream.Stream|None,
         *,
         returnSpecial: t.Literal[False] = False,
-    ) -> t.Union[float, fractions.Fraction]:
-        return 0.0  # dummy until Astroid #1015 is fixed.  Replace with ...
+    ) -> OffsetQL:
+        ...
 
     @overload
     def getOffsetBySite(
         self,
-        site: t.Union['music21.stream.Stream', None],
+        site: stream.Stream|None,
         *,
         returnSpecial: bool = False,
-    ) -> t.Union[float, fractions.Fraction, str]:
-        return 0.0  # dummy until Astroid #1015 is fixed.  Replace with ...
-        # using bool instead of t.Literal[True] because of
+    ) -> OffsetQL|OffsetSpecial:
+        ...
 
     def getOffsetBySite(
         self,
-        site: t.Union['music21.stream.Stream', None],
+        site: stream.Stream|None,
         *,
         returnSpecial: bool = False,
-    ) -> t.Union[float, fractions.Fraction, str]:
+    ) -> OffsetQL|OffsetSpecial:
         '''
         If this class has been registered in a container such as a Stream,
         that container can be provided here, and the offset in that object
@@ -861,7 +958,7 @@ class Music21Object(prebase.ProtoM21Object):
 
         >>> s1 = stream.Stream()
         >>> s1.id = 'containingStream'
-        >>> s1.insert(20 / 3, n)
+        >>> s1.insert(20/3, n)
         >>> n.getOffsetBySite(s1)
         Fraction(20, 3)
         >>> float(n.getOffsetBySite(s1))
@@ -907,7 +1004,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n3 = note.Note(type='whole')
         >>> s3.append(n3)
         >>> rb = bar.Barline()
-        >>> s3.storeAtEnd(rb)  # s3.rightBarline = rb would do the same...
+        >>> s3.storeAtEnd(rb)  # s3.rightBarline = rb would do the same
         >>> rb.getOffsetBySite(s3)
         4.0
 
@@ -921,7 +1018,8 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n3.getOffsetBySite(s3, returnSpecial=True)
         0.0
 
-        Changed in v7. -- stringReturns renamed to returnSpecial.  Returns an OffsetSpecial Enum.
+        * Changed in v7: stringReturns renamed to returnSpecial.
+          Returns an OffsetSpecial Enum.
         '''
         if site is None:
             return self._naiveOffset
@@ -933,14 +1031,19 @@ class Music21Object(prebase.ProtoM21Object):
             maxSearch = 100
             while a is None:
                 try:
-                    a = site.elementOffset(tryOrigin, returnSpecial=returnSpecial)
+                    # mypy needs this split (in 2026) in order to properly type `a`
+                    if returnSpecial:
+                        a = site.elementOffset(tryOrigin, returnSpecial=True)
+                    else:
+                        a = site.elementOffset(tryOrigin, returnSpecial=False)
                 except AttributeError as ae:
                     raise SitesException(
-                        f'You were using {site!r} as a site, when it is not a Stream...'
+                        f'You were using {site!r} as a site, when it is not a Stream.'
                     ) from ae
                 except Music21Exception as e:  # currently StreamException, but will change
+                    # noinspection PyProtectedMember
                     if tryOrigin in site._endElements:
-                        if returnSpecial is True:
+                        if returnSpecial:
                             return OffsetSpecial.AT_END
                         else:
                             return site.highestTime
@@ -953,7 +1056,7 @@ class Music21Object(prebase.ProtoM21Object):
                     if id(tryOrigin) in originMemo:
                         raise e
                     originMemo.add(id(tryOrigin))
-                    maxSearch -= 1  # prevent infinite recursive searches...
+                    maxSearch -= 1  # prevent infinite recursive searches
                     if maxSearch < 0:
                         raise e
             return a
@@ -963,7 +1066,7 @@ class Music21Object(prebase.ProtoM21Object):
             ) from se
 
     def setOffsetBySite(self,
-                        site: t.Optional['music21.stream.Stream'],
+                        site: stream.Stream|None,
                         value: OffsetQLIn):
         '''
         Change the offset for a site.  These are equivalent:
@@ -1017,8 +1120,8 @@ class Music21Object(prebase.ProtoM21Object):
 
     def getOffsetInHierarchy(
         self,
-        site: t.Optional['music21.stream.Stream']
-    ) -> t.Union[float, fractions.Fraction]:
+        site: stream.Stream|None
+    ) -> OffsetQL:
         '''
         For an element which may not be in site, but might be in a Stream in site (or further
         in streams), find the cumulative offset of the element in that site.
@@ -1060,12 +1163,12 @@ class Music21Object(prebase.ProtoM21Object):
         See also :meth:`music21.stream.iterator.RecursiveIterator.currentHierarchyOffset`
         for a method that is about 10x faster when running through a recursed stream.
 
-        *new in v.3*
+        * New in v3.
 
         OMIT_FROM_DOCS
 
         Timing: 113microseconds for a search vs 1 microsecond for getOffsetBySite
-        vs 0.4 for elementOffset.  Hence the short-circuit for easy looking below...
+        vs 0.4 for elementOffset.  Hence the short-circuit for easy looking below.
 
         TODO: If timing permits, replace .flatten() w/ and w/o retainContainers with this routine.
 
@@ -1089,8 +1192,8 @@ class Music21Object(prebase.ProtoM21Object):
         raise SitesException(f'Element {self} is not in hierarchy of {site}')
 
     def getSpannerSites(self,
-                        spannerClassList: t.Optional[t.Iterable] = None
-                        ) -> t.List['music21.spanner.Spanner']:
+                        spannerClassList: Iterable|None = None
+                        ) -> list[spanner.Spanner]:
         '''
         Return a list of all :class:`~music21.spanner.Spanner` objects
         (or Spanner subclasses) that contain
@@ -1101,55 +1204,54 @@ class Music21Object(prebase.ProtoM21Object):
         Stream subclass, SpannerStorage, internally to keep track
         of the elements that are spanned.
 
-        >>> n1 = note.Note('C4')
-        >>> n2 = note.Note('D4')
-        >>> sp1 = spanner.Slur(n1, n2)
-        >>> n1.getSpannerSites() == [sp1]
+        >>> c = note.Note('C4')
+        >>> d = note.Note('D4')
+        >>> slur1 = spanner.Slur(c, d)
+        >>> c.getSpannerSites() == [slur1]
         True
 
         Note that not all Spanners are in the spanner module. They
         tend to reside in modules closer to their musical function:
 
-        >>> sp2 = dynamics.Crescendo(n2, n1)
+        >>> cresc = dynamics.Crescendo(d, c)
 
-        The order that Spanners are returned is usually the order they
-        were created, but on fast computers there can be ties, so use
-        a set comparison if you expect multiple:
+        The order that Spanners are returned is by sortTuple.  For spanners
+        created the same way and in the same order, the order returned will
+        be consistent:
 
-        >>> set(n2.getSpannerSites()) == {sp1, sp2}
+        >>> d.getSpannerSites() == [slur1, cresc]
         True
 
         Optionally a class name or list of class names (as Classes or strings)
         can be specified and only Spanners of that class will be returned
 
-        >>> sp3 = dynamics.Diminuendo(n1, n2)
-        >>> n2.getSpannerSites(dynamics.Diminuendo) == [sp3]
+        >>> dim = dynamics.Diminuendo(c, d)
+        >>> d.getSpannerSites(dynamics.Diminuendo) == [dim]
         True
 
         A larger class name can be used to get all subclasses:
 
-        >>> set(n2.getSpannerSites(dynamics.DynamicWedge)) == {sp2, sp3}
+        >>> d.getSpannerSites(dynamics.DynamicWedge) == [cresc, dim]
         True
-        >>> set(n2.getSpannerSites(['Slur', 'Diminuendo'])) == {sp1, sp3}
+        >>> d.getSpannerSites(['Slur', 'Diminuendo']) == [slur1, dim]
         True
 
         Note that the order of spanners returned from this routine can vary, so
-        changing to a set is useful:
+        changing to a set is useful for comparisons
 
-        >>> set(n2.getSpannerSites(['Slur', 'Diminuendo'])) == {sp3, sp1}
+        >>> set(d.getSpannerSites(['Slur', 'Diminuendo'])) == {dim, slur1}
         True
-
 
         Example: see which pairs of notes are in the same slur.
 
-        >>> n3 = note.Note('E4')
-        >>> sp4 = spanner.Slur(n1, n3)
+        >>> e = note.Note('E4')
+        >>> slur2 = spanner.Slur(c, e)
 
-        >>> for n in [n1, n2, n3]:
-        ...    for nOther in [n1, n2, n3]:
+        >>> for n in [c, d, e]:
+        ...    nSlurs = n.getSpannerSites(spanner.Slur)
+        ...    for nOther in [c, d, e]:
         ...        if n is nOther:
         ...            continue
-        ...        nSlurs = n.getSpannerSites(spanner.Slur)
         ...        nOtherSlurs = nOther.getSpannerSites(spanner.Slur)
         ...        for thisSlur in nSlurs:
         ...            if thisSlur in nOtherSlurs:
@@ -1160,7 +1262,7 @@ class Music21Object(prebase.ProtoM21Object):
         E shares a slur with C
         '''
         found = self.sites.getSitesByClass('SpannerStorage')
-        post = []
+        post: list[spanner.Spanner] = []
         if spannerClassList is not None:
             if not common.isIterable(spannerClassList):
                 spannerClassList = [spannerClassList]
@@ -1169,14 +1271,14 @@ class Music21Object(prebase.ProtoM21Object):
             if obj is None:  # pragma: no cover
                 continue
             if spannerClassList is None:
-                post.append(obj.spannerParent)
+                post.append(obj.client)
             else:
                 for spannerClass in spannerClassList:
-                    if spannerClass in obj.spannerParent.classSet:
-                        post.append(obj.spannerParent)
+                    if spannerClass in obj.client.classSet:
+                        post.append(obj.client)
                         break
 
-        return post
+        return sorted(post, key=lambda x: x.sortTuple())
 
     def purgeOrphans(self, excludeStorageStreams=True) -> None:
         '''
@@ -1192,10 +1294,10 @@ class Music21Object(prebase.ProtoM21Object):
         # TODO: how can this be optimized to not use getSites, to
         # not unwrap weakrefs?
         for s in self.sites.yieldSites(excludeNone=True):
-            # of the site does not actually have this Music21Object in
+            # if the site does not actually have this Music21Object in
             # its elements list, it is an orphan and should be removed
             # note: this permits non-site context Streams to continue
-            if s.isStream and not s.hasElement(self):
+            if s.isStream and self not in s:
                 if excludeStorageStreams:
                     # only get those that are not Storage Streams
                     if ('SpannerStorage' not in s.classes
@@ -1206,56 +1308,54 @@ class Music21Object(prebase.ProtoM21Object):
                     orphans.append(id(s))
         for i in orphans:
             self.sites.removeById(i)
-            p = self._getActiveSite()  # this can be simplified.
+            p = self.activeSite
             if p is not None and id(p) == i:
-                # noinspection PyArgumentList
-                self._setActiveSite(None)
+                self.activeSite = None
 
     def purgeLocations(self, rescanIsDead=False) -> None:
         '''
         Remove references to all locations in objects that no longer exist.
         '''
         # NOTE: this method is overridden on Spanner
-        # and Variant, so not an easy fix to remove...
+        # and Variant, so not an easy fix to remove
         self.sites.purgeLocations(rescanIsDead=rescanIsDead)
 
     # --------------------------------------------------------------------------------
-    # contexts...
+    # contexts
 
     @overload
     def getContextByClass(
         self,
-        className: t.Type[_M21T],
+        className: type[_M21T],
         *,
         getElementMethod=ElementSearch.AT_OR_BEFORE,
         sortByCreationTime=False,
         followDerivation=True,
         priorityTargetOnly=False,
-    ) -> t.Union[_M21T, None]:
-        return None  # until Astroid #1015
+    ) -> _M21T|None:
+        ...
 
     @overload
     def getContextByClass(
         self,
-        className: t.Union[str, None],
+        className: str|None,
         *,
         getElementMethod=ElementSearch.AT_OR_BEFORE,
         sortByCreationTime=False,
         followDerivation=True,
         priorityTargetOnly=False,
-    ) -> t.Union[Music21Object, None]:
-        return None  # until Astroid #1015
-
+    ) -> Music21Object|None:
+        ...
 
     def getContextByClass(
         self,
-        className: t.Union[t.Type[_M21T], str, None],
+        className: type[_M21T]|str|None,
         *,
         getElementMethod: ElementSearch = ElementSearch.AT_OR_BEFORE,
         sortByCreationTime=False,
         followDerivation=True,
         priorityTargetOnly=False,
-    ) -> t.Union[_M21T, Music21Object, None]:
+    ) -> _M21T|Music21Object|None:
         # noinspection PyShadowingNames
         '''
         A very powerful method in music21 of fundamental importance: Returns
@@ -1310,7 +1410,8 @@ class Music21Object(prebase.ProtoM21Object):
         context for b would be much harder to get without this method, since in
         order to do it, it searches backwards within the measure, finds that
         there's nothing there.  It goes to the previous measure and searches
-        that one backwards until it gets the proper TimeSignature of 2/4:
+        inside that one from the end backwards until it gets the proper
+        TimeSignature of 2/4:
 
         >>> b.getContextByClass(meter.TimeSignature)
         <music21.meter.TimeSignature 2/4>
@@ -1330,7 +1431,7 @@ class Music21Object(prebase.ProtoM21Object):
         part.  This is all you need to know for most uses.  The rest of the
         docs are for advanced uses:
 
-        The method searches both Sites as well as associated objects to find a
+        The method searches Sites and also associated objects to find a
         matching class. Returns `None` if no match is found.
 
         A reference to the caller is required to find the offset of the object
@@ -1341,7 +1442,7 @@ class Music21Object(prebase.ProtoM21Object):
         need a flat representation, the caller needs to be the source Stream,
         not its Sites reference.
 
-        The `getElementMethod` is an enum value (new in v.7) from
+        The `getElementMethod` is an enum value (new in v7) from
         :class:`~music21.common.enums.ElementSearch` that selects which
         Stream method is used to get elements for searching. (The historical form
         of supplying one of the following values as a string is also supported.)
@@ -1456,13 +1557,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n2.getOffsetBySite(n2.getContextByClass(stream.Measure))
         2.0
 
-        * changed in v.5.7 -- added followDerivation=False and made
-            everything but the class keyword only
-        * added in v.6 -- added priorityTargetOnly -- see contextSites for description.
-        * added in v.7 -- added getElementMethod `all` and `ElementSearch` enum.
-        * changed in v.8 -- class-based calls return properly typed items.  Putting
-            multiple types into className (never documented) is no longer allowed.
-
         Raises `ValueError` if `getElementMethod` is not a value in `ElementSearch`.
 
         >>> n2.getContextByClass(expressions.TextExpression, getElementMethod='invalid')
@@ -1471,6 +1565,13 @@ class Music21Object(prebase.ProtoM21Object):
 
         Raises `ValueError` for incompatible values `followDerivation=True`
         and `priorityTargetOnly=True`.
+
+        * Changed in v5.7: added followDerivation=False and made
+          everything but the class keyword only.
+        * New in v6: added priorityTargetOnly -- see contextSites for description.
+        * New in v7: added getElementMethod `all` and `ElementSearch` enum.
+        * Changed in v8: class-based calls return properly typed items.  Putting
+          multiple types into className (never documented) is no longer allowed.
 
         OMIT_FROM_DOCS
 
@@ -1680,7 +1781,7 @@ class Music21Object(prebase.ProtoM21Object):
                     except SitesException:
                         pass
                     return contextEl
-                # otherwise, continue to check for flattening...
+                # otherwise, continue to check for flattening
 
             if searchType != 'elementsOnly':  # flatten or elementsFirst
                 if (getElementMethod in AFTER_METHODS
@@ -1690,7 +1791,7 @@ class Music21Object(prebase.ProtoM21Object):
                         pass
                     elif getElementMethod not in NOT_SELF_METHODS:  # for 'After' we can't do the
                         # containing site because that comes before.
-                        return site  # if the site itself is the context, return it...
+                        return site  # if the site itself is the context, return it
 
                 contextEl = payloadExtractor(site,
                                              flatten='semiFlat',
@@ -1708,42 +1809,73 @@ class Music21Object(prebase.ProtoM21Object):
                     if getElementMethod in NOT_SELF_METHODS and self is site:
                         pass
                     else:
-                        return site  # if the site itself is the context, return it...
+                        return site  # if the site itself is the context, return it
 
                 # otherwise, continue to check in next contextSite.
 
-        # nothing found...
+        # nothing found
         return None
+
+
+    @overload
+    def contextSites(
+        self,
+        *,
+        returnSortTuples: t.Literal[True],
+        callerFirst=None,
+        memo=None,
+        offsetAppend: OffsetQL = 0.0,
+        sortByCreationTime: t.Literal['reverse']|bool = False,
+        priorityTarget=None,
+        followDerivation=True,
+        priorityTargetOnly=False,
+    ) -> Generator[ContextSortTuple, None, None]:
+        ...
+
+    @overload
+    def contextSites(
+        self,
+        *,
+        callerFirst=None,
+        memo=None,
+        offsetAppend: OffsetQL = 0.0,
+        sortByCreationTime: t.Literal['reverse']|bool = False,
+        priorityTarget=None,
+        returnSortTuples: t.Literal[False] = False,
+        followDerivation=True,
+        priorityTargetOnly=False,
+    ) -> Generator[ContextTuple, None, None]:
+        ...
 
     def contextSites(
         self,
         *,
         callerFirst=None,
         memo=None,
-        offsetAppend=0.0,
-        sortByCreationTime: t.Union[str, bool] = False,
+        offsetAppend: OffsetQL = 0.0,
+        sortByCreationTime: t.Literal['reverse']|bool = False,
         priorityTarget=None,
-        returnSortTuples=False,
+        returnSortTuples: bool = False,
         followDerivation=True,
         priorityTargetOnly=False,
-    ):
+    ) -> Generator[ContextTuple|ContextSortTuple, None, None]:
         '''
-        A generator that returns a list of namedtuples of sites to search for a context...
+        A generator that returns a list of namedtuples of sites to search for a context.
 
         Each tuple contains three elements:
 
-        .site --  Stream object,
+        .site --  Stream object
         .offset -- the offset or position (sortTuple) of this element in that Stream
-        .recurseType -- the method of searching that should be applied to search for a context.
+        .recurseType -- the way of searching that should be applied to search for a context.
 
-        The recurseType methods are:
+        The recurseType values are all music21.stream.enums.RecurseType:
 
-            * 'flatten' -- flatten the stream and then look from this offset backwards.
+            * FLATTEN -- flatten the stream and then look from this offset backwards.
 
-            * 'elementsOnly' -- only search the stream's personal
+            * ELEMENTS_ONLY -- only search the stream's personal
                elements from this offset backwards
 
-            * 'elementsFirst' -- search this stream backwards,
+            * ELEMENTS_FIRST -- search this stream backwards,
                and then flatten and search backwards
 
         >>> c = corpus.parse('bwv66.6')
@@ -1758,32 +1890,47 @@ class Music21Object(prebase.ProtoM21Object):
         >>> for csTuple in n.contextSites(returnSortTuples=True):
         ...      yClearer = (csTuple.site, csTuple.offset.shortRepr(), csTuple.recurseType)
         ...      print(yClearer)
-        (<music21.stream.Measure 3 offset=9.0>, '0.5 <0.20...>', 'elementsFirst')
-        (<music21.stream.Part Alto>, '9.5 <0.20...>', 'flatten')
-        (<music21.stream.Score bach>, '9.5 <0.20...>', 'elementsOnly')
+        (<music21.stream.Measure 3 offset=9.0>, '0.5 <0.20...>', <RecursionType.ELEMENTS_FIRST>)
+        (<music21.stream.Part Alto>, '9.5 <0.20...>', <RecursionType.FLATTEN>)
+        (<music21.stream.Score bach>, '9.5 <0.20...>', <RecursionType.ELEMENTS_ONLY>)
 
         Streams have themselves as the first element in their context sites, at position
-        zero and classSortOrder negative infinity.
+        zero and priority negative infinity.
 
         This example shows the context sites for Measure 3 of the
         Alto part. We will get the measure object using direct access to
         indices to ensure that no other temporary
         streams are created; normally, we would do `c.parts['#Alto'].measure(3)`.
 
-        >>> m = c[2][4]
+        >>> m = c.parts['#Alto'].getElementsByClass(stream.Measure)[3]
         >>> m
         <music21.stream.Measure 3 offset=9.0>
+
+        If returnSortTuples is true then ContextSortTuples are returned, where the
+        second element is a SortTuple:
+
+        >>> for csTuple in m.contextSites(returnSortTuples=True):
+        ...     print(csTuple)
+        ContextSortTuple(site=<music21.stream.Measure 3 offset=9.0>,
+                         offset=SortTuple(atEnd=0, offset=0.0, priority=-inf, ...),
+                         recurseType=<RecursionType.ELEMENTS_FIRST>)
+        ContextSortTuple(...)
+        ContextSortTuple(...)
+
+        Because SortTuples are so detailed, we'll use their `shortRepr()` to see the
+        values, removing the insertIndex because it changes from run to run:
+
         >>> for csTuple in m.contextSites(returnSortTuples=True):
         ...      yClearer = (csTuple.site, csTuple.offset.shortRepr(), csTuple.recurseType)
         ...      print(yClearer)
-        (<music21.stream.Measure 3 offset=9.0>, '0.0 <-inf.-20...>', 'elementsFirst')
-        (<music21.stream.Part Alto>, '9.0 <0.-20...>', 'flatten')
-        (<music21.stream.Score bach>, '9.0 <0.-20...>', 'elementsOnly')
+        (<music21.stream.Measure 3 offset=9.0>, '0.0 <-inf.-20...>', <RecursionType.ELEMENTS_FIRST>)
+        (<music21.stream.Part Alto>, '9.0 <0.-20...>', <RecursionType.FLATTEN>)
+        (<music21.stream.Score bach>, '9.0 <0.-20...>', <RecursionType.ELEMENTS_ONLY>)
 
         Here we make a copy of the earlier measure, and we see that its contextSites
         follow the derivationChain from the original measure and still find the Part
-        and Score of the original Measure 3 even though mCopy is not in any of these
-        objects.
+        and Score of the original Measure 3 (and also the original Measure 3)
+        even though mCopy is not in any of these objects.
 
         >>> import copy
         >>> mCopy = copy.deepcopy(m)
@@ -1792,13 +1939,16 @@ class Music21Object(prebase.ProtoM21Object):
         ...      print(csTuple, mCopy in csTuple.site)
         ContextTuple(site=<music21.stream.Measure 3333 offset=0.0>,
                      offset=0.0,
-                     recurseType='elementsFirst') False
+                     recurseType=<RecursionType.ELEMENTS_FIRST>) False
+        ContextTuple(site=<music21.stream.Measure 3 offset=9.0>,
+                     offset=0.0,
+                     recurseType=<RecursionType.ELEMENTS_FIRST>) False
         ContextTuple(site=<music21.stream.Part Alto>,
                      offset=9.0,
-                     recurseType='flatten') False
+                     recurseType=<RecursionType.FLATTEN>) False
         ContextTuple(site=<music21.stream.Score bach>,
                      offset=9.0,
-                     recurseType='elementsOnly') False
+                     recurseType=<RecursionType.ELEMENTS_ONLY>) False
 
         If followDerivation were False, then the Part and Score would not be found.
 
@@ -1806,8 +1956,7 @@ class Music21Object(prebase.ProtoM21Object):
         ...     print(csTuple)
         ContextTuple(site=<music21.stream.Measure 3333 offset=0.0>,
                      offset=0.0,
-                     recurseType='elementsFirst')
-
+                     recurseType=<RecursionType.ELEMENTS_FIRST>)
 
         >>> partIterator = c.parts
         >>> m3 = partIterator[1].measure(3)
@@ -1815,13 +1964,13 @@ class Music21Object(prebase.ProtoM21Object):
         ...      print(csTuple)
         ContextTuple(site=<music21.stream.Measure 3 offset=9.0>,
                      offset=0.0,
-                     recurseType='elementsFirst')
+                     recurseType=<RecursionType.ELEMENTS_FIRST>)
         ContextTuple(site=<music21.stream.Part Alto>,
                      offset=9.0,
-                     recurseType='flatten')
+                     recurseType=<RecursionType.FLATTEN>)
         ContextTuple(site=<music21.stream.Score bach>,
                      offset=9.0,
-                     recurseType='elementsOnly')
+                     recurseType=<RecursionType.ELEMENTS_ONLY>)
 
         Sorting order:
 
@@ -1854,7 +2003,7 @@ class Music21Object(prebase.ProtoM21Object):
         <music21.stream.Measure 1 offset=0.0>
         <music21.stream.Part p1>
 
-        We can sort sites by creationTime...
+        We can sort sites by creationTime:
 
         >>> for csTuple in n.contextSites(sortByCreationTime=True):
         ...     print(csTuple.site)
@@ -1863,7 +2012,7 @@ class Music21Object(prebase.ProtoM21Object):
         <music21.stream.Measure 1 offset=0.0>
         <music21.stream.Part p1>
 
-        oldest first...
+        Use `reverse` for oldest first:
 
         >>> for csTuple in n.contextSites(sortByCreationTime='reverse'):
         ...     print(csTuple.site)
@@ -1895,17 +2044,17 @@ class Music21Object(prebase.ProtoM21Object):
         >>> print(c.next('Note', activeSiteOnly=True))
         None
 
-
-        *  removed in v3: priorityTarget cannot be set, in order
-            to use `.sites.yieldSites()`
-        *  changed in v5.5: all arguments are keyword only.
-        *  changed in v6: added `priorityTargetOnly=False` to only search in the
-            context of the priorityTarget.
+        *  Removed in v3: priorityTarget cannot be set, in order
+           to use `.sites.yieldSites()`
+        *  Changed in v5.5: all arguments are keyword only.
+        *  Changed in v6: added `priorityTargetOnly=False` to only search in the
+           context of the priorityTarget.
+        *  Changed in v8: `returnSortTuple=True` returns a new ContextSortTuple
         '''
         from music21 import stream
 
         if memo is None:
-            memo = []
+            memo = set()
 
         if callerFirst is None:
             callerFirst = self
@@ -1919,10 +2068,10 @@ class Music21Object(prebase.ProtoM21Object):
                         offset=0.0,
                         priority=float('-inf')
                     )
-                    yield ContextTuple(streamSelf, selfSortTuple, recursionType)
+                    yield ContextSortTuple(streamSelf, selfSortTuple, recursionType)
                 else:
                     yield ContextTuple(streamSelf, 0.0, recursionType)
-                memo.append(streamSelf)
+                memo.add(streamSelf)
 
         if priorityTarget is None and sortByCreationTime is False:
             priorityTarget = self.activeSite
@@ -1955,14 +2104,14 @@ class Music21Object(prebase.ProtoM21Object):
 
             recursionType = siteObj.recursionType
             if returnSortTuples:
-                yield ContextTuple(siteObj, positionInStream, recursionType)
+                yield ContextSortTuple(siteObj, positionInStream, recursionType)
             else:
                 yield ContextTuple(siteObj, positionInStream.offset, recursionType)
 
-            memo.append(siteObj)
+            memo.add(siteObj)
             environLocal.printDebug(
                 f'looking in contextSites for {siteObj}'
-                + f' with position {positionInStream.shortRepr()}')
+                f' with position {positionInStream.shortRepr()}')
             for topLevel, inStreamPos, recurType in siteObj.contextSites(
                 callerFirst=callerFirst,
                 memo=memo,
@@ -1979,15 +2128,16 @@ class Music21Object(prebase.ProtoM21Object):
                 hypotheticalPosition = positionInStream.modify(offset=inStreamOffset)
 
                 if topLevel not in memo:
-                    # environLocal.printDebug('Yielding {}, {}, {} from contextSites'.format(
-                    #                                                topLevel,
-                    #                                                inStreamPos.shortRepr(),
-                    #                                                recurType))
+                    # environLocal.printDebug(
+                    #     f'Yielding {topLevel}, '
+                    #     f'{inStreamPos.shortRepr()}, '
+                    #     f'{recurType} from contextSites'
+                    # )
                     if returnSortTuples:
-                        yield ContextTuple(topLevel, hypotheticalPosition, recurType)
+                        yield ContextSortTuple(topLevel, hypotheticalPosition, recurType)
                     else:
                         yield ContextTuple(topLevel, inStreamOffset, recurType)
-                    memo.append(topLevel)
+                    memo.add(topLevel)
             if priorityTargetOnly:
                 break
 
@@ -1995,7 +2145,7 @@ class Music21Object(prebase.ProtoM21Object):
             for derivedObject in topLevel.derivation.chain():
                 environLocal.printDebug(
                     'looking now in derivedObject, '
-                    + f'{derivedObject} with offsetAppend {offsetAppend}')
+                    f'{derivedObject} with offsetAppend {offsetAppend}')
                 for derivedCsTuple in derivedObject.contextSites(
                         callerFirst=None,
                         memo=memo,
@@ -2009,10 +2159,10 @@ class Music21Object(prebase.ProtoM21Object):
                     environLocal.printDebug(
                         f'Yielding {derivedCsTuple} from derivedObject contextSites'
                     )
-                    offsetAdjustedCsTuple = ContextTuple(
+                    offsetAdjustedCsTuple = ContextSortTuple(
                         derivedCsTuple.site,
                         derivedCsTuple.offset.modify(offset=derivedCsTuple[1].offset
-                                                            + offsetAppend),
+                                                     + offsetAppend),
                         derivedCsTuple.recurseType)
                     if returnSortTuples:
                         yield offsetAdjustedCsTuple
@@ -2020,7 +2170,7 @@ class Music21Object(prebase.ProtoM21Object):
                         yield ContextTuple(offsetAdjustedCsTuple.site,
                                            offsetAdjustedCsTuple.offset.offset,
                                            offsetAdjustedCsTuple.recurseType)
-                    memo.append(derivedCsTuple.site)
+                    memo.add(derivedCsTuple.site)
 
         environLocal.printDebug('--returning from derivedObject search')
 
@@ -2036,7 +2186,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n = note.Note('D')
         >>> s.append(n)
 
-
         >>> for ts in n.getAllContextsByClass(meter.TimeSignature):
         ...     print(ts, ts.offset)
         <music21.meter.TimeSignature 3/4> 1.0
@@ -2044,7 +2193,6 @@ class Music21Object(prebase.ProtoM21Object):
 
         TODO: make it so that it does not skip over multiple matching classes
         at the same offset. with sortTuple
-
         '''
         el = self.getContextByClass(className)
         while el is not None:
@@ -2054,7 +2202,7 @@ class Music21Object(prebase.ProtoM21Object):
     # -------------------------------------------------------------------------
 
     def next(self,
-             className: t.Union[t.Type[Music21Object], str, None] = None,
+             className: type[Music21Object]|str|None = None,
              *,
              activeSiteOnly=False):
         '''
@@ -2081,8 +2229,8 @@ class Music21Object(prebase.ProtoM21Object):
         >>> nextM3 is m4
         True
 
-        Note that calling next() repeatedly gives...the same object.  You'll want to
-        call next on that object...
+        Note that calling next() repeatedly gives the same object.  You'll want to
+        call next on that object.
 
         >>> m3.next('Measure') is s.parts[0].measure(4)
         True
@@ -2114,11 +2262,11 @@ class Music21Object(prebase.ProtoM21Object):
         <music21.note.Note B>
 
         Notice though that when we get to the end of the set of measures, something
-        interesting happens (maybe it shouldn't? don't count on this...): we descend
+        interesting happens (maybe it shouldn't? don't count on this.): we descend
         into the last measure and give its elements instead.
 
-        We'll leave o where it is (m8 now) to demonstrate what happens, and also
-        print its Part for more information...
+        We'll leave `o` where it is (m8 now) to demonstrate what happens, and also
+        print its Part for more information:
 
         >>> while o is not None:
         ...     print(o, o.getContextByClass(stream.Part))
@@ -2134,7 +2282,7 @@ class Music21Object(prebase.ProtoM21Object):
         <music21.note.Note F#> <music21.stream.Part Soprano>
         <music21.bar.Barline type=final> <music21.stream.Part Soprano>
 
-        * changed in v.6 -- added activeSiteOnly -- see description in `.contextSites()`
+        * Changed in v6: added activeSiteOnly -- see description in `.contextSites()`.
         '''
         allSiteContexts = list(self.contextSites(
             returnSortTuples=True,
@@ -2174,7 +2322,7 @@ class Music21Object(prebase.ProtoM21Object):
             raise Music21Exception('Maximum recursion!')
 
     def previous(self,
-                 className: t.Union[t.Type[Music21Object], str, None] = None,
+                 className: type[Music21Object]|str|None = None,
                  *,
                  activeSiteOnly=False):
         '''
@@ -2212,15 +2360,16 @@ class Music21Object(prebase.ProtoM21Object):
         <music21.note.Note E>
         <music21.meter.TimeSignature 4/4>
         f# minor
+        <music21.tempo.MetronomeMark Quarter=96 (playback only)>
         <music21.clef.TrebleClef>
         <music21.stream.Measure 0 offset=0.0>
         P2: Alto: Instrument 2
         <music21.stream.Part Alto>
         <music21.stream.Part Soprano>
         <music21.metadata.Metadata object at 0x11116d080>
-        <music21.stream.Score 0x10513af98>
+        <music21.stream.Score bach/bwv66.6.mxl>
 
-        * changed in v.6 -- added activeSiteOnly -- see description in `.contextSites()`
+        * Changed in v6: added activeSiteOnly -- see description in `.contextSites()`.
         '''
         # allSiteContexts = list(self.contextSites(returnSortTuples=True))
         # maxRecurse = 20
@@ -2250,7 +2399,7 @@ class Music21Object(prebase.ProtoM21Object):
             return prevEl
         else:
             # okay, go up to next level
-            activeS = self.activeSite  # might be None...
+            activeS = self.activeSite  # might be None
             if activeS is None:
                 return None
             asTree = activeS.asTree(classList=[className], flatten=False)
@@ -2263,61 +2412,19 @@ class Music21Object(prebase.ProtoM21Object):
             else:
                 return prevNode.payload
 
-    # end contexts...
+    # end contexts
     # --------------------------------------------------------------------------------
 
     # -------------------------------------------------------------------------
     # properties
 
-    def _getActiveSite(self):
-        # can be None
-        if sites.WEAKREF_ACTIVE:
-            if self._activeSite is None:  # leave None
-                return None
-            else:  # even if current activeSite is not a weakref, this will work
-                # environLocal.printDebug(['_getActiveSite() called:',
-                #                          'self._activeSite', self._activeSite])
-                return common.unwrapWeakref(self._activeSite)
-        else:  # pragma: no cover
-            return self._activeSite
-
-    def _setActiveSite(self, site: t.Union['music21.stream.Stream', None]):
-        # environLocal.printDebug(['_setActiveSite() called:', 'self', self, 'site', site])
-
-        # NOTE: this is a performance intensive call
-        if site is not None:
-            try:
-                storedOffset = site.elementOffset(self)
-            except SitesException as se:
-                raise SitesException(
-                    'activeSite cannot be set for '
-                    + f'object {self} not in the Stream {site}'
-                ) from se
-
-            self._activeSiteStoredOffset = storedOffset
-            # siteId = id(site)
-            # if not self.sites.hasSiteId(siteId):  # This should raise a warning, should not happen
-            #    # environLocal.warn('Adding a siteDict entry for a ' +
-            #    #                        'site that should already be there!')
-            #    self.sites.add(site, idKey=siteId)
-        else:
-            self._activeSiteStoredOffset = None
-
-        if sites.WEAKREF_ACTIVE:
-            if site is None:  # leave None alone
-                self._activeSite = None
-            else:
-                self._activeSite = common.wrapWeakref(site)
-        else:  # pragma: no cover
-            self._activeSite = site
-
-    activeSite = property(_getActiveSite,
-                          _setActiveSite,
-                          doc='''
+    @property
+    def activeSite(self):
+        '''
         A reference to the most-recent object used to
         contain this object. In most cases, this will be a
         Stream or Stream sub-class. In most cases, an object's
-        activeSite attribute is automatically set when an the
+        activeSite attribute is automatically set when the
         object is attached to a Stream.
 
 
@@ -2338,7 +2445,48 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n.activeSite = p
         >>> n.offset
         20.0
-        ''')
+        '''
+        # can be None
+        if WEAKREF_ACTIVE:
+            if self._activeSite is None:  # leave None
+                return None
+            else:  # even if current activeSite is not a weakref, this will work
+                # environLocal.printDebug(['activeSite getter called:',
+                #                          'self._activeSite', self._activeSite])
+                return common.unwrapWeakref(self._activeSite)
+        else:  # pragma: no cover
+            return self._activeSite
+
+    @activeSite.setter
+    def activeSite(self, site: stream.Stream|None):
+        # environLocal.printDebug(['activeSite setter called:', 'self', self, 'site', site])
+
+        # NOTE: this is a performance intensive call
+        if site is not None:
+            try:
+                storedOffset = site.elementOffset(self)
+            except SitesException as se:
+                raise SitesException(
+                    'activeSite cannot be set for '
+                    f'object {self} not in the Stream {site}'
+                ) from se
+
+            self._activeSiteStoredOffset = storedOffset
+            # siteId = id(site)
+            # if not self.sites.hasSiteId(siteId):  # This should raise a warning, should not happen
+            #    # environLocal.warn('Adding a siteDict entry for a '
+            #    #                   'site that should already be there!')
+            #    self.sites.add(site, idKey=siteId)
+        else:
+            self._activeSiteStoredOffset = None
+
+        if WEAKREF_ACTIVE:
+            if site is None:  # leave None alone
+                self._activeSite = None
+            else:
+                self._activeSite = common.wrapWeakref(site)
+        else:  # pragma: no cover
+            self._activeSite = site
 
     @property
     def offset(self) -> OffsetQL:
@@ -2374,7 +2522,7 @@ class Music21Object(prebase.ProtoM21Object):
         thus the place where `.offset` looks to find its number.
 
         >>> m2 = stream.Measure()
-        >>> m2.insert(3.0/5, n1)
+        >>> m2.insert(3/5, n1)
         >>> m2.number = 5
         >>> n1.offset
         Fraction(3, 5)
@@ -2395,19 +2543,16 @@ class Music21Object(prebase.ProtoM21Object):
         >>> n1.offset
         10.0
 
-
         The property can also set the offset for the object if no
         container has been set:
 
-
         >>> n1 = note.Note()
         >>> n1.id = 'hi'
-        >>> n1.offset = 20/3.
+        >>> n1.offset = 20/3
         >>> n1.offset
         Fraction(20, 3)
         >>> float(n1.offset)
         6.666...
-
 
         >>> s1 = stream.Stream()
         >>> s1.append(n1)
@@ -2438,10 +2583,10 @@ class Music21Object(prebase.ProtoM21Object):
         When in doubt, use `.getOffsetBySite(streamObj)`
         which is safer or streamObj.elementOffset(self) which is 3x faster.
 
-        Changed in v.8 -- using a Duration object as an offset is not allowed.
+        * Changed in v8: using a Duration object as an offset is not allowed.
         '''
         # There is a branch that does slow searches.
-        # See test/testSerialization to have it active.
+        # See test/serialization to have it active.
 
         # there is a problem if a new activeSite is being set and no offsets have
         # been provided for that activeSite; when self.offset is called,
@@ -2454,7 +2599,7 @@ class Music21Object(prebase.ProtoM21Object):
             if activeSite is None:
                 # it has died since last visit, as is the case with short-lived streams like
                 # .getElementsByClass, so we will return the most recent position
-                return self._activeSiteStoredOffset or 0
+                return self._activeSiteStoredOffset or 0.0
 
             try:
                 o = activeSite.elementOffset(self)
@@ -2482,7 +2627,10 @@ class Music21Object(prebase.ProtoM21Object):
         else:
             self._naiveOffset = offset
 
-    def sortTuple(self, useSite=False, raiseExceptionOnMiss=False):
+    def sortTuple(self,
+                  useSite: t.Literal[False]|stream.Stream|None = False,
+                  raiseExceptionOnMiss: bool = False
+                  ) -> SortTuple:
         '''
         Returns a collections.namedtuple called SortTuple(atEnd, offset, priority, classSortOrder,
         isNotGrace, insertIndex)
@@ -2512,6 +2660,8 @@ class Music21Object(prebase.ProtoM21Object):
         6) The last tie-breaker is the creation time (insertIndex) of the site object
         represented by the activeSite.
 
+        By default, the site used will be the activeSite:
+
         >>> n = note.Note()
         >>> n.offset = 4.0
         >>> n.priority = -3
@@ -2521,7 +2671,7 @@ class Music21Object(prebase.ProtoM21Object):
 
         >>> st = n.sortTuple()
 
-        Check that all these values are the same as above...
+        Check that all these values are the same as above:
 
         >>> st.offset == n.offset
         True
@@ -2542,7 +2692,7 @@ class Music21Object(prebase.ProtoM21Object):
         Inserting the note into the Stream will set the insertIndex.  Most implementations of
         music21 will use a global counter rather than an actual timer.  Note that this is a
         last resort, but useful for things such as multiple Parts inserted in order.  It changes
-        with each run, so we can't display it here...
+        with each run, so we can't display it here.
 
         >>> s = stream.Stream()
         >>> s.insert(n)
@@ -2568,7 +2718,6 @@ class Music21Object(prebase.ProtoM21Object):
         SortTuple(atEnd=1, offset=0.0, priority=0, classSortOrder=-5,
                     isNotGrace=1, insertIndex=...)
 
-
         Normally if there's a site specified and the element is not in the site,
         the offset of None will be used, but if raiseExceptionOnMiss is set to True
         then a SitesException will be raised:
@@ -2584,14 +2733,18 @@ class Music21Object(prebase.ProtoM21Object):
         music21.sites.SitesException: an entry for this object 0x... is not stored in
             stream <music21.stream.Stream aloneStream>
         '''
+        useSiteNoFalse: stream.Stream|None
         if useSite is False:  # False or a Site; since None is a valid site, default is False
-            useSite = self.activeSite
+            useSiteNoFalse = self.activeSite
+        else:
+            useSiteNoFalse = useSite
 
-        if useSite is None:
+        foundOffset: OffsetQL|OffsetSpecial
+        if useSiteNoFalse is None:
             foundOffset = self.offset
         else:
             try:
-                foundOffset = useSite.elementOffset(self, returnSpecial=True)
+                foundOffset = useSiteNoFalse.elementOffset(self, returnSpecial=True)
             except SitesException:
                 if raiseExceptionOnMiss:
                     raise
@@ -2599,28 +2752,26 @@ class Music21Object(prebase.ProtoM21Object):
                     # activeSite may have vanished! or does not have the element
                 foundOffset = self._naiveOffset
 
+        offset: OffsetQL
         if foundOffset == OffsetSpecial.AT_END:
             offset = 0.0
             atEnd = 1
-        else:
-            offset = foundOffset
+        else:  # no other OffsetSpecials currently exist.
+            offset = t.cast(OffsetQL, foundOffset)
             atEnd = 0
 
-        if self.duration.isGrace:
-            isNotGrace = 0
-        else:
-            isNotGrace = 1
+        # avoids expensive duration computation for streams, which can never be grace notes
+        isNotGrace = 1 if self.isStream or not self.duration.isGrace else 0
 
-        if (useSite is not False
-                and self.sites.hasSiteId(id(useSite))):
+        if self.sites.hasSiteId(id(useSite)):
             insertIndex = self.sites.siteDict[id(useSite)].globalSiteIndex
         elif self.activeSite is not None:
             insertIndex = self.sites.siteDict[id(self.activeSite)].globalSiteIndex
-        else:
+        else:  # for None, use this instead of default of -2.
             insertIndex = 0
 
         return SortTuple(atEnd, offset, self.priority,
-                          self.classSortOrder, isNotGrace, insertIndex)
+                         self.classSortOrder, isNotGrace, insertIndex)
 
     # -----------------------------------------------------------------
     @property
@@ -2640,18 +2791,33 @@ class Music21Object(prebase.ProtoM21Object):
 
     @duration.setter
     def duration(self, durationObj: Duration):
-        durationObjAlreadyExists = not (self._duration is None)
+        durationObjAlreadyExists = False
+        if self._duration is not None:
+            try:
+                self._duration.client = None
+            except TypeError:
+                # a FrozenDuration is immutable and has no client to clear
+                if not isinstance(self._duration, FrozenDuration):
+                    raise
+            durationObjAlreadyExists = True
 
         try:
             ql = durationObj.quarterLength
             self._duration = durationObj
-            durationObj.client = self
+            try:
+                durationObj.client = self
+            except TypeError:
+                # a FrozenDuration (e.g. from a TimeSignature) never changes,
+                # so it has nothing to tell a client
+                # if this changes, update __init__ too
+                if not isinstance(durationObj, FrozenDuration):
+                    raise
             if durationObjAlreadyExists:
                 self.informSites({'changedElement': 'duration', 'quarterLength': ql})
 
         except AttributeError as ae:
             # need to permit Duration object assignment here
-            raise Exception(
+            raise TypeError(
                 f'this must be a Duration object, not {durationObj}'
             ) from ae
 
@@ -2670,24 +2836,9 @@ class Music21Object(prebase.ProtoM21Object):
                 # noinspection PyCallingNonCallable
                 s.coreElementsChanged(updateIsFlat=False, keepIndex=True)
 
-    def _getPriority(self):
-        return self._priority
-
-    def _setPriority(self, value):
+    @property
+    def priority(self):
         '''
-        value is an int.
-
-        Informs all sites of the change.
-        '''
-        if not isinstance(value, int):
-            raise ElementException('priority values must be integers.')
-        if self._priority != value:
-            self._priority = value
-            self.informSites({'changedElement': 'priority', 'priority': value})
-
-    priority = property(_getPriority,
-                        _setPriority,
-                        doc='''
         Get and set the priority integer value.
 
         Priority specifies the order of processing from left (lowest number)
@@ -2716,12 +2867,31 @@ class Music21Object(prebase.ProtoM21Object):
         >>> a.priority = 'high'
         Traceback (most recent call last):
         music21.base.ElementException: priority values must be integers.
-        ''')
+        '''
+        return self._priority
+
+    @priority.setter
+    def priority(self, value):
+        '''
+        value is an int.
+
+        Informs all sites of the change.
+        '''
+        if not isinstance(value, int):
+            raise ElementException('priority values must be integers.')
+        if self._priority != value:
+            self._priority = value
+            self.informSites({'changedElement': 'priority', 'priority': value})
 
     # -------------------------------------------------------------------------
     # display and writing
 
-    def write(self, fmt=None, fp=None, **keywords):  # pragma: no cover
+    def write(
+        self,
+        fmt: str|None = None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
         '''
         Write out a file of music notation (or an image, etc.) in a given format.  If
         fp is specified as a file path then the file will be placed there.  If it is not
@@ -2747,19 +2917,22 @@ class Music21Object(prebase.ProtoM21Object):
 
         regularizedConverterFormat, unused_ext = common.findFormat(fmt)
         if regularizedConverterFormat is None:
-            raise Music21ObjectException(f'cannot support showing in this format yet: {fmt}')
+            raise Music21ObjectException(f'cannot support output in this format yet: {fmt}')
 
         formatSubs = fmt.split('.')
         fmt = formatSubs[0]
         subformats = formatSubs[1:]
 
         scClass = common.findSubConverterForFormat(regularizedConverterFormat)
+        if scClass is None:  # pragma: no cover
+            raise Music21ObjectException(f'cannot support output in this format yet: {fmt}')
         formatWriter = scClass()
         return formatWriter.write(self,
-                                  regularizedConverterFormat,
+                                  fmt=regularizedConverterFormat,
                                   fp=fp,
                                   subformats=subformats,
                                   **keywords)
+
 
     def _reprText(self, **keywords):
         '''
@@ -2792,7 +2965,6 @@ class Music21Object(prebase.ProtoM21Object):
             lily.pdf
             lily.svg
             braille
-            vexflow
             musicxml.png
 
         N.B. score.write('lily') returns a bare lilypond file,
@@ -2806,16 +2978,16 @@ class Music21Object(prebase.ProtoM21Object):
         # note that all formats here must be defined in
         # common.VALID_SHOW_FORMATS
         if fmt is None:  # get setting in environment
-            if common.runningUnderIPython():
+            if common.runningInNotebook():
                 try:
                     fmt = environLocal['ipythonShowFormat']
-                except environment.EnvironmentException:
+                except (environment.EnvironmentException, KeyError):
                     fmt = 'ipython.musicxml.png'
             else:
                 fmt = environLocal['showFormat']
         elif fmt.startswith('.'):
             fmt = fmt[1:]
-        elif common.runningUnderIPython() and fmt.startswith('midi'):
+        elif common.runningInNotebook() and fmt.startswith('midi'):
             fmt = 'ipython.' + fmt
 
         regularizedConverterFormat, unused_ext = common.findFormat(fmt)
@@ -2857,8 +3029,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> [e for e in noteE.containerHierarchy()]
         [<music21.stream.Measure 1 offset=1.0>,
          <music21.stream.Part Soprano>,
-         <music21.stream.Score 0x1049a5668>]
-
+         <music21.stream.Score bach/bwv66.6.mxl>]
 
         Note that derived objects also can follow the container hierarchy:
 
@@ -2867,7 +3038,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> [e for e in n2.containerHierarchy()]
         [<music21.stream.Measure 1 offset=1.0>,
          <music21.stream.Part Soprano>,
-         <music21.stream.Score 0x1049a5668>]
+         <music21.stream.Score bach/bwv66.6.mxl>]
 
         Unless followDerivation is False:
 
@@ -2882,8 +3053,7 @@ class Music21Object(prebase.ProtoM21Object):
         [<music21.note.Note E>,
          <music21.stream.Measure 1 offset=1.0>,
          <music21.stream.Part Soprano>,
-         <music21.stream.Score 0x1049a5668>]
-
+         <music21.stream.Score bach/bwv66.6.mxl>]
 
         The method follows activeSites, so set the activeSite as necessary.
 
@@ -2897,7 +3067,8 @@ class Music21Object(prebase.ProtoM21Object):
         [<music21.stream.Measure 20 offset=0.0>,
          <music21.stream.Part newPart>]
 
-        * changed in v.5.7: followDerivation and includeNonStreamDerivations are now keyword only
+        * Changed in v5.7: `followDerivation` and
+          `includeNonStreamDerivations` are now keyword only.
         '''
         post = []
         focus = self
@@ -2938,7 +3109,7 @@ class Music21Object(prebase.ProtoM21Object):
         Split an Element into two Elements at a provided
         `quarterLength` (offset) into the Element.
 
-        Returns a specialized tuple that also has
+        Returns a specialized tuple (_SplitTuple) that also has
         a .spannerList element which is a list of spanners
         that were created during the split, such as by splitting a trill
         note into more than one trill.
@@ -2983,8 +3154,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> st.spannerList
         [<music21.expressions.TrillExtension <music21.note.Note C#><music21.note.Note C#>>]
 
-
-
         Make sure that ties and accidentals remain as they should be:
 
         >>> d = note.Note('D#4')
@@ -2998,7 +3167,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> f.pitch.accidental.displayStatus
         False
 
-        Should be the same for chords...
+        Should be the same for chords:
 
         >>> g = chord.Chord(['C4', 'E4', 'G#4'])
         >>> g.duration.quarterLength = 3.0
@@ -3012,7 +3181,6 @@ class Music21Object(prebase.ProtoM21Object):
 
         >>> h[2].pitch.accidental.displayStatus, i[2].pitch.accidental.displayStatus
         (None, False)
-
 
         If quarterLength == self.quarterLength then the second element will be None.
 
@@ -3032,7 +3200,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> firstPart is n
         False
 
-
         If quarterLength > self.quarterLength then a DurationException will be raised:
 
         >>> n = note.Note()
@@ -3042,16 +3209,19 @@ class Music21Object(prebase.ProtoM21Object):
         music21.duration.DurationException: cannot split a duration (0.5)
             at this quarterLength (7/10)
 
-        Changed in v7. -- all but quarterLength are keyword only
+        * Changed in v7: all but quarterLength are keyword only.
         '''
         from music21 import chord
         from music21 import note
+
+        st: _SplitTuple
+
         quarterLength = opFrac(quarterLength)
 
         if quarterLength > self.duration.quarterLength:
             raise DurationException(
                 f'cannot split a duration ({self.duration.quarterLength}) '
-                + f'at this quarterLength ({quarterLength})'
+                f'at this quarterLength ({quarterLength})'
             )
 
         if retainOrigin is True:
@@ -3062,7 +3232,7 @@ class Music21Object(prebase.ProtoM21Object):
 
         # clear lyrics from remaining parts
         if isinstance(eRemain, note.GeneralNote):
-            emptyLyrics: t.List['music21.note.Lyric'] = []
+            emptyLyrics: list[note.Lyric] = []
             # not sure why isinstance check is not picking this up.
             eRemain.lyrics = emptyLyrics  # pylint: disable=attribute-defined-outside-init
 
@@ -3070,7 +3240,7 @@ class Music21Object(prebase.ProtoM21Object):
         for listType in ('expressions', 'articulations'):
             if hasattr(e, listType):
                 temp = getattr(e, listType)
-                setattr(e, listType, [])  # pylint: disable=attribute-defined-outside-init
+                setattr(e, listType, [])
                 setattr(eRemain, listType, [])
                 for thisExpression in temp:  # using thisExpression as a shortcut for expr or art.
                     if hasattr(thisExpression, 'splitClient'):  # special method (see Trill)
@@ -3139,9 +3309,7 @@ class Music21Object(prebase.ProtoM21Object):
 
         elif addTies and isinstance(e, chord.Chord) and isinstance(eRemain, chord.Chord):
             # the last isinstance is redundant, but MyPy needs it.
-            for i in range(len(e.notes)):
-                component = e.notes[i]
-                remainComponent = eRemain.notes[i]
+            for component, remainComponent in zip(e.notes, eRemain.notes):
                 forceEndTieType = 'stop'
                 if component.tie is not None:
                     # the last tie of what was formally a start should
@@ -3188,15 +3356,19 @@ class Music21Object(prebase.ProtoM21Object):
 
     def splitByQuarterLengths(
         self,
-        quarterLengthList: t.List[t.Union[int, float]],
+        quarterLengthList: list[int|float|fractions.Fraction],
         addTies=True,
         displayTiedAccidentals=False
     ) -> _SplitTuple:
         '''
-        Given a list of quarter lengths, return a list of
+        Given a list of quarter lengths, return a "SplitTuple" of
         Music21Object objects, copied from this Music21Object,
         that are partitioned and tied with the specified quarter
         length list durations.
+
+        The SplitTuple will also have a .spannerList which
+        contains a list of spanner created during the split, such as by splitting a trill
+        note into more than one trill.
 
         TODO: unite into a "split" function -- document obscure uses.
 
@@ -3209,23 +3381,24 @@ class Music21Object(prebase.ProtoM21Object):
         if opFrac(sum(quarterLengthList)) != self.duration.quarterLength:
             raise Music21ObjectException(
                 'cannot split by quarter length list whose sum is not '
-                + 'equal to the quarterLength duration of the source: '
-                + f'{quarterLengthList}, {self.duration.quarterLength}'
+                'equal to the quarterLength duration of the source: '
+                f'{quarterLengthList}, {self.duration.quarterLength}'
             )
 
         # if nothing to do
         if len(quarterLengthList) == 1:
             # return a copy of self in a list
             return _SplitTuple([copy.deepcopy(self)])
-        elif len(quarterLengthList) <= 1:
+        elif not quarterLengthList:
             raise Music21ObjectException(
                 f'cannot split by this quarter length list: {quarterLengthList}.')
 
-        eList = []
+        eList: list[Music21Object] = []
         spannerList = []  # this does not fully work with trills over multiple splits yet.
         eRemain = copy.deepcopy(self)
-        for qlIndex in range(len(quarterLengthList) - 1):
-            qlSplit = quarterLengthList[qlIndex]
+
+        st: _SplitTuple
+        for qlSplit in quarterLengthList[:-1]:
             st = eRemain.splitAtQuarterLength(qlSplit,
                                               addTies=addTies,
                                               displayTiedAccidentals=displayTiedAccidentals)
@@ -3305,7 +3478,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> g.tie is None
         True
 
-
         It should work for complex notes with tuplets.
 
         (this duration occurs in Modena A, Le greygnour bien, from the ars subtilior, c. 1380;
@@ -3344,9 +3516,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> (last.duration.type, last.duration.dots, last.duration.tuplets)
         ('64th', 0, (<music21.duration.Tuplet 3/2/64th>,))
 
-
         TODO: unite this and other functions into a "split" function -- document obscure uses.
-
         '''
         atm = self.duration.aggregateTupletMultiplier()
         quarterLengthList = [opFrac(c.quarterLength * atm) for c in self.duration.components]
@@ -3356,7 +3526,7 @@ class Music21Object(prebase.ProtoM21Object):
     # temporal and beat based positioning
 
     @property
-    def measureNumber(self) -> t.Optional[int]:
+    def measureNumber(self) -> int|None:
         # noinspection PyShadowingNames
         '''
         Return the measure number of a :class:`~music21.stream.Measure` that contains this
@@ -3366,7 +3536,7 @@ class Music21Object(prebase.ProtoM21Object):
         default Measure objects
         have measure number 0.
 
-        If an object belongs to multiple measures (not in the same hierarchy...)
+        If an object belongs to multiple measures (not in the same hierarchy)
         then it returns the
         measure number of the :meth:`~music21.base.Music21Object.activeSite` if that is a
         :class:`~music21.stream.Measure` object.  Otherwise, it will use
@@ -3393,7 +3563,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> m2.number = 11
         >>> n2.measureNumber
         11
-
 
         The most recent measure added to is used unless activeSite is a measure:
 
@@ -3425,10 +3594,11 @@ class Music21Object(prebase.ProtoM21Object):
             for cs in self.contextSites():
                 m = cs[0]
                 if m.isMeasure:
-                    mNumber = m.number
+                    # mypy does not know that isMeasure is a typeGuard.
+                    mNumber = m.number  # type: ignore
         return mNumber
 
-    def _getMeasureOffset(self, includeMeasurePadding=True) -> t.Union[float, fractions.Fraction]:
+    def _getMeasureOffset(self, includeMeasurePadding: bool = True) -> OffsetQL:
         # noinspection PyShadowingNames
         '''
         Try to obtain the nearest Measure that contains this object,
@@ -3450,7 +3620,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> [n._getMeasureOffset() for n in m.notes]
         [0.0, 0.5, 1.0, 1.5]
 
-        >>> m.paddingLeft = 2
+        >>> m.paddingLeft = 2.0
         >>> [n._getMeasureOffset() for n in m.notes]
         [2.0, 2.5, 3.0, 3.5]
         >>> [n._getMeasureOffset(includeMeasurePadding=False) for n in m.notes]
@@ -3458,13 +3628,13 @@ class Music21Object(prebase.ProtoM21Object):
         '''
         from music21 import stream
 
-        # TODO: v8 -- expose as public.
+        # TODO: expose as public.
         activeS = self.activeSite
-        if activeS is not None and activeS.isMeasure:
+        if activeS is not None and isinstance(activeS, stream.Measure):
             # environLocal.printDebug(['found activeSite as Measure, using for offset'])
             offsetLocal = activeS.elementOffset(self)
-            if includeMeasurePadding:
-                offsetLocal += activeS.paddingLeft
+            if includeMeasurePadding and activeS.paddingLeft:
+                offsetLocal = opFrac(offsetLocal + activeS.paddingLeft)
         else:
             # environLocal.printDebug(['did not find activeSite as Measure,
             #    doing context search', 'self.activeSite', self.activeSite])
@@ -3475,8 +3645,8 @@ class Music21Object(prebase.ProtoM21Object):
                 # environLocal.printDebug(['using found Measure for offset access'])
                 try:
                     offsetLocal = m.elementOffset(self)
-                    if includeMeasurePadding:
-                        offsetLocal += m.paddingLeft
+                    if includeMeasurePadding and m.paddingLeft:
+                        offsetLocal = opFrac(offsetLocal + m.paddingLeft)
                 except SitesException:
                     offsetLocal = self.offset
 
@@ -3489,14 +3659,14 @@ class Music21Object(prebase.ProtoM21Object):
         #     ['_getMeasureOffset(): found local offset as:', offsetLocal, self])
         return offsetLocal
 
-    def _getTimeSignatureForBeat(self) -> 'music21.meter.TimeSignature':
+    def _getTimeSignatureForBeat(self) -> meter.TimeSignature:
         '''
         used by all the _getBeat, _getBeatDuration, _getBeatStrength functions.
 
         extracted to make sure that all three of the routines use the same one.
         '''
         from music21 import meter
-        ts: t.Optional[meter.TimeSignature] = self.getContextByClass(
+        ts: meter.TimeSignature|None = self.getContextByClass(
             meter.TimeSignature,
             getElementMethod=ElementSearch.AT_OR_BEFORE_OFFSET
         )
@@ -3505,7 +3675,7 @@ class Music21Object(prebase.ProtoM21Object):
         return ts
 
     @property
-    def beat(self) -> t.Union[fractions.Fraction, float]:
+    def beat(self) -> fractions.Fraction|float:
         # noinspection PyShadowingNames
         '''
         Return the beat of this object as found in the most
@@ -3521,7 +3691,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> [n.beat for n in m.notes]
         [1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
 
-
         Fractions are returned for positions that cannot be represented perfectly using floats:
 
         >>> m.timeSignature = meter.TimeSignature('6/8')
@@ -3533,7 +3702,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> s.repeatAppend(note.Note(), 8)
         >>> [n.beat for n in s.notes]
         [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0]
-
 
         Notes inside flat streams can still find the original beat placement from outer
         streams:
@@ -3552,7 +3720,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> p.append([m1, m2])
         >>> [n.beat for n in p.flatten().notes]
         [1.0, 1.5, 2.0, 2.5, 1.0, 1.5, 2.0, 2.5]
-
 
         Fractions print out as improper fraction strings
 
@@ -3587,9 +3754,8 @@ class Music21Object(prebase.ProtoM21Object):
         >>> math.isnan(isolatedNote.beat)
         True
 
-
-        Changed in v.6.3 -- returns `nan` if
-        there is no TimeSignature in sites.  Previously raised an exception.
+        * Changed in v6.3: returns `nan` if there is no TimeSignature in sites.
+          Previously raised an exception.
         '''
         try:
             ts = self._getTimeSignatureForBeat()
@@ -3604,7 +3770,6 @@ class Music21Object(prebase.ProtoM21Object):
         this object as found in the most recently positioned
         Measure. Beat values count from 1 and contain a
         fractional designation to show progress through the beat.
-
 
         >>> n = note.Note(type='eighth')
         >>> m = stream.Measure()
@@ -3630,8 +3795,8 @@ class Music21Object(prebase.ProtoM21Object):
         >>> isolatedNote.beatStr
         'nan'
 
-        Changed in v.6.3 -- returns 'nan' if
-        there is no TimeSignature in sites.  Previously raised an exception.
+        * Changed in v6.3: returns 'nan' if there is no TimeSignature in sites.
+          Previously raised an exception.
         '''
         try:
             ts = self._getTimeSignatureForBeat()
@@ -3640,9 +3805,9 @@ class Music21Object(prebase.ProtoM21Object):
             return 'nan'
 
     @property
-    def beatDuration(self) -> Duration:
+    def beatDuration(self) -> FrozenDuration:
         '''
-        Return a :class:`~music21.duration.Duration` of the beat
+        Return a :class:`~music21.duration.FrozenDuration` of the beat
         active for this object as found in the most recently
         positioned Measure.
 
@@ -3658,7 +3823,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> m.repeatAppend(n, 6)
         >>> n0 = m.notes.first()
         >>> n0.beatDuration
-        <music21.duration.Duration 1.0>
+        <music21.duration.FrozenDuration 1.0>
 
         Notice that the beat duration is the same for all these notes
         and has nothing to do with the duration of the element itself
@@ -3685,16 +3850,28 @@ class Music21Object(prebase.ProtoM21Object):
 
         >>> isolatedNote = note.Note('E4')
         >>> isolatedNote.beatDuration
-        <music21.duration.Duration 0.0>
+        <music21.duration.FrozenDuration 0.0>
 
-        Changed in v.6.3 -- returns a duration.Duration object of length 0 if
-        there is no TimeSignature in sites.  Previously raised an exception.
+        If you want to modify the frozen beatDuration, call unfreeze on it and
+        assign it to a new variable:
+
+        >>> bd = n0.beatDuration
+        >>> bd
+        <music21.duration.FrozenDuration 1.5>
+        >>> bdThaw = bd.unfreeze()
+        >>> bdThaw.type = 'eighth'
+        >>> bdThaw
+        <music21.duration.Duration 0.75>
+
+        * Changed in v6.3: returns a duration.Duration object of length 0 if
+          there is no TimeSignature in sites.  Previously raised an exception.
+        * Changed in v11: returns a :class:`~music21.duration.FrozenDuration`.
         '''
         try:
             ts = self._getTimeSignatureForBeat()
             return ts.getBeatDuration(ts.getMeasureOffsetOrMeterModulusOffset(self))
         except Music21ObjectException:
-            return Duration(0)
+            return FrozenDuration(quarterLength=0.0)
 
     @property
     def beatStrength(self) -> float:
@@ -3705,7 +3882,6 @@ class Music21Object(prebase.ProtoM21Object):
         TimeSignature's accent MeterSequence weights. If the offset
         of this object does not match a defined accent weight, a
         minimum accent weight will be returned.
-
 
         >>> n = note.Note(type='eighth')
         >>> m = stream.Measure()
@@ -3726,7 +3902,6 @@ class Music21Object(prebase.ProtoM21Object):
         >>> [n.beatStrength for n in m.notes]
         [1.0, 0.25, 0.25, 0.5, 0.25, 0.25]
 
-
         Importantly, the actual numbers here have no particular meaning.  You cannot
         "add" two beatStrengths of 0.25 and say that they have the same beat strength
         as one note of 0.5.  Only the ordinal relations really matter.  Even taking
@@ -3745,14 +3920,12 @@ class Music21Object(prebase.ProtoM21Object):
         >>> [n.beatStrength for n in s.notes]
         [1.0, 0.25, 0.5, 0.25, 1.0, 0.25, 0.5, 0.25, 1.0, 0.25, 0.5, 0.25]
 
-
         Changing the meter changes the output, of course, as can be seen from the
         fourth quarter note onward:
 
         >>> s.insert(4.0, meter.TimeSignature('3/4'))
         >>> [n.beatStrength for n in s.notes]
         [1.0, 0.25, 0.5, 0.25, 1.0, 0.5, 0.5, 1.0, 0.5, 0.5, 1.0, 0.5]
-
 
         The method returns correct numbers for the prevailing time signature
         even if no measures have been made:
@@ -3783,7 +3956,7 @@ class Music21Object(prebase.ProtoM21Object):
         >>> isnan(n2.beatStrength)
         True
 
-        Changed in v6.3 -- return 'nan' instead of raising an exception.
+        * Changed in v6.3: return 'nan' instead of raising an exception.
         '''
         try:
             ts = self._getTimeSignatureForBeat()
@@ -3795,31 +3968,9 @@ class Music21Object(prebase.ProtoM21Object):
         except Music21ObjectException:
             return float('nan')
 
-    def _getSeconds(self) -> float:
-        from music21 import tempo
-        # do not search of duration is zero
-        if self.duration.quarterLength == 0.0:
-            return 0.0
-
-        ti = self.getContextByClass(tempo.TempoIndication)
-        if ti is None:
-            return float('nan')
-        mm = ti.getSoundingMetronomeMark()
-        # once we have mm, simply pass in this duration
-        return mm.durationToSeconds(self.duration)
-
-    def _setSeconds(self, value: t.Union[int, float]) -> None:
-        from music21 import tempo
-        ti = self.getContextByClass(tempo.TempoIndication)
-        if ti is None:
-            raise Music21ObjectException('this object does not have a TempoIndication in Sites')
-        mm = ti.getSoundingMetronomeMark()
-        self.duration = mm.secondsToDuration(value)
-        for s in self.sites.get(excludeNone=True):
-            if self in s.elements:
-                s.coreElementsChanged()  # highest time is changed.
-
-    seconds = property(_getSeconds, _setSeconds, doc='''
+    @property
+    def seconds(self) -> float:
+        '''
         Get or set the duration of this object in seconds, assuming
         that this object has a :class:`~music21.tempo.MetronomeMark`
         or :class:`~music21.tempo.MetricModulation`
@@ -3897,12 +4048,35 @@ class Music21Object(prebase.ProtoM21Object):
         >>> r.duration.type
         'half'
 
-        Changed in v6.3 -- return nan instead of raising an exception.
-        ''')
+        * Changed in v6.3: return `nan` instead of raising an exception.
+        '''
+        from music21 import tempo
+        # do not search if duration is zero
+        if self.duration.quarterLength == 0.0:
+            return 0.0
+
+        ti = self.getContextByClass(tempo.TempoIndication)
+        if ti is None:
+            return float('nan')
+        mm = ti.getSoundingMetronomeMark()
+        # once we have mm, simply pass in this duration
+        return mm.durationToSeconds(self.duration)
+
+    @seconds.setter
+    def seconds(self, value: int|float) -> None:
+        from music21 import tempo
+        ti = self.getContextByClass(tempo.TempoIndication)
+        if ti is None:
+            raise Music21ObjectException('this object does not have a TempoIndication in Sites')
+        mm = ti.getSoundingMetronomeMark()
+        self.duration = mm.secondsToDuration(value)
+        for s in self.sites.get(excludeNone=True):
+            if self in s.elements:
+                s.coreElementsChanged()  # highest time is changed.
 
 
 # ------------------------------------------------------------------------------
-
+_m21ObjDefaultDefinedKeys: tuple[str, ...] = tuple(dir(Music21Object()))
 
 class ElementWrapper(Music21Object):
     '''
@@ -3967,19 +4141,53 @@ class ElementWrapper(Music21Object):
     <music21.base.ElementWrapper id=0_wrapper offset=0.0 obj='<...Wave_read object...'>
     <music21.base.ElementWrapper id=1_wrapper offset=1.0 obj='<...Wave_read object...'>
     <music21.base.ElementWrapper offset=2.0 obj='<...Wave_read object...>'>
+
+    Equality
+    --------
+    Two ElementWrappers are equal if they would be equal as Music21Objects and they
+    wrap objects that are equal.
+
+    >>> list1 = ['a', 'b', 'c']
+    >>> a = base.ElementWrapper(list1)
+    >>> a.offset = 3.0
+
+    >>> list2 = ['a', 'b', 'c']
+    >>> b = base.ElementWrapper(list2)
+    >>> b.offset = 3.0
+    >>> a == b
+    True
+    >>> a is not b
+    True
+
+    Offset does not need to be equal for equality:
+
+    >>> b.offset = 4.0
+    >>> a == b
+    True
+
+    But elements must compare equal
+
+    >>> list2.append('d')
+    >>> a == b
+    False
+
+    * Changed in v9: completely different approach to equality, unified w/
+      the rest of music21.
     '''
-    obj: t.Any = None
+    equalityAttributes = ('obj',)
 
     _DOC_ORDER = ['obj']
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'obj': '''
         The object this wrapper wraps. It should not be a Music21Object, since
         if so, you might as well put that directly into the Stream itself.''',
     }
 
-    def __init__(self, obj: t.Any = None):
-        super().__init__()
-        self.obj = obj  # object stored here
+    def __init__(self, obj: t.Any = None, **keywords):
+        # note that because of how __setattr__ is overridden and needs
+        # to have a self.obj, we set this here.
+        self.obj: t.Any = obj  # object stored here
+        super().__init__(**keywords)
 
     # -------------------------------------------------------------------------
 
@@ -3995,42 +4203,10 @@ class ElementWrapper(Music21Object):
         else:
             return f'offset={self.offset} obj={shortObj!r}'
 
-    def __eq__(self, other) -> bool:
-        '''
-        Test ElementWrapper equality
-
-        >>> import music21
-        >>> n = note.Note('C#')
-        >>> a = music21.ElementWrapper(n)
-        >>> a.offset = 3.0
-        >>> b = music21.ElementWrapper(n)
-        >>> b.offset = 3.0
-        >>> a == b
-        True
-        >>> a is not b
-        True
-        >>> c = music21.ElementWrapper(n)
-        >>> c.offset = 2.0
-        >>> c.offset
-        2.0
-        >>> a == c
-        False
-        '''
-        # TODO: call super on eq.
-        for other_prop in ('obj', 'offset', 'priority', 'groups', 'activeSite', 'duration'):
-            if not hasattr(other, other_prop):
-                return False
-
-        if (self.obj == other.obj
-                and self.offset == other.offset
-                and self.priority == other.priority
-                and self.groups == other.groups
-                and self.duration == self.duration):
-            return True
-        else:
-            return False
-
     def __setattr__(self, name: str, value: t.Any) -> None:
+        if name == 'obj':
+            object.__setattr__(self, 'obj', value)
+            return
         # environLocal.printDebug(['calling __setattr__ of ElementWrapper', name, value])
 
         # if in the ElementWrapper already, set that first
@@ -4039,16 +4215,17 @@ class ElementWrapper(Music21Object):
 
         # if not, change the attribute in the stored object
         storedObj = object.__getattribute__(self, 'obj')
-        if (name not in ('offset', '_offset', '_activeSite')
+        if (name not in _m21ObjDefaultDefinedKeys
                 and storedObj is not None
                 and hasattr(storedObj, name)):
             setattr(storedObj, name, value)
-        # unless neither has the attribute, in which case add it to the ElementWrapper
         else:
+            # unless neither has the attribute, in which case add it to the ElementWrapper
             object.__setattr__(self, name, value)
 
     def __getattr__(self, name: str) -> t.Any:
-        '''This method is only called when __getattribute__() fails.
+        '''
+        This method is only called when __getattribute__() fails.
         Using this also avoids the potential recursion problems of subclassing
         __getattribute__()_
 
@@ -4061,1240 +4238,21 @@ class ElementWrapper(Music21Object):
         return object.__getattribute__(storedObj, name)
 
 
-# -----------------------------------------------------------------------------
-class TestMock(Music21Object):
-    pass
-
-
 class Test(unittest.TestCase):
-
+    '''
+    All other tests moved to test/base.py
+    '''
     def testCopyAndDeepcopy(self):
-        '''
-        Test copying all objects defined in this module
-        '''
-        for part in sys.modules[self.__module__].__dict__:
-            match = False
-            for skip in ['_', '__', 'Test', 'Exception']:
-                if part.startswith(skip) or part.endswith(skip):
-                    match = True
-            if match:
-                continue
-            name = getattr(sys.modules[self.__module__], part)
-            # noinspection PyTypeChecker
-            if callable(name) and not isinstance(name, types.FunctionType):
-                try:  # see if obj can be made w/ args
-                    obj = name()
-                except TypeError:
-                    continue
-                try:
-                    i = copy.copy(obj)
-                    j = copy.deepcopy(obj)
-                except TypeError as e:
-                    self.fail(f'Could not copy {obj}: {e}')
-
-    def testM21ObjRepr(self):
-        from music21 import base
-        a = base.Music21Object()
-        address = hex(id(a))
-        self.assertEqual(repr(a), f'<music21.base.Music21Object object at {address}>')
-
-    def testObjectCreation(self):
-        a = TestMock()
-        a.groups.append('hello')
-        a.id = 'hi'
-        a.offset = 2.0
-        self.assertEqual(a.offset, 2.0)
-
-    def testElementEquality(self):
-        from music21 import note
-        n = note.Note('F-')
-        a = ElementWrapper(n)
-        a.offset = 3.0
-        c = ElementWrapper(n)
-        c.offset = 3.0
-        self.assertEqual(a, c)
-        self.assertIsNot(a, c)
-        b = ElementWrapper(n)
-        b.offset = 2.0
-        self.assertNotEqual(a, b)
-
-    def testNoteCreation(self):
-        from music21 import note
-        n = note.Note('A')
-        n.offset = 1.0  # duration.Duration('quarter')
-        n.groups.append('flute')
-
-        b = copy.deepcopy(n)
-        b.offset = 2.0  # duration.Duration('half')
-
-        self.assertFalse(n is b)
-        n.pitch.accidental = '-'
-        self.assertEqual(b.name, 'A')
-        self.assertEqual(n.offset, 1.0)
-        self.assertEqual(b.offset, 2.0)
-        n.groups[0] = 'bassoon'
-        self.assertFalse('flute' in n.groups)
-        self.assertTrue('flute' in b.groups)
-
-    def testOffsets(self):
-        from music21 import note
-        a = ElementWrapper(note.Note('A#'))
-        a.offset = 23.0
-        self.assertEqual(a.offset, 23.0)
-
-    def testObjectsAndElements(self):
-        from music21 import note
-        from music21 import stream
-        note1 = note.Note('B-')
-        note1.duration.type = 'whole'
-        stream1 = stream.Stream()
-        stream1.append(note1)
-        unused_subStream = stream1.notes
-
-    def testM21BaseDeepcopy(self):
-        '''
-        Test copying
-        '''
-        a = Music21Object()
-        a.id = 'test'
-        b = copy.deepcopy(a)
-        self.assertNotEqual(a, b)
-        self.assertEqual(b.id, 'test')
-
-    def testM21BaseSites(self):
-        '''
-        Basic testing of M21 base object sites
-        '''
-        from music21 import stream
-        from music21 import base  # self import needed.
-        a = base.Music21Object()
-        b = stream.Stream()
-
-        # storing a single offset does not add a Sites entry
-        a.offset = 30
-        # all offsets are store in locations
-        self.assertEqual(len(a.sites), 1)
-        self.assertEqual(a._naiveOffset, 30.0)
-        self.assertEqual(a.offset, 30.0)
-
-        # assigning a activeSite directly  # v2.1. no longer allowed if not in site
-        def assignActiveSite(aa, bb):
-            aa.activeSite = bb
-
-        self.assertRaises(SitesException, assignActiveSite, a, b)
-        # now we have two offsets in locations
-        b.insert(a)
-        self.assertEqual(len(a.sites), 2)
-        self.assertEqual(a.activeSite, b)
-
-        a.offset = 40
-        # still have activeSite
-        self.assertEqual(a.activeSite, b)
-        # now the offset returns the value for the current activeSite
-        # b.setElementOffset(a, 40.0)
-        self.assertEqual(a.offset, 40.0)
-
-        # assigning a activeSite to None
-        a.activeSite = None
-        # properly returns original offset
-        self.assertEqual(a.offset, 30.0)
-        # we still have two locations stored
-        self.assertEqual(len(a.sites), 2)
-        self.assertEqual(a.getOffsetBySite(b), 40.0)
-
-    def testM21BaseLocationsCopy(self):
-        '''
-        Basic testing of M21 base object
-        '''
-        from music21 import stream
-        from music21 import base
-        a = stream.Stream()
-        a.id = 'a obj'
-        b = base.Music21Object()
-        b.id = 'b obj'
-
-        b.id = 'test'
-        a.insert(0, b)
-        c = copy.deepcopy(b)
-        c.id = 'c obj'
-
-        # have two locations: None, and that set by assigning activeSite
-        self.assertEqual(len(b.sites), 2)
-        dummy = c.sites
-        # c is in 1 site, None, because it is a copy of b
-        self.assertEqual(len(c.sites), 1)
-
-    def testM21BaseLocationsCopyB(self):
-        # the active site of a deepcopy should not be the same?
-        # self.assertEqual(post[-1].activeSite, a)
-        from music21 import stream
-        from music21 import base
-        a = stream.Stream()
-        b = base.Music21Object()
-        b.id = 'test'
-        a.insert(30, b)
-        b.activeSite = a
-
-        d = stream.Stream()
-        self.assertEqual(b.activeSite, a)
-        self.assertEqual(len(b.sites), 2)
-        c = copy.deepcopy(b)
-        self.assertIs(c.activeSite, None)
-        d.insert(20, c)
-        self.assertEqual(len(c.sites), 2)
-
-        # this works because the activeSite is being set on the object
-        # the copied activeSite has been deepcopied, and cannot now be accessed
-        # this fails! post[-1].getOffsetBySite(a)
-
-    def testSitesSearch(self):
-        from music21 import note
-        from music21 import stream
-        from music21 import clef
-
-        n1 = note.Note('A')
-        n2 = note.Note('B')
-
-        s1 = stream.Stream(id='s1')
-        s1.insert(10, n1)
-        s1.insert(100, n2)
-
-        c1 = clef.TrebleClef()
-        c2 = clef.BassClef()
-
-        s2 = stream.Stream(id='s2')
-        s2.insert(0, c1)
-        s2.insert(100, c2)
-        s2.insert(10, s1)  # placing s1 here should result in c2 being before n2
-
-        self.assertEqual(s1.getOffsetBySite(s2), 10)
-        # make sure in the context of s1 things are as we expect
-        self.assertEqual(s2.flatten().getElementAtOrBefore(0), c1)
-        self.assertEqual(s2.flatten().getElementAtOrBefore(100), c2)
-        self.assertEqual(s2.flatten().getElementAtOrBefore(20), n1)
-        self.assertEqual(s2.flatten().getElementAtOrBefore(110), n2)
-
-        # note: we cannot do this
-        #    self.assertEqual(s2.flatten().getOffsetBySite(n2), 110)
-        # we can do this:
-        self.assertEqual(n2.getOffsetBySite(s2.flatten()), 110)
-
-        # this seems more idiomatic
-        self.assertEqual(s2.flatten().elementOffset(n2), 110)
-
-        # both notes can find the treble clef in the activeSite stream
-        post = n1.getContextByClass(clef.TrebleClef)
-        self.assertIsInstance(post, clef.TrebleClef)
-
-        post = n2.getContextByClass(clef.TrebleClef)
-        self.assertIsInstance(post, clef.TrebleClef)
-
-        # n1 cannot find a bass clef because it is before the bass clef
-        post = n1.getContextByClass(clef.BassClef)
-        self.assertEqual(post, None)
-
-        # n2 can find a bass clef, due to its shifted position in s2
-        post = n2.getContextByClass(clef.BassClef)
-        self.assertIsInstance(post, clef.BassClef)
-
-    def testSitesMeasures(self):
-        '''Can a measure determine the last Clef used?
-        '''
-        from music21 import corpus
-        from music21 import clef
-        from music21 import stream
-        a = corpus.parse('bach/bwv324.xml')
-        measures = a.parts[0].getElementsByClass(stream.Measure).stream()  # measures of first part
-
-        # the activeSite of measures[1] is set to the new output stream
-        self.assertEqual(measures[1].activeSite, measures)
-        # the source Part should still be a context of this measure
-        self.assertIn(a.parts[0], measures[1].sites)
-
-        # from the first measure, we can get the clef by using
-        # getElementsByClass
-        post = measures[0].getElementsByClass(clef.Clef)
-        self.assertIsInstance(post[0], clef.TrebleClef)
-
-        # make sure we can find offset in a flat representation
-        self.assertRaises(SitesException, a.parts[0].flatten().elementOffset, a.parts[0][3])
-
-        # for the second measure
-        post = a.parts[0][3].getContextByClass(clef.Clef)
-        self.assertIsInstance(post, clef.TrebleClef)
-
-        # for the second measure accessed from measures
-        # we can get the clef, now that getContextByClass uses semiFlat
-        post = measures[3].getContextByClass(clef.Clef)
-        self.assertIsInstance(post, clef.TrebleClef)
-
-        # add the measure to a new stream
-        newStream = stream.Stream()
-        newStream.insert(0, measures[3])
-        # all previous locations are still available as a context
-        self.assertTrue(newStream in measures[3].sites)
-        self.assertTrue(measures in measures[3].sites)
-        self.assertTrue(a.parts[0] in measures[3].sites)
-        # we can still access the clef through this measure on this
-        # new stream
-        post = newStream[0].getContextByClass(clef.Clef)
-        self.assertTrue(isinstance(post, clef.TrebleClef), post)
-
-    def testSitesClef(self):
-        from music21 import note
-        from music21 import stream
-        from music21 import clef
-        sOuter = stream.Stream()
-        sOuter.id = 'sOuter'
-        sInner = stream.Stream()
-        sInner.id = 'sInner'
-
-        n = note.Note()
-        sInner.append(n)
-        sOuter.append(sInner)
-
-        # append clef to outer stream
-        altoClef = clef.AltoClef()
-        altoClef.priority = -1
-        sOuter.insert(0, altoClef)
-        pre = sOuter.getElementAtOrBefore(0, [clef.Clef])
-        self.assertTrue(isinstance(pre, clef.AltoClef), pre)
-
-        # we should be able to find a clef from the lower-level stream
-        post = sInner.getContextByClass(clef.Clef)
-        self.assertTrue(isinstance(post, clef.AltoClef), post)
-
-    def testBeatAccess(self):
-        '''Test getting beat data from various Music21Objects.
-        '''
-        from music21 import clef
-        from music21 import corpus
-        from music21 import key
-        from music21 import meter
-        from music21 import stream
-
-        s = corpus.parse('bach/bwv66.6.xml')
-        p1 = s.parts['#Soprano']
-
-        # this does not work; cannot get these values from Measures
-        #    self.assertEqual(p1.getElementsByClass(stream.Measure)[3].beat, 3)
-
-        # clef/ks can get its beat; these objects are in a pickup,
-        # and this give their bar offset relative to the bar
-        eClef = p1.flatten().getElementsByClass(clef.Clef).first()
-        self.assertEqual(eClef.beat, 4.0)
-        self.assertEqual(eClef.beatDuration.quarterLength, 1.0)
-        self.assertEqual(eClef.beatStrength, 0.25)
-
-        eKS = p1.flatten().getElementsByClass(key.KeySignature).first()
-        self.assertEqual(eKS.beat, 4.0)
-        self.assertEqual(eKS.beatDuration.quarterLength, 1.0)
-        self.assertEqual(eKS.beatStrength, 0.25)
-
-        # ts can get beatStrength, beatDuration
-        eTS = p1.flatten().getElementsByClass(meter.TimeSignature).first()
-        self.assertEqual(eTS.beatDuration.quarterLength, 1.0)
-        self.assertEqual(eTS.beatStrength, 0.25)
-
-        # compare offsets found with items positioned in Measures
-        # as the first bar is a pickup, the measure offset here is returned
-        # with padding (resulting in 3)
-        post = []
-        for n in p1.flatten().notesAndRests:
-            post.append(n._getMeasureOffset())
-        self.assertEqual(post, [3.0, 3.5, 0.0, 1.0, 2.0, 3.0, 0.0,
-                                1.0, 2.0, 3.0, 0.0, 0.5, 1.0, 2.0,
-                                3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0,
-                                2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0,
-                                1.0, 2.0, 0.0, 2.0, 3.0, 0.0, 1.0, 1.5, 2.0])
-
-        # compare derived beat string
-        post = []
-        for n in p1.flatten().notesAndRests:
-            post.append(n.beatStr)
-        self.assertEqual(post, ['4', '4 1/2', '1', '2', '3', '4', '1',
-                                '2', '3', '4', '1', '1 1/2', '2', '3',
-                                '4', '1', '2', '3', '4', '1', '2', '3',
-                                '4', '1', '2', '3', '4', '1', '2', '3',
-                                '1', '3', '4', '1', '2', '2 1/2', '3'])
-
-        # for stream and Stream subclass, overridden methods not yet
-        # specialized
-        # _getMeasureOffset gets the offset within the activeSite
-        # this shows that measure offsets are accommodating pickup
-        post = []
-        for m in p1.getElementsByClass(stream.Measure):
-            post.append(m._getMeasureOffset())
-        self.assertEqual(post, [0.0, 1.0, 5.0, 9.0, 13.0, 17.0, 21.0, 25.0, 29.0, 33.0])
-
-        # all other methods define None
-        post = []
-        for n in p1.getElementsByClass(stream.Measure):
-            post.append(n.beat)
-        self.assertEqual(post, [None, None, None, None, None, None, None, None, None, None])
-
-        post = []
-        for n in p1.getElementsByClass(stream.Measure):
-            post.append(n.beatStr)
-        self.assertEqual(post, [None, None, None, None, None, None, None, None, None, None])
-
-        post = []
-        for n in p1.getElementsByClass(stream.Measure):
-            post.append(n.beatDuration)
-        self.assertEqual(post, [None, None, None, None, None, None, None, None, None, None])
-
-    def testGetBeatStrengthA(self):
-        from music21 import stream
-        from music21 import note
-        from music21 import meter
-
-        n = note.Note('g')
-        n.quarterLength = 1
-        s = stream.Stream()
-        s.insert(0, meter.TimeSignature('4/4'))
-        s.repeatAppend(n, 8)
-        # match = []
-        self.assertEqual([e.beatStrength for e in s.notes],
-                         [1.0, 0.25, 0.5, 0.25, 1.0, 0.25, 0.5, 0.25])
-
-        n = note.Note('E--3', type='quarter')
-        s = stream.Stream()
-        s.insert(0.0, meter.TimeSignature('2/2'))
-        s.repeatAppend(n, 12)
-        match = [s.notes[i].beatStrength for i in range(12)]
-        self.assertEqual([1.0, 0.25, 0.5, 0.25, 1.0, 0.25, 0.5, 0.25, 1.0, 0.25, 0.5, 0.25], match)
-
-    def testMeasureNumberAccess(self):
-        '''Test getting measure number data from various Music21Objects.
-        '''
-        from music21 import corpus
-        from music21 import stream
-        from music21 import note
-
-        s = corpus.parse('bach/bwv66.6.xml')
-        p1 = s.parts['#Soprano']
-        for classStr in ['Clef', 'KeySignature', 'TimeSignature']:
-            self.assertEqual(p1.flatten().getElementsByClass(
-                classStr)[0].measureNumber, 0)
-
-        match = []
-        for n in p1.flatten().notesAndRests:
-            match.append(n.measureNumber)
-        self.assertEqual(match, [0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3,
-                                 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7,
-                                 8, 8, 8, 9, 9, 9, 9])
-
-        # create a note and put it in different measures
-        m1 = stream.Measure()
-        m1.number = 3
-        m2 = stream.Measure()
-        m2.number = 74
-        n = note.Note()
-        self.assertEqual(n.measureNumber, None)  # not in a Measure
-        m1.append(n)
-        self.assertEqual(n.measureNumber, 3)
-        m2.append(n)
-        self.assertEqual(n.measureNumber, 74)
-
-    def testPickupMeasuresBuilt(self):
-        from music21 import stream
-        from music21 import meter
-        from music21 import note
-
-        s = stream.Score()
-
-        m1 = stream.Measure()
-        m1.timeSignature = meter.TimeSignature('4/4')
-        n1 = note.Note('d2')
-        n1.quarterLength = 1.0
-        m1.append(n1)
-        # barDuration is based only on TS
-        self.assertEqual(m1.barDuration.quarterLength, 4.0)
-        # duration shows the highest offset in the bar
-        self.assertEqual(m1.duration.quarterLength, 1.0)
-        # presently, the offset of the added note is zero
-        self.assertEqual(n1.getOffsetBySite(m1), 0.0)
-        # the _getMeasureOffset method is called by all methods that evaluate
-        # beat position; this takes padding into account
-        self.assertEqual(n1._getMeasureOffset(), 0.0)
-        self.assertEqual(n1.beat, 1.0)
-
-        # the Measure.padAsAnacrusis() method looks at the barDuration and,
-        # if the Measure is incomplete, assumes it is an anacrusis and adds
-        # the appropriate padding
-        m1.padAsAnacrusis()
-        # app values are the same except _getMeasureOffset()
-        self.assertEqual(m1.barDuration.quarterLength, 4.0)
-        self.assertEqual(m1.duration.quarterLength, 1.0)
-        self.assertEqual(n1.getOffsetBySite(m1), 0.0)
-        # lowest offset inside of Measure still returns 0
-        self.assertEqual(m1.lowestOffset, 0.0)
-        # these values are now different
-        self.assertEqual(n1._getMeasureOffset(), 3.0)
-        self.assertEqual(n1.beat, 4.0)
-
-        # appending this measure to the Score
-        s.append(m1)
-        # score duration is correct: 1
-        self.assertEqual(s.duration.quarterLength, 1.0)
-        # lowest offset is that of the first bar
-        self.assertEqual(s.lowestOffset, 0.0)
-        self.assertEqual(s.highestTime, 1.0)
-
-        m2 = stream.Measure()
-        n2 = note.Note('e2')
-        n2.quarterLength = 4.0
-        m2.append(n2)
-        # based on contents
-        self.assertEqual(m2.duration.quarterLength, 4.0)
-        # we cannot get a bar duration b/c we have not associated a ts
-        try:
-            m2.barDuration.quarterLength
-        except exceptions21.StreamException:
-            pass
-
-        # append to Score
-        s.append(m2)
-        # m2 can now find a time signature by looking to activeSite stream
-        self.assertEqual(m2.duration.quarterLength, 4.0)
-        # highest time of score takes into account new measure
-        self.assertEqual(s.highestTime, 5.0)
-        # offset are contiguous when accessed in a flat form
-        self.assertEqual([n.offset for n in s.flatten().notesAndRests], [0.0, 1.0])
-
-        m3 = stream.Measure()
-        n3 = note.Note('f#2')
-        n3.quarterLength = 3.0
-        m3.append(n3)
-
-        # add to stream
-        s.append(m3)
-        # m3 can now find a time signature by looking to activeSite stream
-        self.assertEqual(m2.duration.quarterLength, 4.0)
-        # highest time of score takes into account new measure
-        self.assertEqual(s.highestTime, 8.0)
-        # offset are contiguous when accessed in a flat form
-        self.assertEqual([n.offset for n in s.flatten().notesAndRests], [0.0, 1.0, 5.0])
-
-    def testPickupMeasuresImported(self):
-        from music21 import corpus
-        from music21 import stream
-
-        self.maxDiff = None
-        s = corpus.parse('bach/bwv103.6')
-
-        p = s.parts['#soprano']
-        m1 = p.getElementsByClass(stream.Measure).first()
-
-        self.assertEqual([n.offset for n in m1.notesAndRests], [0.0, 0.5])
-        self.assertEqual(m1.paddingLeft, 3.0)
-
-        offsets = [n.offset for n in p.flatten().notesAndRests]
-        # offsets for flat representation have proper spacing
-        self.assertEqual(offsets,
-                         [0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0,
-                          9.0, 10.0, 11.0, 12.0, 12.5, 13.0, 15.0, 16.0, 17.0,
-                          18.0, 18.5, 18.75, 19.0, 19.5, 20.0, 21.0, 22.0, 23.0, 24.0,
-                          25.0, 26.0, 27.0, 28.0, 29.0, 31.0, 32.0, 32.5, 33.0, 34.0,
-                          35.0, 36.0, 37.0, 38.0, 39.0, 40.0, 41.0, 42.0,
-                          43.0, 44.0, 44.5, 45.0, 47.0])
-
-    def testHighestTime(self):
-        from music21 import stream
-        from music21 import note
-        from music21 import bar
-        s = stream.Stream()
-        n1 = note.Note()
-        n1.quarterLength = 30
-        n2 = note.Note()
-        n2.quarterLength = 20
-
-        b1 = bar.Barline()
-        s.append(n1)
-        self.assertEqual(s.highestTime, 30.0)
-        # noinspection PyTypeChecker
-        s.coreSetElementOffset(b1, OffsetSpecial.AT_END, addElement=True)
-
-        self.assertEqual(b1.getOffsetBySite(s), 30.0)
-
-        s.append(n2)
-        self.assertEqual(s.highestTime, 50.0)
-        self.assertEqual(b1.getOffsetBySite(s), 50.0)
-
-    def testRecurseByClass(self):
-        from music21 import note
-        from music21 import stream
-        from music21 import clef
-        s1 = stream.Stream()
-        s2 = stream.Stream()
-        s3 = stream.Stream()
-
-        n1 = note.Note('C')
-        n2 = note.Note('D')
-        n3 = note.Note('E')
-        c1 = clef.TrebleClef()
-        c2 = clef.BassClef()
-        c3 = clef.PercussionClef()
-
-        s1.append(c1)
-        s1.append(n1)
-
-        s2.append(c2)
-        s2.append(n2)
-
-        s3.append(c3)
-        s3.append(n3)
-
-        # only get n1 here, as that is only level available
-        self.assertEqual(s1.recurse().getElementsByClass(note.Note).first(), n1)
-        self.assertEqual(s2.recurse().getElementsByClass(note.Note).first(), n2)
-        self.assertEqual(s1[clef.Clef].first(), c1)
-        self.assertEqual(s2[clef.Clef].first(), c2)
-
-        # attach s2 to s1
-        s2.append(s1)
-        # stream 1 gets both notes
-        self.assertEqual(list(s2.recurse().getElementsByClass(note.Note)), [n2, n1])
-
-    def testSetEditorial(self):
-        b2 = Music21Object()
-        self.assertIsNone(b2._editorial)
-        b2_ed = b2.editorial
-        self.assertIsInstance(b2_ed, editorial.Editorial)
-        self.assertIsNotNone(b2._editorial)
-
-    def testStoreLastDeepCopyOf(self):
-        from music21 import note
-
-        n1 = note.Note()
-        n2 = copy.deepcopy(n1)
-        self.assertEqual(id(n2.derivation.origin), id(n1))
-
-    def testHasElement(self):
-        from music21 import note
-        from music21 import stream
-        n1 = note.Note()
-        s1 = stream.Stream()
-        s1.append(n1)
-        s2 = copy.deepcopy(s1)
-        n2 = s2[0]  # this is a new instance; not the same as n1
-        self.assertFalse(s2.hasElement(n1))
-        self.assertTrue(s2.hasElement(n2))
-
-        self.assertFalse(s1 in n2.sites)
-        self.assertTrue(s2 in n2.sites)
-
-    def testGetContextByClassA(self):
-        from music21 import stream
-        from music21 import note
-        from music21 import tempo
-
-        p = stream.Part()
-        m1 = stream.Measure()
-        m1.repeatAppend(note.Note(quarterLength=1), 4)
-        m2 = copy.deepcopy(m1)
-        mm1 = tempo.MetronomeMark(number=50, referent=0.25)
-        m1.insert(0, mm1)
-        mm2 = tempo.MetronomeMark(number=150, referent=0.5)
-        m2.insert(0, mm2)
-        p.append([m1, m2])
-        # p.show('t')
-        # if done with default args, we get the same object, as we are using
-        # getElementAtOrBefore
-        self.assertEqual(str(mm2.getContextByClass(tempo.MetronomeMark)),
-                         '<music21.tempo.MetronomeMark Eighth=150>')
-        # if we provide the getElementMethod parameter, we can use
-        # getElementBeforeOffset
-        self.assertEqual(
-            str(
-                mm2.getContextByClass(
-                    'MetronomeMark',
-                    getElementMethod=ElementSearch.BEFORE_OFFSET
-                )
-            ),
-            '<music21.tempo.MetronomeMark lento 16th=50>')
-
-    def testElementWrapperOffsetAccess(self):
-        from music21 import stream
-        from music21 import meter
-        from music21 import base
-
-        class Mock:
-            pass
-
-        s = stream.Stream()
-        s.append(meter.TimeSignature('fast 6/8'))
-        storage = []
-        for i in range(2):
-            mock = Mock()
-            el = base.ElementWrapper(mock)
-            storage.append(el)
-            s.insert(i, el)
-
-        for ew in storage:
-            self.assertTrue(s.hasElement(ew))
-
-        match = [e.getOffsetBySite(s) for e in storage]
-        self.assertEqual(match, [0.0, 1.0])
-
-        self.assertEqual(s.elementOffset(storage[0]), 0.0)
-        self.assertEqual(s.elementOffset(storage[1]), 1.0)
-
-    def testGetActiveSiteTimeSignature(self):
-        from music21 import base
-        from music21 import stream
-        from music21 import meter
-
-        class Wave_read:
-            def getnchannels(self):
-                return 2
-
-        s = stream.Stream()
-        s.append(meter.TimeSignature('fast 6/8'))
-        # s.show('t')
-        storage = []
-        for i in range(6):
-            soundFile = Wave_read()  # _DOCS_HIDE
-            # el = music21.Music21Object()
-            el = base.ElementWrapper(soundFile)
-            storage.append(el)
-            self.assertEqual(el.obj, soundFile)
-            s.insert(i, el)
-
-        for ew in storage:
-            self.assertTrue(s.hasElement(ew))
-
-        matchOffset = []
-        matchBeatStrength = []
-        matchAudioChannels = []
-
-        for j in s.getElementsByClass(base.ElementWrapper):
-            matchOffset.append(j.offset)
-            matchBeatStrength.append(j.beatStrength)
-            matchAudioChannels.append(j.getnchannels())
-        self.assertEqual(matchOffset, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
-        self.assertEqual(matchBeatStrength, [1.0, 0.25, 0.25, 1.0, 0.25, 0.25])
-        self.assertEqual(matchAudioChannels, [2, 2, 2, 2, 2, 2])
-
-    def testGetMeasureOffsetOrMeterModulusOffsetA(self):
-        # test getting metric position in a Stream with a TS
-        from music21 import stream
-        from music21 import note
-        from music21 import meter
-
-        s = stream.Stream()
-        s.repeatAppend(note.Note(), 12)
-        s.insert(0, meter.TimeSignature('3/4'))
-
-        match = [n.beat for n in s.notes]
-        self.assertEqual(match, [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0])
-
-        match = [n.beatStr for n in s.notes]
-        self.assertEqual(match, ['1', '2', '3', '1', '2', '3', '1', '2', '3', '1', '2', '3'])
-
-        match = [n.beatDuration.quarterLength for n in s.notes]
-        self.assertEqual(match, [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
-
-        match = [n.beatStrength for n in s.notes]
-        self.assertEqual(match, [1.0, 0.5, 0.5, 1.0, 0.5, 0.5, 1.0, 0.5, 0.5, 1.0, 0.5, 0.5])
-
-    def testGetMeasureOffsetOrMeterModulusOffsetB(self):
-        from music21 import stream
-        from music21 import note
-        from music21 import meter
-
-        s = stream.Stream()
-        s.repeatAppend(note.Note(), 12)
-        s.insert(0.0, meter.TimeSignature('3/4'))
-        s.insert(3.0, meter.TimeSignature('4/4'))
-        s.insert(7.0, meter.TimeSignature('2/4'))
-
-        match = [n.beat for n in s.notes]
-        self.assertEqual(match, [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 1.0, 2.0, 1.0])
-
-        match = [n.beatStr for n in s.notes]
-        self.assertEqual(match, ['1', '2', '3', '1', '2', '3', '4', '1', '2', '1', '2', '1'])
-
-        match = [n.beatStrength for n in s.notes]
-        self.assertEqual(match, [1.0, 0.5, 0.5, 1.0, 0.25, 0.5, 0.25, 1.0, 0.5, 1.0, 0.5, 1.0])
-
-    def testSecondsPropertyA(self):
-        from music21 import stream
-        from music21 import note
-        from music21 import tempo
-        s = stream.Stream()
-        s.repeatAppend(note.Note(), 12)
-        s.insert(0, tempo.MetronomeMark(number=120))
-
-        self.assertEqual([n.seconds for n in s.notes],
-                         [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5])
-
-        # changing tempo mid-stream
-        s.insert(6, tempo.MetronomeMark(number=240))
-        self.assertEqual([n.seconds for n in s.notes],
-                         [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25])
-
-        # adding notes based on seconds
-        s2 = stream.Stream()
-        s2.insert(0, tempo.MetronomeMark(number=120))
-        s2.append(note.Note())
-        s2.notes.first().seconds = 2.0
-        self.assertEqual(s2.notes.first().quarterLength, 4.0)
-        self.assertEqual(s2.duration.quarterLength, 4.0)
-
-        s2.append(note.Note('C4', type='half'))
-        s2.notes[1].seconds = 0.5
-        self.assertEqual(s2.notes[1].quarterLength, 1.0)
-        self.assertEqual(s2.duration.quarterLength, 5.0)
-
-        s2.append(tempo.MetronomeMark(number=30))
-        s2.append(note.Note())
-        s2.notes[2].seconds = 0.5
-        self.assertEqual(s2.notes[2].quarterLength, 0.25)
-        self.assertEqual(s2.duration.quarterLength, 5.25)
-
-    def testGetContextByClass2015(self):
-        from music21 import converter
-        from music21 import clef
-
-        p = converter.parse('tinynotation: 3/4 C4 D E 2/4 F G A B 1/4 c')
-        b = p.measure(3).notes[-1]
-        c = b.getContextByClass('Note', getElementMethod=ElementSearch.AFTER_OFFSET)
-        self.assertEqual(c.name, 'C')
-
-        m = p.measure(1)
-        self.assertIsNotNone(
-            m.getContextByClass(clef.Clef, getElementMethod=ElementSearch.ALL)
-        )
-
-    def testGetContextByClassB(self):
-        from music21 import stream
-        from music21 import note
-        from music21 import meter
-
-        s = stream.Score()
-
-        p1 = stream.Part()
-        m1 = stream.Measure()
-        m1.repeatAppend(note.Note(), 3)
-        m1.timeSignature = meter.TimeSignature('3/4')
-        m2 = stream.Measure()
-        m2.repeatAppend(note.Note(), 3)
-        p1.append(m1)
-        p1.append(m2)
-
-        p2 = stream.Part()
-        m3 = stream.Measure()
-        m3.timeSignature = meter.TimeSignature('3/4')
-        m3.repeatAppend(note.Note(), 3)
-        m4 = stream.Measure()
-        m4.repeatAppend(note.Note(), 3)
-        p2.append(m3)
-        p2.append(m4)
-
-        s.insert(0, p1)
-        s.insert(0, p2)
-
-        p3 = stream.Part()
-        m5 = stream.Measure()
-        m5.timeSignature = meter.TimeSignature('3/4')
-        m5.repeatAppend(note.Note(), 3)
-        m6 = stream.Measure()
-        m6.repeatAppend(note.Note(), 3)
-        p3.append(m5)
-        p3.append(m6)
-
-        p4 = stream.Part()
-        m7 = stream.Measure()
-        m7.timeSignature = meter.TimeSignature('3/4')
-        m7.repeatAppend(note.Note(), 3)
-        m8 = stream.Measure()
-        m8.repeatAppend(note.Note(), 3)
-        p4.append(m7)
-        p4.append(m8)
-
-        s.insert(0, p3)
-        s.insert(0, p4)
-
-        # self.targetMeasures = m4
-        # n1 = m2[-1]  # last element is a note
-        n2 = m4[-1]  # last element is a note
-
-        # environLocal.printDebug(['getContextByClass()'])
-        # self.assertEqual(str(n1.getContextByClass(meter.TimeSignature)),
-        #    '<music21.meter.TimeSignature 3/4>')
-        environLocal.printDebug(['getContextByClass()'])
-        self.assertEqual(str(n2.getContextByClass(meter.TimeSignature)),
-                         '<music21.meter.TimeSignature 3/4>')
-
-    def testNextA(self):
-        from music21 import stream
-        from music21 import scale
-        from music21 import note
-        s = stream.Stream()
-        sc = scale.MajorScale()
-        notes = []
-        for i in sc.pitches:
-            n = note.Note()
-            s.append(n)
-            notes.append(n)  # keep for reference and testing
-
-        self.assertEqual(notes[0], s[0])  # leave as get index query.
-        s0Next = s[0].next()
-        self.assertEqual(notes[1], s0Next)
-        self.assertEqual(notes[0], s[1].previous())
-
-        self.assertEqual(id(notes[5]), id(s[4].next()))
-        self.assertEqual(id(notes[3]), id(s[4].previous()))
-
-        # if a note has more than one site, what happens
-        self.assertEqual(notes[6], s.notes[5].next())
-        self.assertEqual(notes[7], s.notes[6].next())
-
-    def testNextB(self):
-        from music21 import stream
-        from music21 import note
-
-        m1 = stream.Measure()
-        m1.number = 1
-        n1 = note.Note('C')
-        m1.append(n1)
-
-        m2 = stream.Measure()
-        m2.number = 2
-        n2 = note.Note('D')
-        m2.append(n2)
-
-        # n1 cannot be connected to n2 as no common site
-        n1next = n1.next()
-        self.assertEqual(n1next, None)
-
-        p1 = stream.Part()
-        p1.append(m1)
-        p1.append(m2)
-        n1next = n1.next()
-        self.assertEqual(n1next, m2)
-        self.assertEqual(n1.next(note.Note), n2)
-
-    def testNextC(self):
-        from music21 import corpus
-        from music21 import stream
-        from music21 import meter
-        from music21 import key
-
-        s = corpus.parse('bwv66.6')
-
-        # getting time signature and key sig
-        p1 = s.parts[0]
-        nLast = p1.flatten().notes[-1]
-        self.assertEqual(str(nLast.previous(meter.TimeSignature)),
-                         '<music21.meter.TimeSignature 4/4>')
-        self.assertEqual(str(nLast.previous(key.KeySignature)),
-                         'f# minor')
-
-        # iterating at the Measure level, showing usage of flattenLocalSites
-        measures = p1.getElementsByClass(stream.Measure).stream()
-        m3 = measures[3]
-        m3prev = m3.previous()
-        self.assertEqual(m3prev, measures[2][-1])
-        m3Prev2 = measures[3].previous().previous()
-        self.assertEqual(m3Prev2, measures[2][-2])
-        self.assertTrue(m3Prev2.expressions)  # fermata
-
-        m3n = measures[3].next()
-        self.assertEqual(m3n, measures[3][0])  # same as next line
-        self.assertEqual(measures[3].next('Note'), measures[3].notes[0])
-        self.assertEqual(m3n.next(), measures[3][1])
-
-        m3nm = m3.next('Measure')
-        m3nn = m3nm.next('Measure')
-        self.assertEqual(m3nn, measures[5])
-        m3nnn = m3nn.next('Measure')
-        self.assertEqual(m3nnn, measures[6])
-
-        self.assertEqual(measures[3].previous('Measure').previous('Measure'), measures[1])
-        m0viaPrev = measures[3].previous('Measure').previous('Measure').previous('Measure')
-        self.assertEqual(m0viaPrev, measures[0])
-
-        m0viaPrev.activeSite = s.parts[0]  # otherwise there are no instruments...
-        sopranoInst = m0viaPrev.previous()
-        self.assertEqual(str(sopranoInst), 'P1: Soprano: Instrument 1')
-
-        # set active site back to measure stream...
-        self.assertEqual(str(measures[0].previous()), str(p1))
-
-    def testActiveSiteCopyingA(self):
-        from music21 import note
-        from music21 import stream
-
-        n1 = note.Note()
-        s1 = stream.Stream()
-        s1.append(n1)
-        self.assertEqual(n1.activeSite, s1)
-
-        n2 = copy.deepcopy(n1)
-        self.assertIs(n2._activeSite, None)
-        self.assertIs(n2.derivation.origin.activeSite, s1)
-
-    def testSpannerSites(self):
-        from music21 import note
-        from music21 import spanner
-        from music21 import dynamics
-
-        n1 = note.Note('C4')
-        n2 = note.Note('D4')
-        sp1 = spanner.Slur(n1, n2)
-        ss = n1.getSpannerSites()
-        self.assertEqual(ss, [sp1])
-
-        # test same for inherited classes and multiple sites, in order...
-        sp2 = dynamics.Crescendo(n2, n1)
-        # can return in arbitrary order esp. if speed is fast...
-        # TODO: use Ordered Dict.
-        self.assertEqual(set(n2.getSpannerSites()), {sp1, sp2})
-
-        # Optionally a class name or list of class names can be
-        # specified and only Spanners of that class will be returned
-
-        sp3 = dynamics.Diminuendo(n1, n2)
-        self.assertEqual(n2.getSpannerSites('Diminuendo'), [sp3])
-
-        # A larger class name can be used to get all subclasses:
-
-        self.assertEqual(set(n2.getSpannerSites('DynamicWedge')), {sp2, sp3})
-        self.assertEqual(set(n2.getSpannerSites(['Slur', 'Diminuendo'])), {sp1, sp3})
-
-        # The order spanners are returned is generally the order that they were
-        # added, but that is not guaranteed, so for safety's sake, use set comparisons:
-
-        self.assertEqual(set(n2.getSpannerSites(['Slur', 'Diminuendo'])), {sp3, sp1})
-
-    def testContextSitesA(self):
-        from music21 import corpus
-        self.maxDiff = None
-        c = corpus.parse('bwv66.6')
-        c.id = 'bach'
-        n = c[2][4][2]
-        self.assertEqual(repr(n), '<music21.note.Note G#>')
-        siteList = []
-        for y in n.contextSites():
-            yTup = (y.site, y.offset, y.recurseType)
-            siteList.append(repr(yTup))
-        self.assertEqual(siteList,
-                         ["(<music21.stream.Measure 3 offset=9.0>, 0.5, 'elementsFirst')",
-                          "(<music21.stream.Part Alto>, 9.5, 'flatten')",
-                          "(<music21.stream.Score bach>, 9.5, 'elementsOnly')"])
-
-        m = c[2][4]
-        self.assertEqual(repr(m), '<music21.stream.Measure 3 offset=9.0>')
-
-        siteList = []
-        for y in m.contextSites():
-            yTup = (y.site, y.offset, y.recurseType)
-            siteList.append(repr(yTup))
-        self.assertEqual(siteList,
-                         ["(<music21.stream.Measure 3 offset=9.0>, 0.0, 'elementsFirst')",
-                          "(<music21.stream.Part Alto>, 9.0, 'flatten')",
-                          "(<music21.stream.Score bach>, 9.0, 'elementsOnly')"])
-
-        m2 = copy.deepcopy(m)
-        m2.number = 3333
-        siteList = []
-        # environLocal.warn('#########################')
-        for y in m2.contextSites():
-            yTup = (y.site, y.offset, y.recurseType)
-            siteList.append(repr(yTup))
-        self.assertEqual(siteList,
-                         ["(<music21.stream.Measure 3333 offset=0.0>, 0.0, 'elementsFirst')",
-                          "(<music21.stream.Part Alto>, 9.0, 'flatten')",
-                          "(<music21.stream.Score bach>, 9.0, 'elementsOnly')"])
-        siteList = []
-
-        cParts = c.parts.stream()  # need this otherwise it could possibly be garbage collected.
-        cParts.id = 'partStream'  # to make it easier to see below, will be cached...
-        pTemp = cParts[1]
-        m3 = pTemp.measure(3)
-        self.assertIs(m, m3)
-        for y in m3.contextSites():
-            yTup = (y.site, y.offset, y.recurseType)
-            siteList.append(repr(yTup))
-
-        self.assertEqual(siteList,
-                         ["(<music21.stream.Measure 3 offset=9.0>, 0.0, 'elementsFirst')",
-                          "(<music21.stream.Part Alto>, 9.0, 'flatten')",
-                          "(<music21.stream.Score partStream>, 9.0, 'elementsOnly')",
-                          "(<music21.stream.Score bach>, 9.0, 'elementsOnly')"])
-
-    def testContextSitesB(self):
-        from music21 import stream
-        from music21 import note
-        p1 = stream.Part()
-        p1.id = 'p1'
-        m1 = stream.Measure()
-        m1.number = 1
-        n = note.Note()
-        m1.append(n)
-        p1.append(m1)
-        siteList = []
-        for y in n.contextSites():
-            siteList.append(repr(y.site))
-        self.assertEqual(siteList, ['<music21.stream.Measure 1 offset=0.0>',
-                                    '<music21.stream.Part p1>'])
-        p2 = stream.Part()
-        p2.id = 'p2'
-        m2 = stream.Measure()
-        m2.number = 2
-        m2.append(n)
-        p2.append(m2)
-
-        siteList = []
-        for y in n.contextSites():
-            siteList.append(repr(y.site))
-        self.assertEqual(siteList, ['<music21.stream.Measure 2 offset=0.0>',
-                                    '<music21.stream.Part p2>',
-                                    '<music21.stream.Measure 1 offset=0.0>',
-                                    '<music21.stream.Part p1>'])
-
-        siteList = []
-        for y in n.contextSites(sortByCreationTime=True):
-            siteList.append(repr(y.site))
-        self.assertEqual(siteList, ['<music21.stream.Measure 2 offset=0.0>',
-                                    '<music21.stream.Part p2>',
-                                    '<music21.stream.Measure 1 offset=0.0>',
-                                    '<music21.stream.Part p1>'])
-
-        siteList = []
-        for y in n.contextSites(sortByCreationTime='reverse'):
-            siteList.append(repr(y.site))
-        self.assertEqual(siteList, ['<music21.stream.Measure 1 offset=0.0>',
-                                    '<music21.stream.Part p1>',
-                                    '<music21.stream.Measure 2 offset=0.0>',
-                                    '<music21.stream.Part p2>'])
-
-    def testContextSitesVoices(self):
-        from music21 import note
-        from music21 import stream
-
-        v1_n1 = note.Note('D')
-        v2_n1 = note.Note('E')
-        v1 = stream.Voice()
-        v1.insert(0, v1_n1)
-        v2 = stream.Voice()
-        v2.insert(1, v2_n1)
-        _ = stream.Measure([v1, v2])
-        self.assertIs(v1_n1.activeSite, v1)
-        # This was finding the E in voice 2
-        self.assertIsNone(v1_n1.next(note.GeneralNote, activeSiteOnly=True))
-
-    def testContextSitesDerivations(self):
-        from music21 import note
-        from music21 import stream
-
-        m = stream.Measure([note.Note(), note.Note()])
-        mCopy = m.makeNotation()
-        mCopy.remove(mCopy.notes.last())
-        self.assertIsNone(mCopy.notes.first().next(activeSiteOnly=True))
-
-    def testContextInconsistentArguments(self):
-        obj = Music21Object()
-        with self.assertRaises(ValueError):
-            obj.getContextByClass(
-                ElementWrapper,
-                priorityTargetOnly=True,
-                followDerivation=True
-            )
-
-# great isolation test, but no asserts for now...
-#     def testPreviousA(self):
-#         from music21 import corpus
-#         s = corpus.parse('bwv66.6')
-#         o = s.parts[0].getElementsByClass(stream.Measure)[2][1]
-#         i = 20
-#         while o and i:
-#             print(o)
-#             if isinstance(o, stream.Part):
-#                 pass
-#             o = o.previous()
-#             i -= 1
-#
-
-#     def testPreviousB(self):
-#         '''
-#         fixed a memo problem which could cause .previous() to run forever
-#         on flat/derived streams.
-#         '''
-#         from music21 import corpus
-#         s = corpus.parse('luca/gloria')
-#         sf = s.flatten()
-#         o = sf[1]
-#         # o = s[2]
-#         i = 200
-#         while o and i:
-#             print(o, o.activeSite, o.sortTuple().shortRepr())
-#             o = o.previous()
-# #            cc = s._cache
-# #             for x in cc:
-# #                 if x.startswith('elementTree'):
-# #                     print(repr(cc[x]))
-#             i -= 1
-
-    def testPreviousAfterDeepcopy(self):
-        from music21 import stream
-        from music21 import note
-        e1 = note.Note('C')
-        e2 = note.Note('D')
-        s = stream.Stream()
-        s.insert(0, e1)
-        s.insert(1, e2)
-        self.assertIs(e2.previous(), e1)
-        self.assertIs(s[1].previous(), e1)
-        s2 = copy.deepcopy(s)
-        self.assertIs(s2[1].previous(), s2[0])
-
-        e1 = note.Note('C')
-        e2 = note.Note('D')
-
-        v = stream.Part()
-        m1 = stream.Measure()
-        m1.number = 1
-        m1.insert(0, e1)
-        v.insert(0, m1)
-        m2 = stream.Measure()
-        m2.insert(0, e2)
-        m2.number = 2
-        v.append(m2)
-        self.assertIs(e2.previous('Note'), e1)
-        self.assertIs(v[1][0], e2)
-        self.assertIs(v[1][0].previous('Note'), e1)
-
-        w = v.transpose('M3')  # same as deepcopy,
-        # but more instructive in debugging since pitches change...
-        #    w = copy.deepcopy(v)
-        eCopy1 = w[0][0]
-        self.assertEqual(eCopy1.pitch.name, 'E')
-        eCopy2 = w[1][0]
-        self.assertEqual(eCopy2.pitch.name, 'F#')
-        prev = eCopy2.previous('Note')
-        self.assertIs(prev, eCopy1)
-
-    def testWarnCopyingIds(self):
-        '''
-        It is not recommended to copy .id values between objects without being
-        sure the original .id value is not a memory location.
-        '''
-        obj = Music21Object()
-        obj2 = Music21Object()
-        msg = 'Setting an ID that could be mistaken for a memory location '
-        msg += f'is discouraged: got {obj.id}'
-        with self.assertWarnsRegex(Warning, msg):
-            obj2.id = obj.id
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
 
 # ------------------------------------------------------------------------------
 # define presented order in documentation
 _DOC_ORDER = [Music21Object, ElementWrapper]
 
+
 # -----------------------------------------------------------------------------
 if __name__ == '__main__':
     import music21
-    music21.mainTest(Test)  # , runTest='testPreviousB')
+    music21.mainTest()  # , runTest='testPreviousB')

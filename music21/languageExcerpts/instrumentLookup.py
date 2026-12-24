@@ -1,13 +1,13 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         instrumentLookup.py
 # Purpose:      Multi-lingual instrument translation tables
 # Authors:      Jose Cabal-Ugaz
 #               Mark Gotham
 #
-# Copyright:    Copyright © 2012, 20 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2012-2020 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
 
 import unittest
 
@@ -176,20 +176,25 @@ englishToClassName = {
     'bassoons': 'Bassoon',
     'bell lira': 'Glockenspiel',
     'bell lyre': 'Glockenspiel',
+    'bell tree': 'BellTree',
     'bongo drums': 'BongoDrums',
     'brass instrument': 'BrassInstrument',
     'bullseye gong': 'TamTam',
+    'cabasa': 'Cabasa',
     'castanets': 'Castanets',
+    'caxixi': 'Caxixi',
     'celesta': 'Celesta',
     'celeste': 'Celesta',
     'cello': 'Violoncello',
     'cellos': 'Violoncello',
     'chau gong': 'TamTam',
     'chimes': 'Glockenspiel',
+    'chinese cymbal': 'ChineseCymbal',
     'choir': 'Choir',
     'church bells': 'ChurchBells',
     'clarinet': 'Clarinet',
     'clarinets': 'Clarinet',
+    'claves': 'Claves',
     'clavichord': 'Clavichord',
     'conductor': 'Conductor',
     'conga drum': 'CongaDrum',
@@ -200,6 +205,8 @@ englishToClassName = {
     'cor anglais': 'EnglishHorn',
     'cowbells': 'Cowbell',
     'crash cymbals': 'CrashCymbals',
+    'cuica': 'Cuica',
+    'cuíca': 'Cuica',
     'cymbals': 'Cymbals',
     'double bass': 'Contrabass',
     'double basses': 'Contrabass',
@@ -218,15 +225,21 @@ englishToClassName = {
     'fretless bass': 'FretlessBass',
     'glockenspiel': 'Glockenspiel',
     'gong': 'Gong',
+    'guiro': 'Guiro',
     'guitar': 'AcousticGuitar',
+    'güiro': 'Guiro',
     'handbells': 'Handbells',
     'harmonica': 'Harmonica',
     'harp': 'Harp',
     'harps': 'Harp',
     'harpsichord': 'Harpsichord',
-    'hi-hat': 'HiHatCymbal',
-    'hi-hat cymbal': 'HiHatCymbal',
+    'hi-hat': 'HiHat',
+    'hi-hat cymbal': 'HiHat',
+    'hi-hat cymbals': 'HiHat',
+    'high hat': 'HiHat',
+    'hihat': 'HiHat',
     'horn': 'Horn',
+    'horns': 'Horn',
     'jingle bells': 'SleighBells',
     'kalimba': 'Kalimba',
     'kettle drums': 'Timpani',
@@ -262,11 +275,13 @@ englishToClassName = {
     'rattle': 'Ratchet',
     'recorder': 'Recorder',
     'reed organ': 'ReedOrgan',
-    'ride cymbals': 'RideCymbals',
+    'ride cymbal': 'RideCymbal',
+    'ride cymbals': 'RideCymbal',
     'sampler': 'Sampler',
     'sandpaper blocks': 'SandpaperBlocks',
     'saxophone': 'Saxophone',
     'saxophones': 'Saxophone',
+    'shaker': 'Shaker',
     'shakuhachi': 'Shakuhachi',
     'shamisen': 'Shamisen',
     'shehnai': 'Shehnai',
@@ -276,17 +291,19 @@ englishToClassName = {
     'slapstick': 'Whip',
     'sleigh bells': 'SleighBells',
     'snare drum': 'SnareDrum',
-    'sock cymbal': 'HiHatCymbal',
+    'sock cymbal': 'HiHat',
     'soprano': 'Soprano',
     'soprano saxophone': 'SopranoSaxophone',
     'sopranos': 'Soprano',
-    'splash cymbals': 'SplashCymbals',
+    'splash cymbal': 'SplashCymbal',
+    'splash cymbals': 'SplashCymbal',
     'steel drum': 'SteelDrum',
     'steel drums': 'SteelDrum',
     'steel pan': 'SteelDrum',
     'steel pans': 'SteelDrum',
     'string instrument': 'StringInstrument',
     'strings': 'StringInstrument',
+    'surdo': 'Surdo',
     'suspended cymbal': 'SuspendedCymbal',
     'taiko': 'Taiko',
     'tam-tam': 'TamTam',
@@ -358,7 +375,7 @@ frenchToClassName = {
     'chant': 'Vocalist',
     'chanteur': 'Vocalist',
     'chanteuse': 'Vocalist',
-    'charleston': 'HiHatCymbal',
+    'charleston': 'HiHat',
     'claquebois': 'Xylophone',
     'clarinette': 'Clarinet',
     'clarinette basse': 'BassClarinet',
@@ -394,7 +411,7 @@ frenchToClassName = {
     'cuivres': 'BrassInstrument',
     'cymbale sur tiges': 'SizzleCymbal',
     'cymbale suspendue': 'SuspendedCymbal',
-    'cymbale à pédale': 'HiHatCymbal',
+    'cymbale à pédale': 'HiHat',
     'cymbales': 'CrashCymbals',
     'cymbales digitales': 'FingerCymbals',
     'célesta': 'Celesta',
@@ -423,7 +440,7 @@ frenchToClassName = {
     'harpe': 'Harp',
     'harpes': 'Harp',
     'hautbois': 'Oboe',
-    'hi-hat': 'HiHatCymbal',
+    'hi-hat': 'HiHat',
     'instrument à cordes': 'StringInstrument',
     'instrument à percussion': 'Percussion',
     'instrument à vent': 'WoodwindInstrument',
@@ -444,7 +461,7 @@ frenchToClassName = {
     'roseau organe': 'ReedOrgan',
     'sagates': 'FingerCymbals',
     'sagattes': 'FingerCymbals',
-    'salut-chapeau cymbale': 'HiHatCymbal',
+    'salut-chapeau cymbale': 'HiHat',
     'saxophon alto': 'AltoSaxophone',
     'saxophone alto': 'AltoSaxophone',
     'saxophone baryton': 'BaritoneSaxophone',
@@ -548,15 +565,15 @@ germanToClassName = {
     'fingerzimbeln': 'FingerCymbals',
     'flöte': 'Flute',
     'flöten': 'Flute',
-    'fussbecken': 'HiHatCymbal',
+    'fussbecken': 'HiHat',
     'geige': 'Violin',
     'gitarre': 'AcousticGuitar',
     'glocken': 'TubularBells',
     'grosse trommel': 'BassDrum',
     'guitarre': 'AcousticGuitar',
-    'h-hat becken': 'HiHatCymbal',
+    'h-hat becken': 'HiHat',
     'hackbrett': 'Dulcimer',
-    'hallo-hat-becken': 'HiHatCymbal',
+    'hallo-hat-becken': 'HiHat',
     'handglocken': 'Handbells',
     'handharmonika': 'Accordion',
     'harfe': 'Harp',
@@ -648,7 +665,7 @@ germanToClassName = {
     'streicher': 'StringInstrument',
     'strohfiedel': 'Xylophone',
     'stromgitarre': 'ElectricGuitar',
-    'ständerbecken': 'HiHatCymbal',
+    'ständerbecken': 'HiHat',
     'syrinx': 'PanFlute',
     'tambourin': 'Tambourine',
     'tamburin': 'Tambourine',
@@ -717,7 +734,7 @@ italianToClassName = {
     'cembalo': 'Harpsichord',
     'ceppi di carta vetro': 'SandpaperBlocks',
     'cestello in acciaio': 'SteelDrum',
-    'charleston': 'HiHatCymbal',
+    'charleston': 'HiHat',
     'chitarra': 'AcousticGuitar',
     'chitarra acustica': 'AcousticGuitar',
     'chitarra elettrica': 'ElectricGuitar',
@@ -764,8 +781,8 @@ italianToClassName = {
     'gigelira': 'Xylophone',
     'gran cassa': 'BassDrum',
     'grancassa': 'BassDrum',
-    'hi-hat': 'HiHatCymbal',
-    'hi-hat piatto': 'HiHatCymbal',
+    'hi-hat': 'HiHat',
+    'hi-hat piatto': 'HiHat',
     'legni': 'WoodwindInstrument',
     'liuto': 'Lute',
     'macchina del vento': 'WindMachine',
@@ -783,7 +800,7 @@ italianToClassName = {
     'percussione': 'Percussion',
     'pianoforte': 'Piano',
     'piatti': 'CrashCymbals',
-    'piatti a pedale': 'HiHatCymbal',
+    'piatti a pedale': 'HiHat',
     'piatti di crash': 'CrashCymbals',
     'piatto chiodati': 'SizzleCymbal',
     'piatto sospeso': 'SuspendedCymbal',
@@ -985,8 +1002,8 @@ spanishToClassName = {
     'caña de órganos': 'ReedOrgan',
     'cello': 'Violoncello',
     'cencerros': 'Cowbell',
-    'charles': 'HiHatCymbal',
-    'charleston': 'HiHatCymbal',
+    'charles': 'HiHat',
+    'charleston': 'HiHat',
     'chelo': 'Violoncello',
     'chelos': 'Violoncello',
     'chinchines': 'FingerCymbals',
@@ -1049,8 +1066,8 @@ spanishToClassName = {
     'guitarra acústica': 'AcousticGuitar',
     'guitarra eléctrica': 'ElectricGuitar',
     'harmónica': 'Harmonica',
-    'hi hat': 'HiHatCymbal',
-    'hi-hat': 'HiHatCymbal',
+    'hi hat': 'HiHat',
+    'hi-hat': 'HiHat',
     'instrumento de cuerda': 'StringInstrument',
     'instrumento de madera': 'WoodwindInstrument',
     'instrumento de percusión': 'Percussion',
@@ -1073,7 +1090,7 @@ spanishToClassName = {
     'pandereta': 'Tambourine',
     'papel de lija': 'SandpaperBlocks',
     'percusión': 'Percussion',
-    'platillo hi-hat': 'HiHatCymbal',
+    'platillo hi-hat': 'HiHat',
     'platillo sizzle': 'SizzleCymbal',
     'platillo suspendido': 'SuspendedCymbal',
     'platillos': 'Cymbals',
@@ -1261,7 +1278,7 @@ transposition = {
              'd': 'm-7',
              'e': 'm-6',
              'e-': 'M-6',
-             'english': 'P-5',  # this is how it works...
+             'english': 'P-5',  # this is how it works
              'f': 'P-5',
              'g': 'P-4',
              },
@@ -1308,7 +1325,7 @@ del _key
 
 class Test(unittest.TestCase):
 
-    def testAllToClassNamePopulated(self):
+    def testAllToClassNamePopulated(self) -> None:
         '''
         Test that the allToClassName dict includes all the keys from the constituent dicts.
 
@@ -1326,7 +1343,7 @@ class Test(unittest.TestCase):
             for key in eachDict:
                 self.assertIn(key, allToClassName)
 
-    def testAllToClassNameExamples(self):
+    def testAllToClassNameExamples(self) -> None:
         '''
         Test an example from each constituent dict that makes up allToClassName.
         '''
@@ -1341,7 +1358,7 @@ class Test(unittest.TestCase):
                                      ]:
             self.assertEqual(allToClassName[testString], langDict[testString])
 
-    def testAllClassNames(self):
+    def testAllClassNames(self) -> None:
         '''
         Test that all class names are real.
         '''

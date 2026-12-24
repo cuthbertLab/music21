@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         scale.intervalNetwork.py
 # Purpose:      A graph of intervals, for scales and harmonies.
@@ -6,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010-2022 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -29,54 +28,93 @@ A scale or harmony may be composed of one or more IntervalNetwork objects.
 Both nodes and edges can be weighted to suggest tonics, dominants,
 finals, or other attributes of the network.
 
-Changed in v8 -- nodeId and nodeName standardized.  TERMINUS and DIRECTION
-    are now Enums.
+Changed in v8: nodeId and nodeName standardized.  TERMINUS and DIRECTION
+are now Enums.
+
+Changed in v11: the `alteredDegrees` arguments are removed, along with
+`AlteredDegree`, `processAlteredNodes` and `getUnalteredPitch`. Build the
+altered pitches into the network's intervals instead, as
+:class:`~music21.scale.AbstractHarmonicMinorScale` does. If an
+application needs to record which degrees are conceived of as altered,
+it can do so with an entry in the Scale's `.editorial` object.
 '''
 from __future__ import annotations
 
+from collections import OrderedDict
+from collections.abc import Sequence
 import copy
+import dataclasses
 import enum
+import math
 import typing as t
 
-from collections import OrderedDict
-
 from music21 import common
+from music21 import environment
 from music21 import exceptions21
 from music21 import interval
 from music21 import note
 from music21 import pitch
 from music21 import prebase
 
-from music21 import environment
 environLocal = environment.Environment('scale.intervalNetwork')
 
 class Terminus(enum.Enum):
+    '''
+    One of the two Termini of a scale, either Terminus.LOW or
+    Terminus.HIGH
+    '''
     LOW = 'terminusLow'
     HIGH = 'terminusHigh'
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return 'Terminus.' + self.name
 
-    def __str__(self):
+    def __str__(self) -> str:
         return 'Terminus.' + self.name
 
 class Direction(enum.Enum):
+    '''
+    An enumerated Direction for a scale, either Direction.ASCENDING,
+    Direction.DESCENDING, or Direction.BI (bidirectional)
+    '''
     BI = 'bi'
     ASCENDING = 'ascending'
     DESCENDING = 'descending'
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return 'Direction.' + self.name
 
-    def __str__(self):
+    def __str__(self) -> str:
         return 'Direction.' + self.name
 
 
-CacheKey = t.Tuple[
-    t.Union[int, Terminus], str, t.Union[str, None], t.Union[str, None], bool, t.Optional[bool]]
+type CacheKey = tuple[
+    int|Terminus, str, str|None, str|None, bool, bool|None]
+
+# node id and start pitch
+type NetworkWalkKey = tuple[Terminus|int, str]
 
 
-def _gte(a, b):
+@dataclasses.dataclass
+class NetworkWalkStep:
+    '''
+    One pitch of an ascending walk and its node id.
+    '''
+    realizedPitch: pitch.Pitch
+    nodeId: Terminus|int
+
+
+@dataclasses.dataclass
+class NetworkWalkPath:
+    '''
+    An ascending walk from one start, kept so later calls can extend it.
+    '''
+    steps: list[NetworkWalkStep]
+    lastWalkedNode: Node
+    ended: bool = False
+
+
+def _gte(a: float, b: float) -> bool:
     '''
     check if a > b or abs(a - b) < epsilon
     '''
@@ -87,7 +125,7 @@ def _gte(a, b):
     return False
 
 
-def _lte(a, b):
+def _lte(a: float, b: float) -> bool:
     '''
     check if a < b or abs(a - b) < epsilon
     '''
@@ -145,9 +183,9 @@ class Edge(prebase.ProtoM21Object):
     # noinspection PyShadowingBuiltins
     # pylint: disable=redefined-builtin
     def __init__(self,
-                 intervalData: t.Union[interval.Interval, str],
-                 id=None,  # id is okay: @ReservedAssignment
-                 direction=Direction.BI):
+                 intervalData: interval.Interval|str,
+                 id: int|Terminus|None = None,  # id is okay: @ReservedAssignment
+                 direction: Direction = Direction.BI):
         if isinstance(intervalData, str):
             i = interval.Interval(intervalData)
         else:
@@ -155,15 +193,15 @@ class Edge(prebase.ProtoM21Object):
         self.interval: interval.Interval = i
         # direction will generally be set when connections added
         self.direction: Direction = direction
-        self.weight = 1.0
+        self.weight: float = 1.0
         # store id
-        self.id = id
+        self.id: int|Terminus|None = id
 
         # one or two pairs of Node ids that this Edge connects
         # if there are two, it is a bidirectional, w/ first ascending
-        self._connections: t.List[t.Tuple[t.Union[int, Terminus], t.Union[int, Terminus]]] = []
+        self._connections: list[tuple[int|Terminus, int|Terminus]] = []
 
-    def __eq__(self, other):
+    def __eq__(self, other) -> bool:
         '''
         >>> i1 = interval.Interval('M3')
         >>> i2 = interval.Interval('M3')
@@ -179,14 +217,14 @@ class Edge(prebase.ProtoM21Object):
         return (isinstance(other, self.__class__)
                 and self.__dict__ == other.__dict__)
 
-    def _reprInternal(self):
+    def _reprInternal(self) -> str:
         return f'{self.direction} {self.interval.name} {self._connections!r}'
 
     def addDirectedConnection(
         self,
-        node1: t.Union[Node, int, Terminus],
-        node2: t.Union[Node, int, Terminus],
-        direction=None
+        node1: Node|int|Terminus,
+        node2: Node|int|Terminus,
+        direction: Direction|None = None
     ) -> None:
         '''
         Provide two Node objects that are connected by this Edge,
@@ -227,7 +265,11 @@ class Edge(prebase.ProtoM21Object):
             raise EdgeException('must request a direction')
         self.direction = direction
 
-    def addBiDirectedConnections(self, node1, node2):
+    def addBiDirectedConnections(
+        self,
+        node1: Node|int|Terminus,
+        node2: Node|int|Terminus
+    ) -> None:
         '''
         Provide two Edge objects that pass through
         this Node, in the direction from the first to the second.
@@ -251,8 +293,8 @@ class Edge(prebase.ProtoM21Object):
 
     def getConnections(
         self,
-        direction: t.Union[None, Direction] = None
-    ) -> t.List[t.Tuple[t.Union[int, Terminus], t.Union[int, Terminus]]]:
+        direction: None|Direction = None
+    ) -> list[tuple[int|Terminus, int|Terminus]]:
         '''
         Callable as a property (.connections) or as a method
         (.getConnections(direction)):
@@ -303,7 +345,7 @@ class Edge(prebase.ProtoM21Object):
 
     # keep separate property, since getConnections takes a direction argument.
     @property
-    def connections(self) -> t.List[t.Tuple[t.Union[int, Terminus], t.Union[int, Terminus]]]:
+    def connections(self) -> list[tuple[int|Terminus, int|Terminus]]:
         return self.getConnections()
 
 
@@ -328,10 +370,10 @@ class Node(prebase.ProtoM21Object, common.SlottedObjectMixin):
 
     # noinspection PyShadowingBuiltins
     # pylint: disable=redefined-builtin
-    def __init__(self, id: t.Union[Terminus, int], degree: int, weight: float = 1.0):
+    def __init__(self, id: Terminus|int, degree: int, weight: float = 1.0) -> None:
         # store id, either as string, such as terminusLow, or a number.
         # ids are unique to any node in the network
-        self.id: t.Union[Terminus, int] = id
+        self.id: Terminus|int = id
         # the degree is used to define ordered node counts from the bottom
         # the degree is analogous to scale degree or degree
         # more than one node may have the same degree
@@ -339,11 +381,11 @@ class Node(prebase.ProtoM21Object, common.SlottedObjectMixin):
         # node weight might be used to indicate importance of scale positions
         self.weight: float = weight
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         hashTuple = (self.id, self.degree, self.weight)
         return hash(hashTuple)
 
-    def __eq__(self, other):
+    def __eq__(self, other) -> bool:
         '''
         Nodes are equal if everything in the object.__slots__ is equal.
 
@@ -365,7 +407,7 @@ class Node(prebase.ProtoM21Object, common.SlottedObjectMixin):
         '''
         return hash(self) == hash(other)
 
-    def _reprInternal(self):
+    def _reprInternal(self) -> str:
         return f'id={self.id!r}'
 
 
@@ -416,43 +458,44 @@ class IntervalNetwork:
     '''
 
     def __init__(self,
-                 edgeList: t.Sequence[t.Union[interval.Interval, str]] = (),
-                 octaveDuplicating=False,
-                 deterministic=True,
-                 pitchSimplification='maxAccidental'):
+                 edgeList: Sequence[interval.Interval|str] = (),
+                 octaveDuplicating: bool = False,
+                 deterministic: bool = True,
+                 pitchSimplification: str|None = 'maxAccidental'):
         # store each edge with an index that is incremented when added
         # these values have no fixed meaning but are only for reference
-        self.edgeIdCount = 0
-        self.nodeIdCount = 0
+        self.edgeIdCount: int = 0
+        self.nodeIdCount: int = 0
 
         # a dictionary of Edge object, where keys are edgeId values
         # Edges store directed connections between Node ids
-        self.edges: t.OrderedDict[t.Union[Terminus, int], Edge] = OrderedDict()
+        self.edges: OrderedDict[Terminus|int, Edge] = OrderedDict()
 
         # nodes suggest Pitches, but Pitches are not stored
-        self.nodes: t.OrderedDict[t.Union[Terminus, int], Node] = OrderedDict()
+        self.nodes: OrderedDict[Terminus|int, Node] = OrderedDict()
 
         if edgeList:  # auto initialize
             self.fillBiDirectedEdges(edgeList)
 
         # define if pitches duplicate each octave
-        self.octaveDuplicating = octaveDuplicating
-        self.deterministic = deterministic
+        self.octaveDuplicating: bool = octaveDuplicating
+        self.deterministic: bool = deterministic
 
         # could be 'simplifyEnharmonic', 'mostCommon' or None
-        self.pitchSimplification = pitchSimplification
+        self.pitchSimplification: str|None = pitchSimplification
 
         # store segments
-        self._ascendingCache: t.OrderedDict[
+        self._ascendingCache: OrderedDict[
             CacheKey,
-            t.Tuple[t.List[pitch.Pitch], t.List[t.Union[Terminus, int]]]
+            tuple[list[pitch.Pitch], list[Terminus|int]]
         ] = OrderedDict()
-        self._descendingCache: t.OrderedDict[
+        self._descendingCache: OrderedDict[
             CacheKey,
-            t.Tuple[t.List[pitch.Pitch], t.List[t.Union[Terminus, int]]]
+            tuple[list[pitch.Pitch], list[Terminus|int]]
         ] = OrderedDict()
+        self._ascendingWalks: dict[NetworkWalkKey, NetworkWalkPath] = {}
 
-    def clear(self):
+    def clear(self) -> None:
         '''
         Remove and reset all Nodes and Edges.
         '''
@@ -462,10 +505,10 @@ class IntervalNetwork:
         self.nodes = OrderedDict()
         self._ascendingCache = OrderedDict()
         self._descendingCache = OrderedDict()
+        self._ascendingWalks = {}
 
-    def __eq__(self, other):
+    def __eq__(self, other) -> bool:
         '''
-
         >>> edgeList1 = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> edgeList2 = ['M2', 'M2', 'm2', 'M2', 'A3', 'm2']
 
@@ -485,10 +528,15 @@ class IntervalNetwork:
         '''
         # compare all nodes and edges; if the same, and all keys are the same,
         # then matched
-        return (isinstance(other, self.__class__)
-                and self.__dict__ == other.__dict__)
+        if not isinstance(other, self.__class__):
+            return False
+        for attr in ('edgeIdCount', 'nodeIdCount', 'edges', 'nodes',
+                     'octaveDuplicating', 'deterministic', 'pitchSimplification'):
+            if getattr(self, attr) != getattr(other, attr):
+                return False
+        return True
 
-    def fillBiDirectedEdges(self, edgeList: t.Sequence[t.Union[interval.Interval, str]]):
+    def fillBiDirectedEdges(self, edgeList: Sequence[interval.Interval|str]) -> None:
         # noinspection PyShadowingNames
         '''
         Given an ordered list of bi-directed edges given as :class:`~music21.interval.Interval`
@@ -502,24 +550,23 @@ class IntervalNetwork:
         >>> net.edges
         OrderedDict()
 
-
         >>> net.fillBiDirectedEdges(edgeList)
         >>> net.nodes
-        OrderedDict([(Terminus.LOW, <music21.scale.intervalNetwork.Node id=Terminus.LOW>),
-                     (0, <music21.scale.intervalNetwork.Node id=0>),
-                     (1, <music21.scale.intervalNetwork.Node id=1>),
+        OrderedDict({Terminus.LOW: <music21.scale.intervalNetwork.Node id=Terminus.LOW>,
+                     0: <music21.scale.intervalNetwork.Node id=0>,
+                     1: <music21.scale.intervalNetwork.Node id=1>,
                      ...
-                     (5, <music21.scale.intervalNetwork.Node id=5>),
-                     (Terminus.HIGH, <music21.scale.intervalNetwork.Node id=Terminus.HIGH>)])
+                     5: <music21.scale.intervalNetwork.Node id=5>,
+                     Terminus.HIGH: <music21.scale.intervalNetwork.Node id=Terminus.HIGH>})
         >>> net.edges
-        OrderedDict([(0, <music21.scale.intervalNetwork.Edge Direction.BI M2
-                            [(Terminus.LOW, 0), (0, Terminus.LOW)]>),
-                     (1, <music21.scale.intervalNetwork.Edge Direction.BI M2 [(0, 1), (1, 0)]>),
-                     (2, <music21.scale.intervalNetwork.Edge Direction.BI m2 [(1, 2), (2, 1)]>),
+        OrderedDict({0: <music21.scale.intervalNetwork.Edge Direction.BI M2
+                            [(Terminus.LOW, 0), (0, Terminus.LOW)]>,
+                     1: <music21.scale.intervalNetwork.Edge Direction.BI M2 [(0, 1), (1, 0)]>,
+                     2: <music21.scale.intervalNetwork.Edge Direction.BI m2 [(1, 2), (2, 1)]>,
                      ...
-                     (5, <music21.scale.intervalNetwork.Edge Direction.BI M2 [(4, 5), (5, 4)]>),
-                     (6, <music21.scale.intervalNetwork.Edge Direction.BI m2
-                            [(5, Terminus.HIGH), (Terminus.HIGH, 5)]>)])
+                     5: <music21.scale.intervalNetwork.Edge Direction.BI M2 [(4, 5), (5, 4)]>,
+                     6: <music21.scale.intervalNetwork.Edge Direction.BI m2
+                            [(5, Terminus.HIGH), (Terminus.HIGH, 5)]>})
 
         >>> [str(p) for p in net.realizePitch('g4')]
         ['G4', 'A4', 'B4', 'C5', 'D5', 'E5', 'F#5', 'G5']
@@ -567,14 +614,18 @@ class IntervalNetwork:
 
             # then, create edge and connection
             e = Edge(eName, id=self.edgeIdCount)
-            self.edges[e.id] = e  # store
+            self.edges[self.edgeIdCount] = e  # store
             self.edgeIdCount += 1
 
             e.addBiDirectedConnections(nPrevious, nFollowing)
             # update previous with the node created after this edge
             nPrevious = nFollowing
 
-    def fillDirectedEdges(self, ascendingEdgeList, descendingEdgeList):
+    def fillDirectedEdges(
+        self,
+        ascendingEdgeList: Sequence[interval.Interval|str],
+        descendingEdgeList: Sequence[interval.Interval|str]
+    ) -> None:
         '''
         Given two lists of edges, one for ascending :class:`~music21.interval.Interval`
         objects and
@@ -613,7 +664,7 @@ class IntervalNetwork:
 
             # then, create edge and connection; eName is interval
             e = Edge(eName, id=self.edgeIdCount)
-            self.edges[e.id] = e
+            self.edges[self.edgeIdCount] = e
             self.edgeIdCount += 1
 
             e.addDirectedConnection(nPrevious, nFollowing,
@@ -643,7 +694,7 @@ class IntervalNetwork:
 
             # then, create edge and connection
             e = Edge(eName, id=self.edgeIdCount)
-            self.edges[e.id] = e
+            self.edges[self.edgeIdCount] = e
             self.edgeIdCount += 1
 
             # order here is reversed from above
@@ -651,7 +702,11 @@ class IntervalNetwork:
             # update previous with the node created after this edge
             nPrevious = nFollowing
 
-    def fillArbitrary(self, nodes, edges):
+    def fillArbitrary(
+        self,
+        nodes: Sequence[dict[str, t.Any]],
+        edges: Sequence[dict[str, t.Any]]
+    ) -> None:
         # noinspection PyShadowingNames
         '''
         Fill any arbitrary network given node and edge definitions.
@@ -675,7 +730,6 @@ class IntervalNetwork:
                       'connections': ([0, Terminus.HIGH, Direction.BI],)
                       },
                     )
-
 
         >>> nodes = ({'id': scale.Terminus.LOW, 'degree': 1},
         ...          {'id': 0, 'degree': 2},
@@ -709,10 +763,10 @@ class IntervalNetwork:
                 else:
                     e.addDirectedConnection(self.nodes[nId1],
                                             self.nodes[nId2], direction=direction)
-            self.edges[e.id] = e
+            self.edges[eId] = e
             eId += 1
 
-    def fillMelodicMinor(self):
+    def fillMelodicMinor(self) -> None:
         '''
         A convenience routine for testing a complex, bi-directional scale.
 
@@ -772,7 +826,11 @@ class IntervalNetwork:
 
     # --------------------------------------------------------------------------
     # for weighted selection of nodes
-    def weightedSelection(self, edges, nodes):
+    def weightedSelection(
+        self,
+        edges: list[Edge],
+        nodes: list[Node]
+    ) -> tuple[Edge, Node]:
         '''
         Perform weighted random selection on a parallel list of
         edges and corresponding nodes.
@@ -801,7 +859,7 @@ class IntervalNetwork:
 
     # --------------------------------------------------------------------------
     @property
-    def degreeMin(self):
+    def degreeMin(self) -> int|None:
         '''
         Return the lowest degree value.
 
@@ -811,16 +869,16 @@ class IntervalNetwork:
         >>> net.degreeMin
         1
         '''
-        x = None
+        x: int|None = None
         for n in self.nodes.values():
             if x is None:
                 x = n.degree
-            if n.degree < x:
-                x = n.degree
+            else:
+                x = min(x, n.degree)
         return x
 
     @property
-    def degreeMax(self):
+    def degreeMax(self) -> int|None:
         '''
         Return the largest degree value.
 
@@ -830,16 +888,16 @@ class IntervalNetwork:
         >>> net.degreeMax    # returns eight, as this is the last node
         8
         '''
-        x = None
+        x: int|None = None
         for n in self.nodes.values():
             if x is None:
                 x = n.degree
-            if n.degree > x:
-                x = n.degree
+            else:
+                x = max(x, n.degree)
         return x
 
     @property
-    def degreeMaxUnique(self):
+    def degreeMaxUnique(self) -> int|None:
         '''
         Return the largest degree value that represents a pitch level
         that is not a terminus of the scale.
@@ -850,19 +908,19 @@ class IntervalNetwork:
         >>> net.degreeMaxUnique
         7
         '''
-        x = None
+        x: int|None = None
         for nId, n in self.nodes.items():
             # reject terminus high, as this duplicates terminus low
             if nId == Terminus.HIGH:
                 continue
             if x is None:
                 x = n.degree
-            if n.degree > x:
-                x = n.degree
+            else:
+                x = max(x, n.degree)
         return x
 
     @property
-    def terminusLowNodes(self) -> t.List[Node]:
+    def terminusLowNodes(self) -> list[Node]:
         '''
         Return a list of first Nodes, or Nodes that contain Terminus.LOW.
 
@@ -880,7 +938,7 @@ class IntervalNetwork:
         return post
 
     @property
-    def terminusHighNodes(self):
+    def terminusHighNodes(self) -> list[Node]:
         '''
         Return a list of last Nodes, or Nodes that contain Terminus.HIGH.
 
@@ -897,7 +955,10 @@ class IntervalNetwork:
 
     # --------------------------------------------------------------------------
 
-    def getNodeDegreeDictionary(self, equateTermini: bool = True):
+    def getNodeDegreeDictionary(
+        self,
+        equateTermini: bool = True
+    ) -> OrderedDict[Terminus|int, int]:
         '''
         Return a dictionary of node-id, node-degree pairs.
         The same degree may be given for each node
@@ -907,7 +968,7 @@ class IntervalNetwork:
 
         If `equateTermini` is True, the terminals will be given the same degree.
         '''
-        post = OrderedDict()
+        post: OrderedDict[Terminus|int, int] = OrderedDict()
         for nId, n in self.nodes.items():
             if equateTermini:
                 if nId == Terminus.HIGH:
@@ -920,7 +981,7 @@ class IntervalNetwork:
 
         return post
 
-    def nodeIdToDegree(self, nId):
+    def nodeIdToDegree(self, nId: Terminus|int) -> int:
         '''
         Given a strict node id (the .id attribute of the Node), return the degree.
 
@@ -930,7 +991,7 @@ class IntervalNetwork:
         nodeStep = self.getNodeDegreeDictionary()
         return nodeStep[nId]  # gets degree integer
 
-    def nodeIdToEdgeDirections(self, nId):
+    def nodeIdToEdgeDirections(self, nId: Node|Terminus|int) -> list[Direction]:
         '''
         Given a Node id, find all edges associated
         with this node and report on their directions
@@ -975,7 +1036,7 @@ class IntervalNetwork:
             raise IntervalNetworkException('failed to match any edges', nObj)
         return collection
 
-    def degreeModulus(self, degree):
+    def degreeModulus(self, degree: int) -> int:
         '''
         Return the degree modulus degreeMax - degreeMin.
 
@@ -996,6 +1057,8 @@ class IntervalNetwork:
         # TODO: these need to be cached
         sMin = self.degreeMin
         sMax = self.degreeMax
+        if sMin is None or sMax is None:
+            raise IntervalNetworkException('Cannot compute degreeModulus on an empty network')
         # the number of unique values; assumes redundancy in
         # top and bottom value, so 8 steps, from 1 to 8, have
         # seven unique values
@@ -1008,9 +1071,10 @@ class IntervalNetwork:
         return ((degree - 1) % spanCount) + sMin
 
     def nodeNameToNodes(self,
-                        nodeId: t.Union[Node, int, Terminus, None],
-                        equateTermini=True,
-                        permitDegreeModuli=True):
+                        nodeId: Node|int|Terminus|None,
+                        *,
+                        equateTermini: bool = True,
+                        permitDegreeModuli: bool = True) -> list[Node]|None:
         '''
         The `nodeId` parameter may be a :class:`~music21.scale.intervalNetwork.Node` object,
         a node degree (as a number), a terminus string, or a None (indicating Terminus.LOW).
@@ -1081,8 +1145,13 @@ class IntervalNetwork:
         else:  # match coords
             raise IntervalNetworkException(f'cannot filter by: {nodeId}')
 
-    def getNext(self, nodeStart, direction):
-        '''Given a Node, get two lists, one of next Edges, and one of next Nodes,
+    def getNext(
+        self,
+        nodeStart: Node,
+        direction: Direction
+    ) -> tuple[list[Edge], list[Node]]:
+        '''
+        Given a Node, get two lists, one of next Edges, and one of next Nodes,
         searching all Edges to find all matches.
 
         There may be more than one possibility. If so, the caller must look
@@ -1131,76 +1200,16 @@ class IntervalNetwork:
         postNode = [self.nodes[nId] for nId in postNodeId]
         return postEdge, postNode
 
-    def processAlteredNodes(self, alteredDegrees, n, p, direction):
-        '''
-        Return an altered pitch for given node, if an alteration is specified
-        in the alteredDegrees dictionary
-        '''
-        if not alteredDegrees:
-            return p
-        if n.degree not in alteredDegrees:
-            return p
-
-        directionSpec = alteredDegrees[n.degree]['direction']
-        # environLocal.printDebug(['processing altered node', n, p,
-        #        'direction', direction, 'directionSpec', directionSpec])
-
-        match = False
-        # if ascending or descending, and this is a bidirectional alteration
-        # then apply
-
-        if direction == directionSpec:
-            match = True
-        # if request is bidrectional and the spec is for ascending and
-        # descending
-        elif (direction == Direction.BI
-              and directionSpec in (Direction.ASCENDING, Direction.DESCENDING)):
-            match = True
-
-        elif (direction in (Direction.ASCENDING, Direction.DESCENDING)
-              and directionSpec == Direction.BI):
-            match = True
-
-        if match:
-            # environLocal.printDebug(['matched direction', direction])
-            pPost = self.transposePitchAndApplySimplification(
-                alteredDegrees[n.degree]['interval'], p)
-            return pPost
-
-        return p
-
-    def getUnalteredPitch(
-        self,
-        pitchObj,
-        nodeObj,
-        direction=Direction.BI,
-        alteredDegrees=None
-    ) -> pitch.Pitch:
-        '''
-        Given a node and alteredDegrees get the unaltered pitch, or return the current object
-        '''
-        if not alteredDegrees:
-            return pitchObj
-
-        # TODO: need to take direction into account
-        # do reverse transposition
-        if nodeObj.degree in alteredDegrees:
-            p = self.transposePitchAndApplySimplification(
-                alteredDegrees[nodeObj.degree]['interval'].reverse(), pitchObj)
-            return p
-
-        return pitchObj
-
     def nextPitch(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeName: t.Union[Node, int, Terminus, None],
-        pitchOrigin: t.Union[pitch.Pitch, str],
+        pitchReference: pitch.Pitch|str,
+        nodeName: Node|int|Terminus|None,
+        pitchOrigin: pitch.Pitch|str,
+        *,
         direction: Direction = Direction.ASCENDING,
-        stepSize=1,
-        alteredDegrees=None,
-        getNeighbor: t.Union[bool, Direction] = True
-    ):
+        stepSize: int = 1,
+        getNeighbor: bool|Direction = True
+    ) -> pitch.Pitch|None:
         # noinspection PyShadowingNames
         '''
         Given a pitchReference, nodeName, and a pitch origin, return the next pitch.
@@ -1208,27 +1217,24 @@ class IntervalNetwork:
         The `nodeName` parameter may be a :class:`~music21.scale.intervalNetwork.Node` object,
         a node degree, a Terminus Enum, or a None (indicating Terminus.LOW).
 
-        The `stepSize` parameter can be configured to permit different sized steps
-        in the specified direction.
-
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork()
         >>> net.fillBiDirectedEdges(edgeList)
-        >>> net.nextPitch('g', 1, 'f#5', scale.Direction.ASCENDING)
+        >>> net.nextPitch('g', 1, 'f#5', direction=scale.Direction.ASCENDING)
         <music21.pitch.Pitch G5>
-        >>> net.nextPitch('g', 1, 'f#5', scale.Direction.DESCENDING)
+        >>> net.nextPitch('g', 1, 'f#5', direction=scale.Direction.DESCENDING)
         <music21.pitch.Pitch E5>
-        >>> net.nextPitch('g', 1, 'f#5', scale.Direction.ASCENDING, 2)  # two steps
+
+        The `stepSize` parameter can be configured to permit different sized steps
+        in the specified direction.
+
+        >>> net.nextPitch('g', 1, 'f#5',
+        ...               direction=scale.Direction.ASCENDING,
+        ...               stepSize=2)
         <music21.pitch.Pitch A5>
-        >>> alteredDegrees = {2: {'direction': scale.Direction.BI,
-        ...                       'interval': interval.Interval('-a1')}}
-        >>> net.nextPitch('g', 1, 'g2', scale.Direction.ASCENDING, alteredDegrees=alteredDegrees)
-        <music21.pitch.Pitch A-2>
-        >>> net.nextPitch('g', 1, 'a-2', scale.Direction.ASCENDING, alteredDegrees=alteredDegrees)
-        <music21.pitch.Pitch B2>
         '''
         if pitchOrigin is None:
-            raise Exception('No pitch origin for calling next on this pitch!')
+            raise TypeError('No pitch origin for calling next on this pitch!')
 
         if isinstance(pitchOrigin, str):
             pitchOriginObj = pitch.Pitch(pitchOrigin)
@@ -1241,8 +1247,7 @@ class IntervalNetwork:
         nodeId = self.getRelativeNodeId(pitchReference,
                                         nodeId=nodeName,
                                         pitchTarget=pitchOriginObj,
-                                        direction=direction,
-                                        alteredDegrees=alteredDegrees)
+                                        direction=direction)
 
         # environLocal.printDebug(['nextPitch()', 'got node Id', nodeId,
         #  'direction', direction, 'self.nodes[nodeId].degree', self.nodes[nodeId].degree,
@@ -1252,10 +1257,12 @@ class IntervalNetwork:
         if (nodeId is None
                 and getNeighbor in (True, Direction.ASCENDING, Direction.DESCENDING, Direction.BI)):
             usedNeighbor = True
-            lowId, highId = self.getNeighborNodeIds(pitchReference=pitchReference,
-                                                    nodeName=nodeName,
-                                                    pitchTarget=pitchOriginObj,
-                                                    direction=direction)  # must add direction
+            neighborIds = self.getNeighborNodeIds(pitchReference=pitchReference,
+                                                  nodeName=nodeName,
+                                                  pitchTarget=pitchOriginObj,
+                                                  direction=direction)
+            lowId, highId = t.cast(
+                'tuple[Terminus|int, Terminus|int]', neighborIds)
 
             # environLocal.printDebug(['nextPitch()', 'looking for neighbor',
             #                         'getNeighbor', getNeighbor, 'source nodeId', nodeId,
@@ -1267,45 +1274,20 @@ class IntervalNetwork:
             else:
                 nodeId = highId
 
-        # realize the pitch from the found node degree
-        # we may be getting an altered
-        # tone, and we need to transpose an unaltered tone, thus
-        # leave out altered nodes argument
-        p = self.getPitchFromNodeDegree(
-            pitchReference=pitchReference,
-            nodeName=nodeName,
-            nodeDegreeTarget=self.nodes[nodeId].degree,
-            direction=direction,
-            minPitch=None,  # not using a range here to
-            maxPitch=None,  # get natural expansion
-            alteredDegrees=None  # need unaltered tone here, thus omitted
-        )
+        # at this point a valid node id is required to continue
+        foundNodeId = t.cast('Terminus|int', nodeId)
 
-        # environLocal.printDebug(['nextPitch()', 'pitch obtained based on nodeName',
-        # nodeName, 'p', p, 'nodeId', nodeId, 'self.nodes[nodeId].degree',
-        # self.nodes[nodeId].degree])
-
-        # transfer octave from origin to new pitch derived from node
-        # note: this assumes octave equivalence and may be a problem
-        p.octave = pitchOriginObj.octave
-
-        # correct for derived pitch crossing octave boundary
-        # https://github.com/cuthbertLab/music21/issues/319
-        alterSemitones = 0
-        degree = self.nodeIdToDegree(nodeId)
-        if alteredDegrees and degree in alteredDegrees:
-            alterSemitones = alteredDegrees[degree]['interval'].semitones
-        if ((usedNeighbor and getNeighbor == Direction.DESCENDING)
-                or (not usedNeighbor and direction == Direction.ASCENDING)):
-            while p.octave is not None and p.transpose(alterSemitones) > pitchOriginObj:
-                p.octave -= 1
-        else:
-            while p.octave is not None and p.transpose(alterSemitones) < pitchOriginObj:
-                p.octave += 1
+        startBelowOrigin = ((usedNeighbor and getNeighbor == Direction.DESCENDING)
+                            or (not usedNeighbor and direction == Direction.ASCENDING))
+        p = self._nodePitchNear(pitchReference,
+                                nodeName,
+                                foundNodeId,
+                                pitchOriginObj,
+                                direction=direction,
+                                atOrBelow=startBelowOrigin)
 
         # pitchObj = p
-        n = self.nodes[nodeId]
-        # pCollect = p  # usually p, unless altered
+        n = self.nodes[foundNodeId]
 
         for i in range(stepSize):
             postEdge, postNode = self.getNext(n, direction)
@@ -1326,12 +1308,70 @@ class IntervalNetwork:
                 p = self.transposePitchAndApplySimplification(intervalObj, p)
             else:
                 p = self.transposePitchAndApplySimplification(intervalObj.reverse(), p)
-            pCollect = self.processAlteredNodes(alteredDegrees=alteredDegrees,
-                                                 n=n,
-                                                 p=p,
-                                                 direction=direction)
+            pCollect = p
 
         return pCollect
+
+    def _nodePitchNear(
+        self,
+        pitchReference: pitch.Pitch|str,
+        nodeName: Node|int|Terminus|None,
+        nodeId: Terminus|int,
+        pitchOrigin: pitch.Pitch,
+        *,
+        direction: Direction,
+        atOrBelow: bool,
+    ) -> pitch.Pitch:
+        '''
+        Return the pitch of `nodeId` nearest `pitchOrigin`: the highest
+        at or below it if `atOrBelow`, otherwise the lowest at or above it.
+
+        One node can stand for several pitch classes (a cycle of major thirds is
+        one edge, so D, F# and A# after the first D are all its high terminus),
+        so read the pitch off a realization around the origin.
+
+        `pitchOrigin` is changed in place.
+
+        AI-assisted (Claude).
+        '''
+        pitchOrigin.octaveIsImplicit = False
+        span = self._searchSpan()
+        realizedPitches, realizedNodes = self.realize(
+            pitchReference,
+            nodeName,
+            minPitch=pitchOrigin.transpose(-span, inPlace=False),
+            maxPitch=pitchOrigin.transpose(span, inPlace=False),
+            direction=direction,
+        )
+        nodePitches = [realizedPitch
+                       for realizedPitch, realizedNode in zip(realizedPitches, realizedNodes)
+                       if realizedNode == nodeId]
+        if atOrBelow:
+            found = max((p for p in nodePitches if p.ps <= pitchOrigin.ps),
+                        key=lambda p: p.ps, default=None)
+        else:
+            found = min((p for p in nodePitches if p.ps >= pitchOrigin.ps),
+                        key=lambda p: p.ps, default=None)
+        if found is None:
+            raise IntervalNetworkException(
+                'Could not find a pitch for the requested node degree')
+        return found
+
+    def _searchSpan(self) -> int:
+        '''
+        Return how many semitones either side of a pitch to realize so that
+        its neighbors on the network are included: an octave, or the widest
+        edge if that is wider.
+
+        >>> net = scale.intervalNetwork.IntervalNetwork(['M2', 'M2', 'm2'])
+        >>> net._searchSpan()
+        12
+        >>> net = scale.intervalNetwork.IntervalNetwork(['m10'])
+        >>> net._searchSpan()
+        15
+        '''
+        widest = max((abs(e.interval.semitones) for e in self.edges.values()), default=0)
+        return max(12, math.ceil(widest))
 
     # TODO: need to collect intervals as well
 
@@ -1339,10 +1379,11 @@ class IntervalNetwork:
         self,
         nodeObj: Node,
         pitchReference: pitch.Pitch,
-        minPitch: t.Optional[pitch.Pitch],
-        maxPitch: t.Optional[pitch.Pitch],
+        minPitch: pitch.Pitch|None,
+        maxPitch: pitch.Pitch|None,
+        *,
         includeFirst: bool,
-        reverse: t.Optional[bool] = None,  # only meaningful for descending
+        reverse: bool|None = None,  # only meaningful for descending
     ) -> CacheKey:
         '''
         Return key for caching based on critical components.
@@ -1366,13 +1407,13 @@ class IntervalNetwork:
 
     def realizeAscending(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeId: t.Union[Node, int, Terminus, None] = None,
-        minPitch: t.Union[pitch.Pitch, str, None] = None,
-        maxPitch: t.Union[pitch.Pitch, str, None] = None,
-        alteredDegrees=None,
-        fillMinMaxIfNone=False
-    ) -> t.Tuple[t.List[pitch.Pitch], t.List[t.Union[Terminus, int]]]:
+        pitchReference: pitch.Pitch|str,
+        nodeId: Node|int|Terminus|None = None,
+        minPitch: pitch.Pitch|str|None = None,
+        maxPitch: pitch.Pitch|str|None = None,
+        *,
+        fillMinMaxIfNone: bool = False
+    ) -> tuple[list[pitch.Pitch], list[Terminus|int]]:
         # noinspection PyShadowingNames
         '''
         Given a reference pitch, realize upwards to a maximum pitch.
@@ -1406,27 +1447,17 @@ class IntervalNetwork:
         elif nodeId is None:  # assume first
             nodeObj = self.terminusLowNodes[0]
         else:
-            nodeObj = self.nodeNameToNodes(nodeId)[0]
+            nodeObj = t.cast(list[Node], self.nodeNameToNodes(nodeId))[0]
 
         # must set an octave for pitch reference, even if not given
-        if pitchReference.octave is None:
-            pitchReference.octave = pitchReference.implicitOctave
+        pitchReference.octaveIsImplicit = False
 
         if isinstance(minPitch, str):
             minPitch = pitch.Pitch(minPitch)
         if isinstance(maxPitch, str):
             maxPitch = pitch.Pitch(maxPitch)
         if fillMinMaxIfNone and minPitch is None and maxPitch is None:
-            minPitch, maxPitch = self.realizeMinMax(pitchReference,
-                                                    nodeObj,
-                                                    alteredDegrees=alteredDegrees)
-
-        # when the pitch reference is altered, we need to get the
-        # unaltered version of this pitch.
-        pitchReference = self.getUnalteredPitch(pitchReference,
-                                                nodeObj,
-                                                direction=Direction.ASCENDING,
-                                                alteredDegrees=alteredDegrees)
+            minPitch, maxPitch = self.realizeMinMax(pitchReference, nodeObj)
 
         # see if we can get from cache
         if self.deterministic:
@@ -1446,10 +1477,22 @@ class IntervalNetwork:
         if self.octaveDuplicating and minPitch is not None:
             pitchReference.transposeBelowTarget(minPitch, minimize=True, inPlace=True)
 
+        if ck is not None and minPitch is not None and maxPitch is not None:
+            walked = self._walkAscending(nodeObj, pitchReference, maxPitch)
+            if walked is not None:
+                post = []
+                postNodeId = []
+                for step in walked:
+                    if (_gte(step.realizedPitch.ps, minPitch.ps)
+                            and _lte(step.realizedPitch.ps, maxPitch.ps)):
+                        post.append(step.realizedPitch)
+                        postNodeId.append(step.nodeId)
+                self._ascendingCache[ck] = post, postNodeId
+                return post, postNodeId
+
         # first, go upward from this pitch to the high terminus
         n = nodeObj
         p = pitchReference  # we start with the pitch that is the reference
-        pCollect = p  # usually p, unless the tone has been altered
         post = []
         postNodeId = []  # store node ids as well
         # environLocal.printDebug(['realizeAscending()', 'n', n])
@@ -1462,23 +1505,23 @@ class IntervalNetwork:
             appendPitch = False
 
             if (minPitch is not None
-                    and _gte(pCollect.ps, minPitch.ps)
+                    and _gte(p.ps, minPitch.ps)
                     and maxPitch is not None
-                    and _lte(pCollect.ps, maxPitch.ps)):
+                    and _lte(p.ps, maxPitch.ps)):
                 appendPitch = True
             elif (minPitch is not None
-                  and _gte(pCollect.ps, minPitch.ps)
+                  and _gte(p.ps, minPitch.ps)
                   and maxPitch is None):
                 appendPitch = True
             elif (maxPitch is not None
-                  and _lte(pCollect.ps, maxPitch.ps)
+                  and _lte(p.ps, maxPitch.ps)
                   and minPitch is None):
                 appendPitch = True
             elif minPitch is None and maxPitch is None:
                 appendPitch = True
 
             if appendPitch:
-                post.append(pCollect)
+                post.append(p)
                 postNodeId.append(n.id)
             if maxPitch is not None and _gte(p.ps, maxPitch.ps):
                 break
@@ -1509,11 +1552,6 @@ class IntervalNetwork:
                 n = postNode[0]  # n is passed on
 
             p = self.transposePitchAndApplySimplification(intervalObj, p)
-            pCollect = p
-            pCollect = self.processAlteredNodes(alteredDegrees=alteredDegrees,
-                                                 n=n,
-                                                 p=p,
-                                                 direction=Direction.ASCENDING)
 
         if attempts >= maxAttempts:
             raise IntervalNetworkException(
@@ -1528,17 +1566,67 @@ class IntervalNetwork:
 
         return post, postNodeId
 
+    def _walkAscending(
+        self,
+        nodeObj: Node,
+        start: pitch.Pitch,
+        maxPitch: pitch.Pitch,
+    ) -> list[NetworkWalkStep]|None:
+        '''
+        Return the pitches and node ids an ascending realization from `start` passes
+        through, up to and including the first at or above `maxPitch`, or None if
+        the walk reaches a node with more than one way up.
+
+        The walk depends only on where it starts, so it is kept and extended rather
+        than repeated for every range starting there.
+
+        AI-assisted (Claude).
+        '''
+        key: NetworkWalkKey = (nodeObj.id, start.nameWithOctave)
+        walk = self._ascendingWalks.get(key)
+        if walk is None:
+            walk = NetworkWalkPath([NetworkWalkStep(start, nodeObj.id)], nodeObj)
+            self._ascendingWalks[key] = walk
+        while not walk.ended and not _gte(walk.steps[-1].realizedPitch.ps, maxPitch.ps):
+            if len(walk.steps) >= 100:
+                break
+            n = walk.lastWalkedNode
+            if n.id == Terminus.HIGH:
+                n = self.terminusLowNodes[0]
+            nextBundle = self.getNext(n, Direction.ASCENDING)
+            if nextBundle is None:
+                walk.ended = True
+                break
+            postEdge, postNode = nextBundle
+            if len(postEdge) > 1:
+                return None
+            walk.lastWalkedNode = postNode[0]
+            p = self.transposePitchAndApplySimplification(postEdge[0].interval,
+                                                          walk.steps[-1].realizedPitch)
+            walk.steps.append(NetworkWalkStep(p, walk.lastWalkedNode.id))
+
+        walked = []
+        for step in walk.steps:
+            walked.append(step)
+            if _gte(step.realizedPitch.ps, maxPitch.ps):
+                break
+        if len(walked) >= 100:
+            raise IntervalNetworkException(
+                'Cannot realize these pitches; is the network '
+                + "well-formed? (especially check if you're giving notes without octaves)")
+        return walked
+
     def realizeDescending(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeId: t.Union[Node, int, Terminus, None] = None,
-        minPitch: t.Union[pitch.Pitch, str, None] = None,
-        maxPitch: t.Union[pitch.Pitch, str, None] = None,
-        alteredDegrees=None,
-        includeFirst=False,
-        fillMinMaxIfNone=False,
-        reverse=True
-    ):
+        pitchReference: pitch.Pitch|str,
+        nodeId: Node|int|Terminus|None = None,
+        minPitch: pitch.Pitch|str|None = None,
+        maxPitch: pitch.Pitch|str|None = None,
+        *,
+        includeFirst: bool = False,
+        fillMinMaxIfNone: bool = False,
+        reverse: bool = True
+    ) -> tuple[list[pitch.Pitch], list[Terminus|int]]:
         # noinspection PyShadowingNames
         '''
         Given a reference pitch, realize downward to a minimum.
@@ -1595,8 +1683,7 @@ class IntervalNetwork:
             pitchRef = copy.deepcopy(pitchReference)
 
         # must set an octave for pitch reference, even if not given
-        if pitchRef.octave is None:
-            pitchRef.octave = 4
+        pitchRef.octaveIsImplicit = False
 
         # get first node if no node is provided
         if isinstance(nodeId, Node):
@@ -1606,15 +1693,15 @@ class IntervalNetwork:
             # ascending segment
             nodeObj = self.terminusLowNodes[0]
         else:
-            nodeObj = self.nodeNameToNodes(nodeId)[0]
+            nodeObj = t.cast(list[Node], self.nodeNameToNodes(nodeId))[0]
 
-        minPitchObj: t.Optional[pitch.Pitch]
+        minPitchObj: pitch.Pitch|None
         if isinstance(minPitch, str):
             minPitchObj = pitch.Pitch(minPitch)
         else:
             minPitchObj = minPitch
 
-        maxPitchObj: t.Optional[pitch.Pitch]
+        maxPitchObj: pitch.Pitch|None
         if isinstance(maxPitch, str):
             maxPitchObj = pitch.Pitch(maxPitch)
         else:
@@ -1622,25 +1709,16 @@ class IntervalNetwork:
 
         if fillMinMaxIfNone and minPitchObj is None and maxPitchObj is None:
             # environLocal.printDebug(['realizeDescending()', 'fillMinMaxIfNone'])
-            minPitchObj, maxPitchObj = self.realizeMinMax(pitchRef,
-                                                          nodeObj,
-                                                          alteredDegrees=alteredDegrees)
-
-        # when the pitch reference is altered, we need to get the
-        # unaltered version of this pitch.
-        pitchRef = self.getUnalteredPitch(pitchRef,
-                                          nodeObj,
-                                          direction=Direction.DESCENDING,
-                                          alteredDegrees=alteredDegrees)
+            minPitchObj, maxPitchObj = self.realizeMinMax(pitchRef, nodeObj)
 
         # see if we can get from cache
         if self.deterministic:
             ck = self._getCacheKey(nodeObj,
                                    pitchRef,
-                                   minPitchObj,
-                                   maxPitchObj,
-                                   includeFirst,
-                                   reverse,
+                                   minPitch=minPitchObj,
+                                   maxPitch=maxPitchObj,
+                                   includeFirst=includeFirst,
+                                   reverse=reverse,
                                    )
             if ck in self._descendingCache:
                 return self._descendingCache[ck]
@@ -1652,7 +1730,6 @@ class IntervalNetwork:
 
         n = nodeObj
         p = pitchRef
-        pCollect = p  # usually p, unless the tone has been altered
         pre = []
         preNodeId = []  # store node ids as well
 
@@ -1675,11 +1752,11 @@ class IntervalNetwork:
             elif minPitchObj is None and maxPitchObj is None:
                 appendPitch = True
 
-            # environLocal.printDebug(['realizeDescending', 'appending pitch', pCollect,
+            # environLocal.printDebug(['realizeDescending', 'appending pitch', p,
             #        'includeFirst', includeFirst])
 
             if (appendPitch and not isFirst) or (appendPitch and isFirst and includeFirst):
-                pre.append(pCollect)
+                pre.append(p)
                 preNodeId.append(n.id)
 
             isFirst = False
@@ -1712,10 +1789,6 @@ class IntervalNetwork:
                 n = postNode[0]  # n is passed on
 
             p = self.transposePitchAndApplySimplification(intervalObj.reverse(), p)
-            pCollect = self.processAlteredNodes(alteredDegrees=alteredDegrees,
-                                                n=n,
-                                                p=p,
-                                                direction=Direction.DESCENDING)
 
         if reverse:
             pre.reverse()
@@ -1728,13 +1801,12 @@ class IntervalNetwork:
         return pre, preNodeId
 
     def realize(self,
-                pitchReference: t.Union[str, pitch.Pitch],
-                nodeId: t.Union[Node, int, Terminus, None] = None,
-                minPitch: t.Union[pitch.Pitch, str, None] = None,
-                maxPitch: t.Union[pitch.Pitch, str, None] = None,
+                pitchReference: str|pitch.Pitch,
+                nodeId: Node|int|Terminus|None = None,
+                minPitch: pitch.Pitch|str|None = None,
+                maxPitch: pitch.Pitch|str|None = None,
                 direction: Direction = Direction.ASCENDING,
-                alteredDegrees=None,
-                reverse=False):
+                reverse: bool = False) -> tuple[list[pitch.Pitch], list[Terminus|int]]:
         # noinspection PyShadowingNames
         '''
         Realize the nodes of this network based on a pitch assigned to a
@@ -1744,10 +1816,6 @@ class IntervalNetwork:
         Without a min or max pitch, the given pitch reference is assigned
         to the designated node, and then both ascends to the terminus and
         descends to the terminus.
-
-        The `alteredDegrees` dictionary permits creating mappings between
-        node degree and direction and :class:`~music21.interval.Interval`
-        based transpositions.
 
         Returns two lists, a list of pitches, and a list of Node keys.
 
@@ -1759,15 +1827,6 @@ class IntervalNetwork:
         ['C2', 'D2', 'E2', 'F2', 'G2', 'A2', 'B2', 'C3']
         >>> nodeKeys
         [Terminus.LOW, 0, 1, 2, 3, 4, 5, Terminus.HIGH]
-
-        >>> alteredDegrees = {7: {'direction': scale.Direction.BI,
-        ...                       'interval': interval.Interval('-a1')}}
-        >>> (pitches, nodeKeys) = net.realize('c2', 1, 'c2', 'c4', alteredDegrees=alteredDegrees)
-        >>> [str(p) for p in pitches]
-        ['C2', 'D2', 'E2', 'F2', 'G2', 'A2', 'B-2', 'C3',
-         'D3', 'E3', 'F3', 'G3', 'A3', 'B-3', 'C4']
-        >>> nodeKeys
-        [Terminus.LOW, 0, 1, 2, 3, 4, 5, Terminus.HIGH, 0, 1, 2, 3, 4, 5, Terminus.HIGH]
         '''
         # get first node if no node is provided
         # environLocal.printDebug(['got pre pitch:', pre])
@@ -1781,16 +1840,15 @@ class IntervalNetwork:
             pitchRef = copy.deepcopy(pitchReference)
 
         # must set an octave for pitch reference, even if not given
-        if pitchRef.octave is None:
-            pitchRef.octave = pitchRef.implicitOctave
+        pitchRef.octaveIsImplicit = False
 
-        minPitchObj: t.Optional[pitch.Pitch]
+        minPitchObj: pitch.Pitch|None
         if isinstance(minPitch, str):
             minPitchObj = pitch.Pitch(minPitch)
         else:
             minPitchObj = minPitch
 
-        maxPitchObj: t.Optional[pitch.Pitch]
+        maxPitchObj: pitch.Pitch|None
         if isinstance(maxPitch, str):
             maxPitchObj = pitch.Pitch(maxPitch)
         else:
@@ -1816,7 +1874,6 @@ class IntervalNetwork:
                     nodeId=nodeId,
                     minPitch=minPitchObj,
                     maxPitch=maxPitchObj,
-                    alteredDegrees=alteredDegrees,
                     fillMinMaxIfNone=True)
 
             elif direction == Direction.DESCENDING:
@@ -1833,7 +1890,6 @@ class IntervalNetwork:
                     nodeId=nodeId,
                     minPitch=minPitchObj,
                     maxPitch=maxPitchObj,
-                    alteredDegrees=alteredDegrees,
                     includeFirst=True,
                     fillMinMaxIfNone=True)
 
@@ -1850,8 +1906,7 @@ class IntervalNetwork:
                 post, postNodeId = self.realizeAscending(pitchReference=pitchReferenceA,
                                                          nodeId=nodeId,
                                                          minPitch=minPitchObj,
-                                                         maxPitch=maxPitchObj,
-                                                         alteredDegrees=alteredDegrees)
+                                                         maxPitch=maxPitchObj)
 
                 if self.octaveDuplicating and maxPitchObj is not None:
                     pitchReferenceB.transposeAboveTarget(maxPitchObj, inPlace=True)
@@ -1862,7 +1917,6 @@ class IntervalNetwork:
                                                         nodeId=nodeId,
                                                         minPitch=minPitchObj,
                                                         maxPitch=maxPitchObj,
-                                                        alteredDegrees=alteredDegrees,
                                                         includeFirst=True)
 
                 # We need to create union of both lists, but keep order,
@@ -1906,13 +1960,11 @@ class IntervalNetwork:
             post, postNodeId = self.realizeAscending(pitchReference=pitchRef,
                                                      nodeId=nodeId,
                                                      minPitch=minPitchObj,
-                                                     maxPitch=maxPitchObj,
-                                                     alteredDegrees=alteredDegrees)
+                                                     maxPitch=maxPitchObj)
             pre, preNodeId = self.realizeDescending(pitchReference=pitchRef,
                                                     nodeId=nodeId,
                                                     minPitch=minPitchObj,
                                                     maxPitch=maxPitchObj,
-                                                    alteredDegrees=alteredDegrees,
                                                     includeFirst=False)
 
             # environLocal.printDebug(['realize()', 'pre', pre, preNodeId])
@@ -1928,14 +1980,13 @@ class IntervalNetwork:
 
     def realizePitch(
         self,
-        pitchReference: t.Union[str, pitch.Pitch],
-        nodeId: t.Union[Node, int, Terminus, None] = None,
-        minPitch: t.Union[pitch.Pitch, str, None] = None,
-        maxPitch: t.Union[pitch.Pitch, str, None] = None,
+        pitchReference: str|pitch.Pitch,
+        nodeId: Node|int|Terminus|None = None,
+        minPitch: pitch.Pitch|str|None = None,
+        maxPitch: pitch.Pitch|str|None = None,
         direction: Direction = Direction.ASCENDING,
-        alteredDegrees=None,
-        reverse=False,
-    ) -> t.List[pitch.Pitch]:
+        reverse: bool = False,
+    ) -> list[pitch.Pitch]:
         '''
         Realize the native nodes of this network based on a pitch
         assigned to a valid `nodeId`, where `nodeId` can be specified by integer
@@ -1943,7 +1994,6 @@ class IntervalNetwork:
 
         The nodeId, when a simple, linear network, can be used as a scale degree
         value starting from one.
-
 
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork()
@@ -1967,9 +2017,7 @@ class IntervalNetwork:
         >>> [str(p) for p in net.realizePitch(pitch.Pitch('a#2'), 7, 'c6', 'c7')]
         ['C#6', 'D#6', 'E6', 'F#6', 'G#6', 'A#6', 'B6']
 
-
         Circle of fifths
-
 
         >>> edgeList = ['P5'] * 6 + ['d6'] + ['P5'] * 5
         >>> net5ths = scale.intervalNetwork.IntervalNetwork()
@@ -1978,7 +2026,6 @@ class IntervalNetwork:
         ['C1', 'G1', 'D2', 'A2', 'E3', 'B3', 'F#4', 'D-5', 'A-5', 'E-6', 'B-6', 'F7', 'C8']
         >>> [str(p) for p in net5ths.realizePitch(pitch.Pitch('C2'))]
         ['C2', 'G2', 'D3', 'A3', 'E4', 'B4', 'F#5', 'D-6', 'A-6', 'E-7', 'B-7', 'F8', 'C9']
-
         '''
         components = self.realize(
             pitchReference=pitchReference,
@@ -1986,21 +2033,19 @@ class IntervalNetwork:
             minPitch=minPitch,
             maxPitch=maxPitch,
             direction=direction,
-            alteredDegrees=alteredDegrees,
             reverse=reverse)
         return components[0]  # just return first component
 
     def realizeIntervals(
         self,
-        nodeId: t.Union[Node, int, Terminus, None] = None,
-        minPitch: t.Union[pitch.Pitch, str, None] = None,
-        maxPitch: t.Union[pitch.Pitch, str, None] = None,
+        nodeId: Node|int|Terminus|None = None,
+        minPitch: pitch.Pitch|str|None = None,
+        maxPitch: pitch.Pitch|str|None = None,
         direction: Direction = Direction.ASCENDING,
-        alteredDegrees=None,
-        reverse=False,
-    ) -> t.List[interval.Interval]:
-        '''Realize the sequence of intervals between the specified pitches, or the termini.
-
+        reverse: bool = False,
+    ) -> list[interval.Interval]:
+        '''
+        Realize the sequence of intervals between the specified pitches, or the termini.
 
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork()
@@ -2022,7 +2067,6 @@ class IntervalNetwork:
                              minPitch=minPitch,
                              maxPitch=maxPitch,
                              direction=direction,
-                             alteredDegrees=alteredDegrees,
                              reverse=reverse)[0]  # just return first component
 
         iList = []
@@ -2034,10 +2078,9 @@ class IntervalNetwork:
 
     def realizeTermini(
         self,
-        pitchReference: t.Union[str, pitch.Pitch],
-        nodeId: t.Union[Node, int, Terminus, None] = None,
-        alteredDegrees=None,
-    ) -> t.Tuple[pitch.Pitch, pitch.Pitch]:
+        pitchReference: str|pitch.Pitch,
+        nodeId: Node|int|Terminus|None = None,
+    ) -> tuple[pitch.Pitch, pitch.Pitch]:
         '''
         Realize the pitches of the 'natural' terminus of a network. This (presently)
         must be done by ascending, and assumes only one valid terminus for both extremes.
@@ -2059,12 +2102,10 @@ class IntervalNetwork:
         post = self.realizeAscending(
             pitchReference=pitchReference,
             nodeId=nodeId,
-            alteredDegrees=alteredDegrees,
             fillMinMaxIfNone=False)[0]  # avoid recursion by setting false
         pre = self.realizeDescending(
             pitchReference=pitchReference,
             nodeId=nodeId,
-            alteredDegrees=alteredDegrees,
             includeFirst=False,
             fillMinMaxIfNone=False)[0]  # avoid recursion by setting false
 
@@ -2077,10 +2118,9 @@ class IntervalNetwork:
 
     def realizeMinMax(
         self,
-        pitchReference: t.Union[str, pitch.Pitch],
-        nodeId: t.Union[Node, int, Terminus, None] = None,
-        alteredDegrees=None,
-    ) -> t.Tuple[pitch.Pitch, pitch.Pitch]:
+        pitchReference: str|pitch.Pitch,
+        nodeId: Node|int|Terminus|None = None,
+    ) -> tuple[pitch.Pitch, pitch.Pitch]:
         '''
         Realize the min and max pitches of the scale, or the min and max values
         found between two termini.
@@ -2104,8 +2144,7 @@ class IntervalNetwork:
         '''
         # first, get termini, then extend by an octave.
         low, high = self.realizeTermini(pitchReference=pitchReference,
-                                        nodeId=nodeId,
-                                        alteredDegrees=alteredDegrees)
+                                        nodeId=nodeId)
 
         # note: in some cases this range may need to be extended
         low = low.transpose(-12)
@@ -2113,7 +2152,6 @@ class IntervalNetwork:
         post, postNodeId = self.realizeAscending(
             pitchReference=pitchReference,
             nodeId=nodeId,
-            alteredDegrees=alteredDegrees,
             minPitch=low,
             maxPitch=high,
             fillMinMaxIfNone=False)  # avoid recursion by setting false
@@ -2122,12 +2160,11 @@ class IntervalNetwork:
             nodeId=nodeId,
             minPitch=low,
             maxPitch=high,
-            alteredDegrees=alteredDegrees,
             includeFirst=True,
             fillMinMaxIfNone=False)  # avoid recursion by setting false
         # environLocal.printDebug(['realizeMinMax()', 'post', post, 'postNodeId', postNodeId])
 
-        postPairs = []
+        postPairs: list[tuple[pitch.Pitch, Terminus|int]] = []
         collect = False
         for i, nId in enumerate(postNodeId):
             p = post[i]
@@ -2144,7 +2181,7 @@ class IntervalNetwork:
                 postPairs.append((p, nId))
         # environLocal.printDebug(['realizeMinMax()', 'postPairs', postPairs])
 
-        prePairs = []
+        prePairs: list[tuple[pitch.Pitch, Terminus|int]] = []
         collect = False
         for i, nId in enumerate(preNodeId):
             p = pre[i]
@@ -2165,7 +2202,7 @@ class IntervalNetwork:
         # now find lowest and highest pitch
         minPitch = post[-1]
         maxPitch = post[0]
-        for p, nId in postPairs + prePairs:
+        for p, _nId in postPairs + prePairs:
             if p.ps < minPitch.ps:
                 minPitch = p
             if p.ps > maxPitch.ps:
@@ -2176,14 +2213,13 @@ class IntervalNetwork:
 
     def realizePitchByDegree(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeId: t.Union[Node, int, Terminus, None] = None,
-        nodeDegreeTargets=(1,),
-        minPitch: t.Union[pitch.Pitch, str, None] = None,
-        maxPitch: t.Union[pitch.Pitch, str, None] = None,
+        pitchReference: pitch.Pitch|str,
+        nodeId: Node|int|Terminus|None = None,
+        nodeDegreeTargets: Sequence[int] = (1,),
+        minPitch: pitch.Pitch|str|None = None,
+        maxPitch: pitch.Pitch|str|None = None,
         direction: Direction = Direction.ASCENDING,
-        alteredDegrees=None,
-    ):
+    ) -> list[pitch.Pitch]:
         # noinspection PyShadowingNames
         '''
         Realize the native nodes of this network based on
@@ -2232,8 +2268,7 @@ class IntervalNetwork:
             nodeId=nodeId,
             minPitch=minPitch,
             maxPitch=maxPitch,
-            direction=direction,
-            alteredDegrees=alteredDegrees)
+            direction=direction)
 
         # take modulus of all
         nodeDegreeTargetsModulus = [self.degreeModulus(s) for s in nodeDegreeTargets]
@@ -2249,97 +2284,15 @@ class IntervalNetwork:
                 post.append(p)
         return post
 
-    def getNetworkxGraph(self):
-        '''
-        Create a networkx graph from the raw Node representation.
-
-        Return a networks Graph object representing a realized version
-        of this IntervalNetwork if networkx is installed
-        '''
-        # noinspection PyPackageRequirements
-        import networkx  # type: ignore  # pylint: disable=import-error
-        weight = 1
-        style = 'solid'
-
-        def sortTerminusLowThenIntThenTerminusHigh(a):
-            '''
-            return a two-tuple where the first element is -1 if 'Terminus.LOW',
-            0 if an int, and 1 if 'Terminus.HIGH' or another string, and
-            the second element is the value itself.
-            '''
-            sortFirst = 0
-            if isinstance(a, str):
-                if a.upper() == 'Terminus.LOW':
-                    sortFirst = -1
-                else:
-                    sortFirst = 1
-            return (sortFirst, a)
-
-        # g = networkx.DiGraph()
-        g = networkx.MultiDiGraph()
-
-        for unused_eId, e in self.edges.items():
-            if e.direction == Direction.ASCENDING:
-                weight = 0.9  # these values are just for display
-                style = 'solid'
-            elif e.direction == Direction.DESCENDING:
-                weight = 0.6
-                style = 'solid'
-            elif e.direction == Direction.BI:
-                weight = 1.0
-                style = 'solid'
-            for src, dst in e.connections:
-                g.add_edge(src, dst, weight=weight, style=style)
-
-        # set positions of all nodes based on degree, where y value is degree
-        # and x is count of values at that degree
-        degreeCount = OrderedDict()  # degree, count pairs
-        # sorting nodes will help, but not insure, proper positioning
-        nKeys = list(self.nodes.keys())
-        nKeys.sort(key=sortTerminusLowThenIntThenTerminusHigh)
-        for nId in nKeys:
-            n = self.nodes[nId]
-            if n.degree not in degreeCount:
-                degreeCount[n.degree] = 0
-            g.node[nId]['pos'] = (degreeCount[n.degree], n.degree)  # pylint: disable=no-member
-            degreeCount[n.degree] += 1
-        environLocal.printDebug(['got degree count', degreeCount])
-        return g
-
-    def plot(self,
-             *args,
-             **keywords):
-        '''
-        Given a method and keyword configuration arguments, create and display a plot.
-
-        Requires `networkx` to be installed.
-
-        Changed in v8 -- other parameters were unused and removed.
-        '''
-        #
-        # >>> s = corpus.parse('bach/bwv324.xml') #_DOCS_HIDE
-        # >>> s.plot('pianoroll', doneAction=None) #_DOCS_HIDE
-        # >>> #_DOCS_SHOW s = corpus.parse('bach/bwv57.8')
-        # >>> #_DOCS_SHOW s.plot('pianoroll')
-        #
-        # .. image:: images/PlotHorizontalBarPitchSpaceOffset.*
-        #     :width: 600
-        # import is here to avoid import of matplotlib problems
-        from music21 import graph
-        # first ordered arg can be method type
-        g = graph.primitives.GraphNetworkxGraph(
-            networkxGraph=self.getNetworkxGraph())
-        g.process()
-
     def getRelativeNodeId(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeId: t.Union[Node, int, Terminus, None],
-        pitchTarget: t.Union[pitch.Pitch, note.Note, str],
+        pitchReference: pitch.Pitch|str,
+        nodeId: Node|int|Terminus|None,
+        pitchTarget: pitch.Pitch|note.Note|str,
+        *,
         comparisonAttribute: str = 'ps',
         direction: Direction = Direction.ASCENDING,
-        alteredDegrees=None
-    ):
+    ) -> Terminus|int|None:
         '''
         Given a reference pitch assigned to node id, determine the
         relative node id of pitchTarget, even if displaced over multiple octaves
@@ -2355,7 +2308,6 @@ class IntervalNetwork:
         If more than one node defines the same pitch, Node weights are used
         to select a single node.
 
-
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
         >>> net.getRelativeNodeId('a', 1, 'a4')
@@ -2364,9 +2316,9 @@ class IntervalNetwork:
         0
         >>> net.getRelativeNodeId('a', 1, 'c#4')
         1
-        >>> net.getRelativeNodeId('a', 1, 'c4', comparisonAttribute = 'step')
+        >>> net.getRelativeNodeId('a', 1, 'c4', comparisonAttribute='step')
         1
-        >>> net.getRelativeNodeId('a', 1, 'c', comparisonAttribute = 'step')
+        >>> net.getRelativeNodeId('a', 1, 'c', comparisonAttribute='step')
         1
         >>> net.getRelativeNodeId('a', 1, 'b-4') is None
         True
@@ -2377,7 +2329,7 @@ class IntervalNetwork:
         if nodeId is None:  # assume first
             nodeObj = self.terminusLowNodes[0]
         else:
-            nodeObj = self.nodeNameToNodes(nodeId)[0]
+            nodeObj = t.cast(list[Node], self.nodeNameToNodes(nodeId))[0]
 
         # environLocal.printDebug(['getRelativeNodeId', 'result of nodeNameToNodes',
         #   self.nodeNameToNodes(nodeName)])
@@ -2389,41 +2341,35 @@ class IntervalNetwork:
         else:
             pitchTargetObj = pitchTarget
 
-        saveOctave = pitchTargetObj.octave
-        if saveOctave is None:
-            pitchTargetObj.octave = pitchTargetObj.implicitOctave
+        octaveWasImplicit = pitchTargetObj.octaveIsImplicit
+        pitchTargetObj.octaveIsImplicit = False
 
-        # try an octave spread first
-        # if a scale degree is larger than an octave this will fail
-        minPitch = pitchTargetObj.transpose(-12, inPlace=False)
-        maxPitch = pitchTargetObj.transpose(12, inPlace=False)
+        span = self._searchSpan()
+        minPitch = pitchTargetObj.transpose(-span, inPlace=False)
+        maxPitch = pitchTargetObj.transpose(span, inPlace=False)
 
-        realizedPitch, realizedNode = self.realize(pitchReference,
-                                                   nodeObj,
-                                                   minPitch=minPitch,
-                                                   maxPitch=maxPitch,
-                                                   direction=direction,
-                                                   alteredDegrees=alteredDegrees)
+        realizedPitches, realizedNodes = self.realize(pitchReference,
+                                                      nodeObj,
+                                                      minPitch=minPitch,
+                                                      maxPitch=maxPitch,
+                                                      direction=direction)
 
         # environLocal.printDebug(['getRelativeNodeId()', 'nodeObj', nodeObj,
         #    'realizedPitch', realizedPitch, 'realizedNode', realizedNode])
 
-        post = []  # collect more than one
-        for i in range(len(realizedPitch)):
+        post: list[Terminus|int] = []  # collect more than one
+        for realizedPitch, realizedNode in zip(realizedPitches, realizedNodes):
             # environLocal.printDebug(['getRelativeNodeId', 'comparing',
             #   realizedPitch[i], realizedNode[i]])
 
             # comparison of attributes, not object
-            match = False
             if (getattr(pitchTargetObj, comparisonAttribute)
-                    == getattr(realizedPitch[i], comparisonAttribute)):
-                match = True
-            if match:
-                if realizedNode[i] not in post:  # may be more than one match
-                    post.append(realizedNode[i])
+                    == getattr(realizedPitch, comparisonAttribute)):
+                if realizedNode not in post:  # may be more than one match
+                    post.append(realizedNode)
 
-        if saveOctave is None:
-            pitchTargetObj.octave = None
+        if octaveWasImplicit:
+            pitchTargetObj.octaveIsImplicit = True
 
         if not post:
             return None
@@ -2432,17 +2378,16 @@ class IntervalNetwork:
         else:  # do a weighted selection
             # environLocal.printDebug(['getRelativeNodeId()', 'got multiple matches', post])
             # use node keys stored in post, get node, and collect weights
-            return common.weightedSelection(post,
+            return common.weightedSelection(t.cast('list[int]', post),
                                             [self.nodes[x].weight for x in post])
 
     def getNeighborNodeIds(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeName: t.Union[Node, int, Terminus, None],
-        pitchTarget: t.Union[pitch.Pitch, str],
+        pitchReference: pitch.Pitch|str,
+        nodeName: Node|int|Terminus|None,
+        pitchTarget: pitch.Pitch|str,
         direction: Direction = Direction.ASCENDING,
-        alteredDegrees=None,
-    ):
+    ) -> tuple[Terminus|int|None, Terminus|int|None]|None:
         '''
         Given a reference pitch assigned to a node id, determine the node ids
         that neighbor this pitch.
@@ -2457,54 +2402,51 @@ class IntervalNetwork:
         (5, Terminus.HIGH)
         '''
         # TODO: this takes the first, need to add probabilistic selection
+        nodeId: Node
         if nodeName is None:  # assume first
             nodeId = self.terminusLowNodes[0]
         else:
-            nodeId = self.nodeNameToNodes(nodeName)[0]
+            nodeId = t.cast(list[Node], self.nodeNameToNodes(nodeName))[0]
 
         if isinstance(pitchTarget, str):
             pitchTargetObj = pitch.Pitch(pitchTarget)
         else:
             pitchTargetObj = pitchTarget
 
-        savedOctave = pitchTargetObj.octave
-        if savedOctave is None:
-            # don't alter permanently, in case a Pitch object was passed in.
-            pitchTargetObj.octave = pitchTargetObj.implicitOctave
-        # try an octave spread first
-        # if a scale degree is larger than an octave this will fail
-        minPitch = pitchTargetObj.transpose(-12, inPlace=False)
-        maxPitch = pitchTargetObj.transpose(12, inPlace=False)
+        # don't alter permanently, in case a Pitch object was passed in.
+        octaveWasImplicit = pitchTargetObj.octaveIsImplicit
+        pitchTargetObj.octaveIsImplicit = False
+        span = self._searchSpan()
+        minPitch = pitchTargetObj.transpose(-span, inPlace=False)
+        maxPitch = pitchTargetObj.transpose(span, inPlace=False)
 
-        realizedPitch, realizedNode = self.realize(pitchReference,
-                                                   nodeId,
-                                                   minPitch=minPitch,
-                                                   maxPitch=maxPitch,
-                                                   direction=direction,
-                                                   alteredDegrees=alteredDegrees)
+        realizedPitches, realizedNodes = self.realize(pitchReference,
+                                                      nodeId,
+                                                      minPitch=minPitch,
+                                                      maxPitch=maxPitch,
+                                                      direction=direction)
 
         lowNeighbor = None
         highNeighbor = None
-        for i in range(len(realizedPitch)):
-            if pitchTargetObj.ps < realizedPitch[i].ps:
-                highNeighbor = realizedNode[i]
+        for realizedPitch, realizedNode in zip(realizedPitches, realizedNodes):
+            if pitchTargetObj.ps < realizedPitch.ps:
+                highNeighbor = realizedNode
                 # low neighbor may be a previously-encountered pitch
                 return lowNeighbor, highNeighbor
-            lowNeighbor = realizedNode[i]
+            lowNeighbor = realizedNode
 
-        if savedOctave is None:
-            pitchTargetObj.octave = savedOctave
+        if octaveWasImplicit:
+            pitchTargetObj.octaveIsImplicit = True
         return None
 
     def getRelativeNodeDegree(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeId,
-        pitchTarget: t.Union[pitch.Pitch, str],
-        comparisonAttribute='ps',
+        pitchReference: pitch.Pitch|str,
+        nodeId: Node|int|Terminus|None,
+        pitchTarget: pitch.Pitch|str,
+        comparisonAttribute: str = 'ps',
         direction: Direction = Direction.ASCENDING,
-        alteredDegrees=None,
-    ):
+    ) -> int|None:
         '''
         Given a reference pitch assigned to node id,
         determine the relative node degree of pitchTarget,
@@ -2513,7 +2455,6 @@ class IntervalNetwork:
         Comparison Attribute determines what will be used to determine
         equality.  Use `ps` (default) for post-tonal uses.  `name` for
         tonal, and `step` for diatonic.
-
 
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
@@ -2556,7 +2497,6 @@ class IntervalNetwork:
         >>> net.getRelativeNodeDegree('e-3', 1, 'b-1')
         5
 
-
         >>> edgeList = ['p4', 'p4', 'p4']  # a non octave-repeating scale
         >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
         >>> [str(p) for p in net.realizePitch('f2')]
@@ -2588,14 +2528,12 @@ class IntervalNetwork:
         2
         >>> net.getRelativeNodeDegree('f6', 1, 'b3')
         1
-
         '''
         nId = self.getRelativeNodeId(
             pitchReference=pitchReference,
             nodeId=nodeId,
             pitchTarget=pitchTarget,
             comparisonAttribute=comparisonAttribute,
-            alteredDegrees=alteredDegrees,
             direction=direction)
 
         if nId is None:
@@ -2605,15 +2543,14 @@ class IntervalNetwork:
 
     def getPitchFromNodeDegree(
         self,
-        pitchReference: t.Union[pitch.Pitch, str],
-        nodeName: t.Union[Node, int, Terminus, None],
-        nodeDegreeTarget,
+        pitchReference: pitch.Pitch|str,
+        nodeName: Node|int|Terminus|None,
+        nodeDegreeTarget: Node|int|Terminus|None,
         direction: Direction = Direction.ASCENDING,
-        minPitch=None,
-        maxPitch=None,
-        alteredDegrees=None,
-        equateTermini=True,
-    ):
+        minPitch: pitch.Pitch|str|None = None,
+        maxPitch: pitch.Pitch|str|None = None,
+        equateTermini: bool = True,
+    ) -> pitch.Pitch|None:
         '''
         Given a reference pitch assigned to node id,
         determine the pitch for the target node degree.
@@ -2633,7 +2570,6 @@ class IntervalNetwork:
         >>> net.getPitchFromNodeDegree('e4', 1, 3, minPitch='c2', maxPitch='c3')
         <music21.pitch.Pitch G#2>
 
-
         This will always get the lowest pitch:
 
         >>> net.getPitchFromNodeDegree('e4', 1, 3, minPitch='c2', maxPitch='c10')
@@ -2649,18 +2585,19 @@ class IntervalNetwork:
         '''
         # these are the reference node -- generally one except for bidirectional
         # scales.
-        nodeListForNames = self.nodeNameToNodes(nodeName)
+        nodeListForNames = t.cast(list[Node], self.nodeNameToNodes(nodeName))
         # environLocal.printDebug(['getPitchFromNodeDegree()', 'node reference',
         #    nodeId, 'node degree', nodeId.degree,
-        #    'pitchReference', pitchReference, 'alteredDegrees', alteredDegrees])
+        #    'pitchReference', pitchReference])
 
         # here, we give a node degree, and may return 1 or more valid nodes;
         # need to select the node that is appropriate to the directed
         # realization
-        nodeTargetId = None
-        nodeTargetIdList = self.nodeNameToNodes(nodeDegreeTarget,
-                                                permitDegreeModuli=True,
-                                                equateTermini=equateTermini)
+        nodeTargetId: Node|None = None
+        nodeTargetIdList = t.cast(list[Node], self.nodeNameToNodes(
+            nodeDegreeTarget,
+            permitDegreeModuli=True,
+            equateTermini=equateTermini))
 
         # environLocal.printDebug(['getPitchFromNodeDegree()',
         #    'result of nodeNameToNodes', nodeTargetIdList,
@@ -2698,40 +2635,47 @@ class IntervalNetwork:
         # TODO: BUG: Does not work with bidirectional scales.
 
         # TODO: possibly cache results
-        for unused_counter in range(10):
+
+        # A non-deterministic realization can skip the target node entirely, so try
+        # again; a deterministic one realizes the same way every time, so once is enough.
+        # 40 tries on Weighed Hexatonic or other scales where each node exists
+        # = 1 fail in 1.1 trillion tries, but still only about 25ms in case the node actually
+        # does not exist in the scale.
+        for unused_counter in range(1 if self.deterministic else 40):
             realizedPitch, realizedNode = self.realize(
                 pitchReference=pitchReference,
                 nodeId=nodeListForNames[0],
                 minPitch=minPitch,
                 maxPitch=maxPitch,
-                direction=direction,
-                alteredDegrees=alteredDegrees)
+                direction=direction)
 
             # environLocal.printDebug(['getPitchFromNodeDegree()',
             #    'realizedPitch', realizedPitch, 'realizedNode', realizedNode,
             #    'nodeTargetId', nodeTargetId,])
 
             # get the pitch when we have a node id to match
-            for i, nId in enumerate(realizedNode):
-                # environLocal.printDebug(['comparing', nId, 'nodeTargetId', nodeTargetId])
+            for i, realizedNId in enumerate(realizedNode):
+                # environLocal.printDebug(['comparing', realizedNId,
+                #   'nodeTargetId', nodeTargetId])
 
-                if nId == nodeTargetId.id:
-                    return realizedPitch[i]
+                # realizedPitch may be a cached realization: hand back a copy
+                if realizedNId == nodeTargetId.id:
+                    return copy.deepcopy(realizedPitch[i])
                 # NOTE: this condition may be too generous, and was added to solve
                 # a non-tracked problem.
                 # only match this generously if we are equating termini
                 if equateTermini:
-                    if ((nId in (Terminus.HIGH, Terminus.LOW))
-                         and (nodeTargetId.id in (Terminus.HIGH, Terminus.LOW))):
-                        return realizedPitch[i]
+                    if ((realizedNId in (Terminus.HIGH, Terminus.LOW))
+                            and (nodeTargetId.id in (Terminus.HIGH, Terminus.LOW))):
+                        return copy.deepcopy(realizedPitch[i])
 
             # environLocal.printDebug(['getPitchFromNodeDegree() on trial', trial, ',
             #    failed to find node', nodeTargetId])
 
     @staticmethod
     def filterPitchList(
-        pitchTarget: t.Union[t.List[str], t.List[pitch.Pitch], str, pitch.Pitch]
-    ) -> t.Tuple[t.List[pitch.Pitch], pitch.Pitch, pitch.Pitch]:
+        pitchTarget: list[str]|list[pitch.Pitch]|str|pitch.Pitch
+    ) -> tuple[list[pitch.Pitch], pitch.Pitch, pitch.Pitch]:
         '''
         Given a list or one pitch, check if all are pitch objects; convert if necessary.
         Return a 3-tuple: a list of all pitches, the min value and the max value.
@@ -2755,9 +2699,9 @@ class IntervalNetwork:
         Traceback (most recent call last):
         ValueError: There must be at least one pitch given.
 
-        Changed in v8 -- staticmethod.  Raise value error on empty
+        * Changed in v8: staticmethod.  Raise value error on empty.
         '''
-        pitchList: t.List[pitch.Pitch]
+        pitchList: list[pitch.Pitch]
         if not isinstance(pitchTarget, (list, tuple)):
             pitchObj: pitch.Pitch
             if isinstance(pitchTarget, str):
@@ -2778,7 +2722,7 @@ class IntervalNetwork:
             raise ValueError('There must be at least one pitch given.')
 
         # automatically derive a min and max from the supplied pitch
-        sortList = [(pitchList[i].ps, i) for i in range(len(pitchList))]
+        sortList = [(pitch.ps, i) for i, pitch in enumerate(pitchList)]
         sortList.sort()
         minPitch = pitchList[sortList[0][1]]  # first index
         maxPitch = pitchList[sortList[-1][1]]  # last index
@@ -2786,11 +2730,11 @@ class IntervalNetwork:
         return pitchList, minPitch, maxPitch
 
     def match(self,
-              pitchReference: t.Union[pitch.Pitch, str],
-              nodeId,
-              pitchTarget,
-              comparisonAttribute='pitchClass',
-              alteredDegrees=None):
+              pitchReference: pitch.Pitch|str,
+              nodeId: Node|int|Terminus|None,
+              pitchTarget: list[str]|list[pitch.Pitch]|str|pitch.Pitch,
+              comparisonAttribute: str = 'pitchClass',
+              ) -> tuple[list[pitch.Pitch], list[pitch.Pitch]]:
         # noinspection PyShadowingNames
         '''
         Given one or more pitches in `pitchTarget`, return a
@@ -2823,14 +2767,13 @@ class IntervalNetwork:
         ['B-2', 'C3', 'E-3', 'E#3', 'F2', 'E--2']
         >>> unmatched
         [<music21.pitch.Pitch B2>]
-
         '''
         # these return a Node, not a nodeId
         # TODO: just getting first
         if nodeId is None:  # assume first
             nodeId = self.terminusLowNodes[0]
         else:
-            nodeId = self.nodeNameToNodes(nodeId)[0]
+            nodeId = t.cast(list[Node], self.nodeNameToNodes(nodeId))[0]
 
         pitchTarget, minPitch, maxPitch = self.filterPitchList(pitchTarget)
 
@@ -2838,8 +2781,7 @@ class IntervalNetwork:
         nodesRealized = self.realizePitch(pitchReference,
                                           nodeId,
                                           minPitch,
-                                          maxPitch,
-                                          alteredDegrees=alteredDegrees)
+                                          maxPitch)
 
         matched = []
         noMatch = []
@@ -2862,14 +2804,14 @@ class IntervalNetwork:
         return matched, noMatch
 
     def findMissing(self,
-                    pitchReference: t.Union[pitch.Pitch, str],
-                    nodeId,
-                    pitchTarget,
-                    comparisonAttribute='pitchClass',
-                    minPitch=None,
-                    maxPitch=None,
+                    pitchReference: pitch.Pitch|str,
+                    nodeId: Node|int|Terminus|None,
+                    pitchTarget: list[str]|list[pitch.Pitch]|str|pitch.Pitch,
+                    comparisonAttribute: str = 'pitchClass',
+                    minPitch: pitch.Pitch|str|None = None,
+                    maxPitch: pitch.Pitch|str|None = None,
                     direction: Direction = Direction.ASCENDING,
-                    alteredDegrees=None):
+                    ) -> list[pitch.Pitch]:
         # noinspection PyShadowingNames
         '''
         Find all pitches in the realized scale that are not in the
@@ -2886,14 +2828,13 @@ class IntervalNetwork:
         if nodeId is None:  # assume first
             nodeId = self.terminusLowNodes[0]
         else:
-            nodeId = self.nodeNameToNodes(nodeId)[0]
+            nodeId = t.cast(list[Node], self.nodeNameToNodes(nodeId))[0]
 
         # TODO: need to do both directions
         nodesRealized = self.realizePitch(pitchReference,
                                           nodeId,
                                           minPitch=minPitch,
-                                          maxPitch=maxPitch,
-                                          alteredDegrees=alteredDegrees)
+                                          maxPitch=maxPitch)
 
         # note: reassigns min and max
         pitchTarget, minPitch, maxPitch = self.filterPitchList(pitchTarget)
@@ -2909,11 +2850,11 @@ class IntervalNetwork:
                     break
             # environLocal.printDebug(['looking at:', target, p, 'match', match])
             if not match:
-                post.append(target)
+                post.append(copy.deepcopy(target))
         return post
 
 
-    _SCALE_STARTS: t.Tuple[str, ...] = (
+    _SCALE_STARTS: tuple[str, ...] = (
         'C', 'C#', 'D-',
         'D', 'D#', 'E-',
         'E', 'F',
@@ -2923,15 +2864,14 @@ class IntervalNetwork:
     )
 
     def find(self,
-             pitchTarget,
-             resultsReturned=4,
-             comparisonAttribute='pitchClass',
-             alteredDegrees=None):
+             pitchTarget: list[str]|list[pitch.Pitch]|str|pitch.Pitch,
+             resultsReturned: int|None = 4,
+             comparisonAttribute: str = 'pitchClass',
+             ) -> list[tuple[int, pitch.Pitch]]:
         '''
         Given a collection of pitches, test all transpositions of a realized
         version of this network, and return the number of matches in each for
         each pitch assigned to the first node.
-
 
         >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
         >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
@@ -2961,8 +2901,7 @@ class IntervalNetwork:
                 p,
                 nodeId,
                 pitchTarget,
-                comparisonAttribute=comparisonAttribute,
-                alteredDegrees=alteredDegrees)
+                comparisonAttribute=comparisonAttribute)
             sortList.append((len(matched), pitch.Pitch(p)))
 
         sortList.sort()

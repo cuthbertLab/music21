@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         chord.tables.py
 # Purpose:      data and tables for chord and set class processing.
@@ -7,21 +6,27 @@
 #               Michael Scott Asato Cuthbert
 #
 # Copyright:    Copyright © 2001-11 Christopher Ariza
-# Copyright:    Copyright © 2011-22 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-22 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
-
 '''
 This module stores numerous data lists used in deriving set-class values and other post-tonal
 chord representations. All features of this module are made available through
 :class:`~music21.chord.Chord` objects. Use of this module directly is thus not necessary.
 '''
+
+from __future__ import annotations
+
 from collections import namedtuple
+from collections.abc import Sequence
 import typing as t
 import unittest
 
 from music21 import environment
 from music21 import exceptions21
+
+if t.TYPE_CHECKING:
+    from music21 import chord
 
 environLocal = environment.Environment('chord.tables')
 
@@ -52,12 +57,21 @@ class ChordTablesException(exceptions21.Music21Exception):
 # For index 2 (python [1]), a value of 1 or higher
 # is symmetrical under inversion.
 
-TNIStructure = t.Tuple[
-    t.Tuple[int, ...],
-    t.Tuple[int, int, int, int, int, int],
-    t.Tuple[int, int, int, int, int, int, int, int],
+type TNIStructure = tuple[
+    tuple[int, ...],
+    tuple[int, int, int, int, int, int],
+    tuple[int, int, int, int, int, int, int, int],
     int,
 ]
+
+# Each entry maps (forteIndex, inversion) -> (pitch classes, Morris invariance
+# vector, interval class vector).
+type ChordMemberEntry = tuple[
+    tuple[int, ...],
+    tuple[int, ...],
+    tuple[int, ...],
+]
+type CardinalityToChordMembers = dict[int, dict[tuple[int, int], ChordMemberEntry]]
 
 # noinspection DuplicatedCode
 t1: TNIStructure
@@ -399,9 +413,11 @@ FORTE = (None, monad, diad, trichord, tetrachord, pentachord,
 
 # This dictionary defines the pitch classes to return for the inversion of a given
 # forte number.  For instance (3, 11): (0, 4, 7) indicates that for the
-# inverted form of Forte class 3-11 (minor/major triad) return 0, 2, 3
+# inverted form of Forte class 3-11 (minor/major triad) return 0, 4, 7
 # (the zero could be assumed, but it makes my brain easier to have it there).
 # It is faster to store this than to recompute it every time.
+# Data cross-checked with
+# https://web.archive.org/web/20130118035710/http://solomonsmusic.net/pcsets.htm
 inversionDefaultPitchClasses = {
     (3, 2): (0, 2, 3),
     (3, 3): (0, 3, 4),
@@ -420,7 +436,7 @@ inversionDefaultPitchClasses = {
     (4,15): (0, 2, 5, 6),
     (4,16): (0, 2, 6, 7),
     (4,18): (0, 3, 6, 7),
-    (4,19): (0, 4, 7, 8),
+    (4,19): (0, 3, 4, 8),
     (4,22): (0, 3, 5, 7),
     (4,27): (0, 3, 6, 8),
     (4,29): (0, 4, 6, 7),
@@ -433,7 +449,7 @@ inversionDefaultPitchClasses = {
     (5, 9): (0, 2, 4, 5, 6),
     (5,10): (0, 2, 3, 5, 6),
     (5,11): (0, 3, 4, 5, 7),
-    (5,13): (0, 4, 6, 7, 8),
+    (5,13): (0, 2, 3, 4, 8),
     (5,14): (0, 2, 5, 6, 7),
     (5,16): (0, 3, 4, 6, 7),
     (5,18): (0, 2, 3, 6, 7),
@@ -448,8 +464,8 @@ inversionDefaultPitchClasses = {
     (5,28): (0, 2, 5, 6, 8),
     (5,29): (0, 2, 5, 7, 8),
     (5,30): (0, 2, 4, 7, 8),
-    (5,31): (0, 3, 6, 8, 9),
-    (5,32): (0, 3, 5, 8, 9),
+    (5,31): (0, 2, 3, 6, 9),
+    (5,32): (0, 1, 4, 7, 9),
     (5,36): (0, 3, 5, 6, 7),
     (5,38): (0, 3, 6, 7, 8),
     (6, 2): (0, 2, 3, 4, 5, 6),
@@ -469,7 +485,7 @@ inversionDefaultPitchClasses = {
     (6,22): (0, 2, 4, 6, 7, 8),
     (6,24): (0, 2, 4, 5, 7, 8),
     (6,25): (0, 2, 3, 5, 7, 8),
-    (6,27): (0, 3, 5, 6, 8, 9),
+    (6,27): (0, 2, 3, 5, 6, 9),
     (6,30): (0, 2, 3, 6, 8, 9),
     (6,31): (0, 1, 4, 6, 8, 9),
     (6,33): (0, 2, 4, 6, 7, 9),
@@ -479,9 +495,9 @@ inversionDefaultPitchClasses = {
     (6,40): (0, 3, 5, 6, 7, 8),
     (6,41): (0, 2, 5, 6, 7, 8),
     (6,43): (0, 2, 3, 6, 7, 8),
-    (6,44): (0, 3, 4, 7, 8, 9),
-    (6,46): (0, 3, 5, 7, 8, 9),
-    (6,47): (0, 2, 5, 7, 8, 9),
+    (6,44): (0, 1, 2, 5, 8, 9),
+    (6,46): (0, 2, 4, 5, 6, 9),
+    (6,47): (0, 2, 3, 4, 7, 9),
     (7, 2): (0, 2, 3, 4, 5, 6, 7),
     (7, 3): (0, 3, 4, 5, 6, 7, 8),
     (7, 4): (0, 1, 3, 4, 5, 6, 7),
@@ -489,15 +505,15 @@ inversionDefaultPitchClasses = {
     (7, 6): (0, 1, 4, 5, 6, 7, 8),
     (7, 7): (0, 1, 2, 5, 6, 7, 8),
     (7, 9): (0, 2, 4, 5, 6, 7, 8),
-    (7,10): (0, 3, 5, 6, 7, 8, 9),
+    (7,10): (0, 2, 3, 4, 5, 6, 9),
     (7,11): (0, 2, 3, 4, 5, 7, 8),
     (7,13): (0, 2, 3, 4, 6, 7, 8),
     (7,14): (0, 1, 3, 5, 6, 7, 8),
-    (7,16): (0, 3, 4, 6, 7, 8, 9),
+    (7,16): (0, 1, 3, 4, 5, 6, 9),
     (7,18): (0, 1, 4, 6, 7, 8, 9),
-    (7,19): (0, 2, 3, 6, 7, 8, 9),
+    (7,19): (0, 1, 2, 3, 6, 8, 9),
     (7,20): (0, 1, 2, 5, 7, 8, 9),
-    (7,21): (0, 1, 4, 5, 7, 8, 9),
+    (7,21): (0, 1, 3, 4, 5, 8, 9),
     (7,23): (0, 2, 4, 5, 6, 7, 9),
     (7,24): (0, 2, 4, 6, 7, 8, 9),
     (7,25): (0, 2, 3, 5, 6, 7, 9),
@@ -521,16 +537,16 @@ inversionDefaultPitchClasses = {
     (8,16): (0, 1, 2, 4, 6, 7, 8, 9),
     (8,18): (0, 1, 3, 4, 6, 7, 8, 9),
     (8,19): (0, 1, 3, 4, 5, 7, 8, 9),
-    (8,22): (0, 2, 4, 5, 7, 8, 9,10),
-    (8,27): (0, 2, 3, 5, 6, 8, 9,10),
+    (8,22): (0, 1, 2, 3, 5, 7, 9,10),
+    (8,27): (0, 1, 2, 4, 6, 7, 9,10),
     (8,29): (0, 2, 3, 4, 6, 7, 8, 9),
     (9, 2): (0, 2, 3, 4, 5, 6, 7, 8, 9),
     (9, 3): (0, 1, 3, 4, 5, 6, 7, 8, 9),
     (9, 4): (0, 1, 2, 4, 5, 6, 7, 8, 9),
     (9, 5): (0, 1, 2, 3, 5, 6, 7, 8, 9),
-    (9, 7): (0, 2, 3, 5, 6, 7, 8, 9,10),
-    (9, 8): (0, 2, 3, 4, 6, 7, 8, 9,10),
-    (9,11): (0, 1, 3, 4, 5, 7, 8, 9,10),
+    (9, 7): (0, 1, 2, 3, 4, 5, 7, 9,10),
+    (9, 8): (0, 1, 2, 3, 4, 6, 8, 9,10),
+    (9,11): (0, 1, 2, 3, 5, 6, 8, 9,10),
 }
 # to access the data for a single form, use:
 # forte   [size(tetra)] = 4
@@ -538,12 +554,14 @@ inversionDefaultPitchClasses = {
 #         [data(0=pitches, 1=ICV, 2=invariance vector (morris), 3 = Z-relation)]
 #         [element in list]
 # ------------------------------------------------------------------------------
-def _makeCardinalityToChordMembers():
-    _cardinalityToChordMembers = {}
+def _makeCardinalityToChordMembers() -> CardinalityToChordMembers:
+    _cardinalityToChordMembers: CardinalityToChordMembers = {}
 
     for cardinality in range(1, 13):
-        forte_cardinality_lookup = FORTE[cardinality]
-        this_cardinality_entries = {}
+        forte_cardinality_lookup = t.cast(
+            tuple[TNIStructure, ...], FORTE[cardinality]
+        )
+        this_cardinality_entries: dict[tuple[int, int], ChordMemberEntry] = {}
         for forte_after_dash in range(1, len(forte_cardinality_lookup)):
             forte_entry = forte_cardinality_lookup[forte_after_dash]
             has_distinct_inversion = (forte_entry[2][1] == 0)
@@ -568,7 +586,7 @@ def _makeCardinalityToChordMembers():
     return _cardinalityToChordMembers
 
 
-cardinalityToChordMembers = _makeCardinalityToChordMembers()
+cardinalityToChordMembers: CardinalityToChordMembers = _makeCardinalityToChordMembers()
 del _makeCardinalityToChordMembers
 
 # ------------------------------------------------------------------------------
@@ -968,7 +986,7 @@ forteNumberWithInversionToTnIndex = {
 # http://solo1.home.mindspring.com/pcsets.htm
 # Larry Solomon, 1997, 2000
 # Larry Solomon's 'The List of Chords, Their Properties and Use in Analysis,'
-# in Interface, Journal of New Music Research , 1982, v11/2.
+# in _Interface, Journal of New Music Research_ 11.2 (1982).
 # http://www.sweb.cz/vladimir_ladma/english/music/structs/mus_rot.htm
 # Vladimir Ladma, Czech Republic
 
@@ -978,10 +996,11 @@ forteNumberWithInversionToTnIndex = {
 #      TODO: more removing and/or de-emphasizing of ethnic-stereotype names.
 
 tnIndexToChordInfo = {
+    # Cardinality 1
     (1,  1,  0): {'name': ('unison',
                            'monad',
                            'singleton')},
-
+    # Cardinality 2
     (2,  1,  0): {'name': ('interval class 1',
                            'minor second',
                            'm2',
@@ -1005,6 +1024,7 @@ tnIndexToChordInfo = {
                            'diminished fifth',
                            'augmented fourth')},
 
+    # Cardinality 3
     (3,  1,  0): {'name': ('chromatic trimirror',)},
     (3,  2,  1): {'name': ('phrygian trichord',)},
     (3,  2, -1): {'name': ('minor trichord',)},
@@ -1027,6 +1047,7 @@ tnIndexToChordInfo = {
     (3, 12,  0): {'name': ('augmented triad',
                            'equal 3-part octave division')},
 
+    # Cardinality 4
     (4,  1,  0): {'name': ('chromatic tetramirror',
                            'BACH')},
     (4,  2,  1): {'name': ('major-second tetracluster', )},
@@ -1077,6 +1098,7 @@ tnIndexToChordInfo = {
     (4, 29,  1): {'name': ('all-interval tetrachord',)},
     (4, 29, -1): {'name': ('all-interval tetrachord',)},
 
+    # Cardinality 5
     (5,  1,  0): {'name': ('chromatic pentamirror',)},
     (5,  2,  1): {'name': ('major-second pentacluster',)},
     (5,  2, -1): {'name': ('major-second pentacluster',)},
@@ -1166,6 +1188,7 @@ tnIndexToChordInfo = {
     (5, 38,  1): {'name': ('diminished pentacluster',)},
     (5, 38, -1): {'name': ('diminished pentacluster',)},
 
+    # Cardinality 6
     (6,  1,  0): {'name': ('A all combinatorial (P6, I11, RI5, RI11)',
                            'chromatic hexamirror',
                            'first-order all-combinatorial')},
@@ -1256,7 +1279,7 @@ tnIndexToChordInfo = {
     (6, 35,  0): {'name': ('whole tone scale',
                            '6 equal part division',
                            'F all-combinatorial (P1, P3, P5, P7, P9, P11, I1, I3, I5, I7, '
-                              + 'I9, I11, R2, R4, R6, R8, R10, RI2, RI4, RI6, RI8, RI10)',
+                           + 'I9, I11, R2, R4, R6, R8, R10, RI2, RI4, RI6, RI8, RI10)',
                            "Messiaen's mode 1",
                            'sixth-order all combinatorial')},
     (6, 36,  1): {},
@@ -1283,6 +1306,7 @@ tnIndexToChordInfo = {
     (6, 49,  0): {'name': ('combinatorial RI (RI4)', 'Prometheus Neapolitan mode')},
     (6, 50,  0): {'name': ('combinatorial RI (RI1)',)},
 
+    # Cardinality 7
     (7,  1,  0): {'name': ('chromatic heptamirror',)},
     (7,  2,  1): {},
     (7,  2, -1): {},
@@ -1325,11 +1349,9 @@ tnIndexToChordInfo = {
     (7, 21,  1): {},
     (7, 21, -1): {'name': ('Roma (Gypsy) hepatonic',)},
     (7, 22,  0): {'name': ('double harmonic scale',
-                           'Persian',
                            'major Roma (Gypsy)',
                            'Hungarian minor',
                            'double harmonic scale',
-                           'Asian',
                            'quasi raga Mayamdavagaula')},
     (7, 23,  1): {},
     (7, 23, -1): {'name': ('tritone major heptachord',)},
@@ -1379,6 +1401,7 @@ tnIndexToChordInfo = {
     (7, 38,  1): {},
     (7, 38, -1): {},
 
+    # Cardinality 8
     (8,  1,  0): {'name': ('chromatic octamirror',)},
     (8,  2,  1): {},
     (8,  2, -1): {},
@@ -1414,13 +1437,12 @@ tnIndexToChordInfo = {
     (8, 22,  1): {},
     (8, 22, -1): {'name': ('Spanish octatonic scale',)},
     (8, 23,  0): {'name': ('Greek',
-                           'blues',
                            'quartal octachord',
-                           'diatonic octad')},
+                           'diatonic octad',)},
     (8, 24,  0): {},
     (8, 25,  0): {'name': ("Messiaen's mode 6",)},
-    (8, 26,  0): {'name': ('blues',
-                           'Spanish phrygian',)},
+    (8, 26,  0): {'name': ('Spanish phrygian',
+                           'blues',)},
     (8, 27,  1): {},
     (8, 27, -1): {},
     (8, 28,  0): {'name': ('octatonic scale',
@@ -1430,6 +1452,7 @@ tnIndexToChordInfo = {
     (8, 29,  1): {},
     (8, 29, -1): {},
 
+    # Cardinality 9
     (9,  1,  0): {'name': ('chromatic nonamirror',)},
     (9,  2,  1): {},
     (9,  2, -1): {},
@@ -1451,6 +1474,7 @@ tnIndexToChordInfo = {
     (9, 12,  0): {'name': ("Messiaen's mode 3",
                            'Tsjerepnin')},
 
+    # Cardinality 10
     (10, 1,  0): {'name': ('chromatic decamirror',)},
     (10, 2,  0): {},
     (10, 3,  0): {},
@@ -1458,21 +1482,22 @@ tnIndexToChordInfo = {
     (10, 5,  0): {'name': ('major-minor mixed',)},
     (10, 6,  0): {'name': ("Messiaen's mode 7",)},
 
+    # Cardinality 11
     (11, 1,  0): {'name': ('chromatic undecamirror',)},
 
+    # Cardinality 12
     (12, 1,  0): {'name': ('aggregate',
                            'dodecachord',
                            'twelve-tone chromatic',
                            'chromatic scale',
-                           'dodecamirror')},
-}
+                           'dodecamirror')},}
 
 # ------------------------------------------------------------------------------
 # function to access data
 
-def forteIndexToInversionsAvailable(card, index):
+def forteIndexToInversionsAvailable(card: int, index: int) -> list[int]:
     '''
-    Return possible inversion values for any cardinality and Forte index
+    Return possible inversion values for any cardinality and Forte index.
 
     >>> chord.tables.forteIndexToInversionsAvailable(3, 1)
     [0]
@@ -1490,15 +1515,17 @@ def forteIndexToInversionsAvailable(card, index):
     if index < 1 or index > maximumIndexNumberWithoutInversionEquivalence[card]:
         raise ChordTablesException(f'index {index} not valid')
     # get morris invariance vector
-    morris = FORTE[card][index][2]
+    cardForte = t.cast(tuple[TNIStructure | None, ...], FORTE[card])
+    dataLine = t.cast(TNIStructure, cardForte[index])
+    morris = dataLine[2]
     if morris[1] > 0:  # second value stored inversion status
         return [0]
     else:
         return [-1, 1]
 
-def _validateAddress(address):
+def _validateAddress(address: Sequence[int]) -> tuple[int, int, int]:
     '''
-    Check that an address is valid
+    Check that an address is valid.
 
     >>> chord.tables._validateAddress((3, 1, 0))
     (3, 1, 0)
@@ -1521,11 +1548,12 @@ def _validateAddress(address):
     Traceback (most recent call last):
     music21.chord.tables.ChordTablesException: inversion -30 not valid
     '''
-    address = list(address)
-    card = address[0]
-    index = address[1]
-    if len(address) >= 3:
-        inversion = address[2]
+    addressList = list(address)
+    card = addressList[0]
+    index = addressList[1]
+    inversion: int | None
+    if len(addressList) >= 3:
+        inversion = addressList[2]
     else:
         inversion = None
 
@@ -1552,13 +1580,13 @@ def _validateAddress(address):
     # ultimately this can be removed
     # try:
     #     nfSet = cardinalityToChordMembers[card][(index, inversion)][0]
-    # except KeyError:
-    #     raise ChordTablesException('cannot validate address: %s' % address)
+    # except KeyError as ke:
+    #     raise ChordTablesException(f'cannot validate address: {address}') from ke
 
     return (card, index, inversion)
 
 
-def addressToTransposedNormalForm(address):
+def addressToTransposedNormalForm(address: Sequence[int]) -> tuple[int, ...]:
     '''
     Given a TN address, return the normal form transposed to start on 0.
 
@@ -1583,9 +1611,9 @@ def addressToTransposedNormalForm(address):
     return cardinalityToChordMembers[card][(index, inversion)][0]
 
 
-def addressToPrimeForm(address):
+def addressToPrimeForm(address: Sequence[int]) -> tuple[int, ...]:
     '''
-    Given a TN address, return the prime form
+    Given a TN address, return the prime form.
 
     >>> chord.tables.addressToPrimeForm((3, 1, 0))
     (0, 1, 2)
@@ -1610,9 +1638,9 @@ def addressToPrimeForm(address):
     return cardinalityToChordMembers[card][(index, inversion)][0]
 
 
-def addressToIntervalVector(address):
+def addressToIntervalVector(address: Sequence[int]) -> tuple[int, ...]:
     '''
-    Given a TN address, return the interval class vector as a 6-tuple
+    Given a TN address, return the interval class vector as a 6-tuple.
 
     >>> chord.tables.addressToIntervalVector((3, 1, 0))
     (2, 1, 0, 0, 0, 0)
@@ -1622,7 +1650,7 @@ def addressToIntervalVector(address):
     (0, 0, 1, 1, 1, 0)
 
     Inversion can be omitted or None without causing an error (or, of course,
-    changing the output)
+    changing the output).
 
     >>> chord.tables.addressToIntervalVector((4, 29))
     (1, 1, 1, 1, 1, 1)
@@ -1633,7 +1661,7 @@ def addressToIntervalVector(address):
     return cardinalityToChordMembers[card][(index, inversion)][2]
 
 
-def intervalVectorToAddress(vector):
+def intervalVectorToAddress(vector: Sequence[int]) -> list[ChordTableAddress]:
     '''
     Given a vector as a 6-tuple, return a list of
     ChordTableAddress namedtuples for
@@ -1667,21 +1695,22 @@ def intervalVectorToAddress(vector):
     Traceback (most recent call last):
     ValueError: Vector must have exactly six entries
     '''
-    post = []
-    vector = tuple(vector)
-    if len(vector) != 6:
+    post: list[ChordTableAddress] = []
+    vectorTuple = tuple(vector)
+    if len(vectorTuple) != 6:
         raise ValueError('Vector must have exactly six entries')
 
     for card in range(1, 13):
-        for num, sc in enumerate(FORTE[card]):
+        cardForte = t.cast(tuple[TNIStructure | None, ...], FORTE[card])
+        for num, sc in enumerate(cardForte):
             if sc is None:
                 continue  # first, used for spacing
             # index 1 is the vector
-            if sc[1] == vector:
+            if sc[1] == vectorTuple:
                 post.append(ChordTableAddress(card, num, None, None))
     return post
 
-def addressToZAddress(address):
+def addressToZAddress(address: Sequence[int]) -> ChordTableAddress | None:
     '''
     Given a TN address, return the ChordTableAddress of the Z-set if one exists.
     If none exists, returns None.
@@ -1700,14 +1729,16 @@ def addressToZAddress(address):
     ChordTableAddress(cardinality=8, forteClass=15, inversion=1, pcOriginal=None)
     '''
     card, index, unused_inversion = _validateAddress(address)
-    z = FORTE[card][index][3]
+    cardForte = t.cast(tuple[TNIStructure | None, ...], FORTE[card])
+    dataLine = t.cast(TNIStructure, cardForte[index])
+    z = dataLine[3]
     if z == 0:
         return None
     else:
-        zAddress = _validateAddress((card, z, None))
+        zAddress = _validateAddress(t.cast(Sequence[int], (card, z, None)))
         return ChordTableAddress(*zAddress, None)
 
-def addressToCommonNames(address):
+def addressToCommonNames(address: Sequence[int]) -> list[str] | None:
     '''
     Given a TN address, return one or more common names if available:
 
@@ -1728,19 +1759,21 @@ def addressToCommonNames(address):
     non-post-tonal spellings.
 
     Note that names referring to ethnic stereotypes that are not in
-    common usage will be removed in music21 v.8 or at any time
+    common usage will be removed in music21 v8 or at any time
     thereafter without a deprecation cycle.
     Those matching this description that are still in common use will be demoted
     to the end of the list of names and may still be removed in the future.
     '''
-    address = _validateAddress(address)
-    refDict = tnIndexToChordInfo[address]
+    validAddress = _validateAddress(address)
+    refDict = t.cast(
+        'dict[str, tuple[str, ...]]', tnIndexToChordInfo[validAddress]
+    )
     if 'name' in refDict:
         return list(refDict['name'])  # convert to a list
     else:
         return None
 
-def addressToForteName(address, classification='tn'):
+def addressToForteName(address: Sequence[int], classification: str = 'tn') -> str:
     '''
     Given an address, return the set-class name as a string.  By default,
     A and B are appended to chords without inversional equivalence:
@@ -1778,7 +1811,8 @@ def addressToForteName(address, classification='tn'):
     return f'{card}-{index}{iStr}'
 
 
-def seekChordTablesAddress(c):
+# noinspection GrazieInspection
+def seekChordTablesAddress(c: chord.Chord) -> ChordTableAddress:
     '''
     Utility method to return the address to the chord table; used by
     many Chord operations, such as `.primeForm`, `.normalOrder`, etc.
@@ -1831,7 +1865,7 @@ def seekChordTablesAddress(c):
         for Chord with 0 pitches
 
     NOTE: this was once a time-consuming operation, though it is
-    now quite a bit faster than before (order of 100 microseconds).  Nonetheless
+    now quite a bit faster than before (order of 100 microseconds).  Nonetheless, it
     should only be run when necessary.  Methods that call this should
     try (as chord.Chord does) to cache the result.
 
@@ -1879,8 +1913,9 @@ def seekChordTablesAddress(c):
     match = False
     matchedPCOriginal = None
 
-    for indexCandidate in range(1, len(FORTE[card])):  # first entry is None
-        dataLine = FORTE[card][indexCandidate]
+    cardForte = t.cast(tuple[TNIStructure | None, ...], FORTE[card])
+    for indexCandidate in range(1, len(cardForte)):  # first entry is None
+        dataLine = t.cast(TNIStructure, cardForte[indexCandidate])
         dataLinePcs = dataLine[0]
         inversionsAvailable = forteIndexToInversionsAvailable(card, indexCandidate)
 
@@ -1913,9 +1948,6 @@ def seekChordTablesAddress(c):
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
 
-    def testDummy(self):
-        self.assertEqual(True, True)
-
     def testTnIndexToChordInfo(self):
         for key, value in tnIndexToChordInfo.items():
             self.assertEqual(len(key), 3)
@@ -1935,7 +1967,7 @@ class Test(unittest.TestCase):
             else:
                 partition[key[0]].append(value)  # append unique ids
 
-        for key, value in partition.items():
+        for value in partition.values():
             # the length of the list should be the max value stored
             self.assertEqual(max(value), len(value))
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         abc/__init__.py
 # Purpose:      parses ABC Notation
@@ -7,7 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Dylan J. Nagler
 #
-# Copyright:    Copyright © 2010, 2013 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -24,7 +23,7 @@ the `converter` module:
 
 For users who will be editing ABC extensively or need a way to have music21 output ABC
 (which it doesn't do natively), we suggest using the open source EasyABC package:
-https://www.nilsliberg.se/ksp/easyabc/ .  You can set it up as a MusicXML reader through:
+https://easyabc.sourceforge.net .  You can set it up as a MusicXML reader through:
 
 >>> #_DOCS_SHOW us = environment.UserSettings()
 >>> #_DOCS_SHOW us['musicxmlPath'] = '/Applications/EasyABC.app'
@@ -33,40 +32,78 @@ or wherever you have downloaded EasyABC to
 (PC users might need: 'c:/program files (x86)/easyabc/easyabc.exe')
 (Thanks to Norman Schmidt for the heads-up)
 
-There is a two-step process in converting ABC files to Music21 Streams.  First this module
+There is a two-step process in converting ABC files to music21 Streams.  First this module
 reads in the text-based .abc file and converts all the information into ABCToken objects.  Then
 the function :func:`music21.abcFormat.translate.abcToStreamScore` of
 the :ref:`moduleAbcFormatTranslate` module
 translates those Tokens into music21 objects.
+
+Music21 implements the entire v1.6 ABC standard (January 1997) found at
+https://abcnotation.com/standard/abc_v1.6.txt .  The system aims to support the
+v2.1 ABC standard (December 2011) found at
+https://abcnotation.com/wiki/abc:standard:v2.1 but some parts (e.g. 4.10 Variant Endings) are not
+implemented.  No support is yet given for the draft 2.2 standard.
 '''
 from __future__ import annotations
 
 __all__ = [
-    'translate',
-    'testFiles',
-    'ABCTokenException', 'ABCHandlerException', 'ABCFileException',
-    'ABCToken',
-    'ABCMetadata', 'ABCBar', 'ABCTuplet', 'ABCTie',
-    'ABCSlurStart', 'ABCParenStop', 'ABCCrescStart', 'ABCDimStart',
-    'ABCStaccato', 'ABCUpbow', 'ABCDownbow', 'ABCAccent', 'ABCStraccent',
-    'ABCTenuto', 'ABCGraceStart', 'ABCGraceStop', 'ABCBrokenRhythmMarker',
-    'ABCNote', 'ABCChord',
-    'ABCHandler', 'ABCHandlerBar',
-    'mergeLeadingMetaData',
+    'ABCAccent',
+    'ABCBar',
+    'ABCBrokenRhythmMarker',
+    'ABCChord',
+    'ABCCrescStart',
+    'ABCDimStart',
+    'ABCDownbow',
     'ABCFile',
+    'ABCFileException',
+    'ABCGraceStart',
+    'ABCGraceStop',
+    'ABCHandler',
+    'ABCHandlerBar',
+    'ABCHandlerException',
+    'ABCMetadata',
+    'ABCNote',
+    'ABCParenStop',
+    'ABCSlurStart',
+    'ABCStaccato',
+    'ABCStraccent',
+    'ABCTenuto',
+    'ABCTie',
+    'ABCToken',
+    'ABCTokenException',
+    'ABCTuplet',
+    'ABCUpbow',
+    'mergeLeadingMetaData',
+    'testFiles',
+    'translate',
 ]
 
-import io
+from collections.abc import Sequence
 import re
-import unittest
 import typing as t
+import unittest
 
 from music21 import common
+from music21.common.types import OffsetQL
+from music21 import defaults
 from music21 import environment
 from music21 import exceptions21
 from music21 import prebase
 
+from music21.abcFormat import testFiles
 from music21.abcFormat import translate
+
+if t.TYPE_CHECKING:
+    import pathlib
+    from music21 import bar
+    from music21 import clef
+    from music21 import duration
+    from music21 import dynamics
+    from music21 import key
+    from music21 import meter
+    from music21 import note
+    from music21 import tempo
+    from music21 import spanner
 
 _T = t.TypeVar('_T')
 environLocal = environment.Environment('abcFormat')
@@ -92,20 +129,20 @@ ABC_BARS = [
     ('|', 'regular'),
     (':', 'dotted'),
 ]
+ABC_BARS_DICT = {d[0]: d[1] for d in ABC_BARS}
 
 # store a mapping of ABC representation to pitch values
 # key is (srcStr, carriedAccidental, str(keySignature)
 # value is (pitchName (m21), accidentalDisplayStatus)
-_pitchTranslationCache: t.Dict[t.Tuple[str, str, str], t.Tuple[str, t.Union[bool, None]]] = {}
+_pitchTranslationCache: dict[tuple[str, str, str], tuple[str, bool|None]] = {}
 
 
 # ------------------------------------------------------------------------------
-# note inclusion of w: for lyrics
-reMetadataTag = re.compile('[A-Zw]:')
+reMetadataTag = re.compile('[A-Za-z]:')
 rePitchName = re.compile('[a-gA-Gz]')
 reChordSymbol = re.compile('"[^"]*"')  # non-greedy
 reChord = re.compile('[.*?]')  # non-greedy
-reAbcVersion = re.compile(r'^%abc-((\d+)\.(\d+)\.?(\d+)?)')
+reAbcVersion = re.compile(r'%abc-(\d+)\.(\d+)\.?(\d+)?')
 reDirective = re.compile(r'^%%([a-z\-]+)\s+(\S+)(.*)')
 
 
@@ -124,7 +161,7 @@ class ABCFileException(exceptions21.Music21Exception):
 
 
 # ------------------------------------------------------------------------------
-class ABCToken(prebase.ProtoM21Object):
+class ABCToken(prebase.ProtoM21Object, common.objects.EqualSlottedObjectMixin):
     '''
     ABC processing works with a multi-pass procedure. The first pass
     breaks the data stream into a list of ABCToken objects. ABCToken
@@ -140,12 +177,14 @@ class ABCToken(prebase.ProtoM21Object):
     The source ABC string itself is stored in self.src.
 
     Because of how copying ABCTokens works, all tokens must have default parameters in their
-    initializers
+    initializers.
     '''
-    def __init__(self, src=''):
+    __slots__ = ('src',)
+
+    def __init__(self, src: str = '') -> None:
         self.src: str = src  # store source character sequence
 
-    def _reprInternal(self):
+    def _reprInternal(self) -> str:
         return repr(self.src)
 
     @staticmethod
@@ -168,20 +207,20 @@ class ABCToken(prebase.ProtoM21Object):
         >>> abcFormat.ABCToken.stripComment('b1 % a b-flat actually')
         'b1 '
 
-        Changed: v6.2 -- made a staticmethod
+        * Changed in v6.2: made a staticmethod.
         '''
         if '%' in strSrc:
             return strSrc.split('%')[0]
         return strSrc
 
-    def preParse(self):
+    def preParse(self) -> None:
         '''
         Dummy method that is called before contextual adjustments.
         Designed to be subclassed or overridden.
         '''
         pass
 
-    def parse(self):
+    def parse(self) -> None:
         '''
         Dummy method that reads self.src and loads attributes.
         It is called after contextual adjustments.
@@ -213,9 +252,11 @@ class ABCMetadata(ABCToken):
     >>> md.data
     'linebreak'
     '''
+    __slots__ = ('tag', 'data')
+
     # given a logical unit, create an object
     # may be a chord, notes, metadata, bars
-    def __init__(self, src=''):
+    def __init__(self, src: str = '') -> None:
         super().__init__(src)
         self.tag: str = ''
         self.data: str = ''
@@ -224,7 +265,7 @@ class ABCMetadata(ABCToken):
         '''
         Called before contextual adjustments and needs
         to have access to data.  Divides a token into
-        .tag (a single capital letter or w) and .data representations.
+        .tag (a single letter) and .data representations.
 
         >>> x = abcFormat.ABCMetadata('T:tagData')
         >>> x.preParse()
@@ -239,7 +280,7 @@ class ABCMetadata(ABCToken):
             self.tag = strSrc[:div - 1]  # do not get the colon
             self.data = strSrc[div:].strip()  # remove leading/trailing
 
-    def parse(self):
+    def parse(self) -> None:
         pass
 
     def isDefaultNoteLength(self) -> bool:
@@ -262,6 +303,29 @@ class ABCMetadata(ABCToken):
         True
         '''
         if self.tag == 'X':
+            return True
+        return False
+
+    def isVersion(self) -> bool:
+        '''
+        Returns True if the tag is "I" for "Information" and
+        the data is "abc-version", False otherwise.
+
+        >>> x = abcFormat.ABCMetadata('I:abc-version 2.1')
+        >>> x.preParse()
+        >>> x.tag
+        'I'
+        >>> x.isVersion()
+        True
+
+        >>> deer = abcFormat.ABCMetadata('I:abc-venison yummy')
+        >>> deer.preParse()
+        >>> deer.tag
+        'I'
+        >>> deer.isVersion()
+        False
+        '''
+        if self.tag == 'I' and self.data.startswith('abc-version '):
             return True
         return False
 
@@ -325,7 +389,7 @@ class ABCMetadata(ABCToken):
             return True
         return False
 
-    def getTimeSignatureParameters(self) -> t.Optional[t.Tuple[int, int, str]]:
+    def getTimeSignatureParameters(self) -> tuple[int, int, str]|None:
         '''
         If there is a time signature representation available,
         get a numerator, denominator and an abbreviation symbol.
@@ -377,7 +441,7 @@ class ABCMetadata(ABCToken):
             symbol = 'normal'  # m21 compat
         return n, d, symbol
 
-    def getTimeSignatureObject(self) -> t.Optional['music21.meter.TimeSignature']:
+    def getTimeSignatureObject(self) -> meter.TimeSignature|None:
         '''
         Return a music21 :class:`~music21.meter.TimeSignature`
         object for this metadata tag, if isMeter is True, otherwise raise exception.
@@ -411,13 +475,11 @@ class ABCMetadata(ABCToken):
             numerator, denominator, unused_symbol = parameters
             return meter.TimeSignature(f'{numerator}/{denominator}')
 
-    def getKeySignatureParameters(self) -> t.Tuple[int, t.Optional[str]]:
+    def getKeySignatureParameters(self) -> tuple[int, str|None]:
         # noinspection SpellCheckingInspection
         '''
         Extract key signature parameters,
         returning the number of sharps and the mode.
-
-        >>> from music21 import abcFormat
 
         >>> am = abcFormat.ABCMetadata('K:Eb Lydian')
         >>> am.preParse()
@@ -532,14 +594,13 @@ class ABCMetadata(ABCToken):
         # (key of D) but then mark every  c  as  natural
         return key.pitchToSharps(standardKeyStr, mode), mode
 
-    def getKeySignatureObject(self) -> t.Union['music21.key.Key',
-                                               'music21.key.KeySignature',
+    def getKeySignatureObject(self) -> t.Union[key.Key,
+                                               key.KeySignature,
                                                None]:
         # noinspection SpellCheckingInspection,PyShadowingNames
         '''
         Return a music21 :class:`~music21.key.KeySignature` or :class:`~music21.key.Key`
         object for this metadata tag.
-
 
         >>> am = abcFormat.ABCMetadata('K:G')
         >>> am.preParse()
@@ -577,7 +638,7 @@ class ABCMetadata(ABCToken):
         else:
             return ks.asKey(mode)
 
-    def getClefObject(self) -> t.Tuple[t.Optional['music21.clef.Clef'], t.Optional[int]]:
+    def getClefObject(self) -> tuple[clef.Clef|None, int|None]:
         '''
         Extract any clef parameters stored in the key metadata token.
         Assume that a clef definition suggests a transposition.
@@ -596,7 +657,7 @@ class ABCMetadata(ABCToken):
 
         # placing this import in method for now; clef.py may import this module UNLIKELY
         from music21 import clef
-        clefObj: t.Optional[clef.Clef] = None
+        clefObj: clef.Clef|None = None
         transposeSemitones = None
 
         if '-8va' in self.data.lower():
@@ -609,34 +670,34 @@ class ABCMetadata(ABCToken):
         # if not defined, returns None, None
         return clefObj, transposeSemitones
 
-    def getMetronomeMarkObject(self) -> t.Optional['music21.tempo.MetronomeMark']:
+    def getMetronomeMarkObject(self) -> tempo.MetronomeMark|None:
         '''
         Extract any tempo parameters stored in a tempo metadata token.
 
         >>> am = abcFormat.ABCMetadata('Q: "Allegro" 1/4=120')
         >>> am.preParse()
         >>> am.getMetronomeMarkObject()
-        <music21.tempo.MetronomeMark Allegro Quarter=120.0>
+        <music21.tempo.MetronomeMark Allegro Quarter=120>
 
         >>> am = abcFormat.ABCMetadata('Q: 3/8=50 "Slowly"')
         >>> am.preParse()
         >>> am.getMetronomeMarkObject()
-        <music21.tempo.MetronomeMark Slowly Dotted Quarter=50.0>
+        <music21.tempo.MetronomeMark Slowly Dotted Quarter=50>
 
         >>> am = abcFormat.ABCMetadata('Q:1/2=120')
         >>> am.preParse()
         >>> am.getMetronomeMarkObject()
-        <music21.tempo.MetronomeMark animato Half=120.0>
+        <music21.tempo.MetronomeMark animato Half=120>
 
         >>> am = abcFormat.ABCMetadata('Q:1/4 3/8 1/4 3/8=40')
         >>> am.preParse()
         >>> am.getMetronomeMarkObject()
-        <music21.tempo.MetronomeMark grave Whole tied to Quarter (5 total QL)=40.0>
+        <music21.tempo.MetronomeMark grave Whole tied to Quarter (5 total QL)=40>
 
         >>> am = abcFormat.ABCMetadata('Q:90')
         >>> am.preParse()
         >>> am.getMetronomeMarkObject()
-        <music21.tempo.MetronomeMark maestoso Quarter=90.0>
+        <music21.tempo.MetronomeMark maestoso Quarter=90>
         '''
         if not self.isTempo():
             raise ABCTokenException('no tempo associated with this metadata')
@@ -666,7 +727,7 @@ class ABCMetadata(ABCToken):
 
         # get a symbolic and numerical value if available
         number: float = -1  # sentinel = None
-        referent: t.Optional[float] = None
+        referent: float|None = None
         if nonText:
             if '=' in nonText:
                 durs, numberStr = nonText.split('=')
@@ -674,17 +735,16 @@ class ABCMetadata(ABCToken):
                 # there may be more than one dur divided by a space
                 referent = 0.0  # in quarter lengths
                 for dur in durs.split(' '):
-                    if dur.count('/') > 0:
+                    if '/' in dur:
                         n, d = dur.split('/')
                     else:  # this is an error case
                         environLocal.printDebug(['incorrectly encoded / unparsable duration:', dur])
                         n, d = '1', '1'
-                    # n and d might be strings...
+                    # n and d might be strings
                     referent += (float(n) / float(d)) * 4
             else:  # assume we just have a quarter definition, e.g., Q:90
                 number = float(nonText)
 
-        # print(nonText, tempoStr)
         if tempoStr or number is not None:
             mmObj = tempo.MetronomeMark(text=tempoStr or None,
                                         number=number if number != -1 else None,
@@ -694,7 +754,7 @@ class ABCMetadata(ABCToken):
 
     def getDefaultQuarterLength(self) -> float:
         r'''
-        If there is a quarter length representation available, return it as a floating point value
+        If there is a quarter length representation available, return it as a floating point value.
 
         >>> am = abcFormat.ABCMetadata('L:1/2')
         >>> am.preParse()
@@ -711,7 +771,6 @@ class ABCMetadata(ABCToken):
         >>> am.getDefaultQuarterLength()
         0.5
 
-
         If taking from meter, find the "fraction" and if < 0.75 use sixteenth notes.
         If >= 0.75 use eighth notes.
 
@@ -725,12 +784,10 @@ class ABCMetadata(ABCToken):
         >>> am.getDefaultQuarterLength()
         0.5
 
-
         >>> am = abcFormat.ABCMetadata('M:6/8')
         >>> am.preParse()
         >>> am.getDefaultQuarterLength()
         0.5
-
 
         Meter is only used for default length if there is no L:
 
@@ -754,7 +811,7 @@ class ABCMetadata(ABCToken):
             return n * 4 / d
 
         elif self.isMeter():
-            # if meter auto-set a default not length
+            # if meter, auto-set a default note length
             parameters = self.getTimeSignatureParameters()
             if parameters is None:
                 return 0.5  # TODO: assume default, need to configure
@@ -769,15 +826,22 @@ class ABCMetadata(ABCToken):
 
 
 class ABCBar(ABCToken):
+    '''
+    An ABCBar token represents a barline, possibly with repeat information.
+
+    Currently 4.10 Variant
+    '''
     # given a logical unit, create an object
     # may be a chord, notes, metadata, bars
-    def __init__(self, src):
-        super().__init__(src)
-        self.barType = None  # repeat or barline
-        self.barStyle = None  # regular, heavy-light, etc
-        self.repeatForm = None  # end, start, bidrectional, first, second
+    __slots__ = ('barType', 'barStyle', 'repeatForm')
 
-    def parse(self):
+    def __init__(self, src: str = '') -> None:
+        super().__init__(src)
+        self.barType = ''  # repeat or barline
+        self.barStyle = ''  # regular, heavy-light, etc
+        self.repeatForm = ''  # end, start, bidirectional, first, second
+
+    def parse(self) -> None:
         '''
         Assign the bar-type based on the source string.
 
@@ -807,41 +871,44 @@ class ABCBar(ABCToken):
         >>> ab.repeatForm
         'start'
         '''
-        for abcStr, barTypeString in ABC_BARS:
-            if abcStr == self.src.strip():
-                # this gets lists of elements like
-                # light-heavy-repeat-end
-                barTypeComponents = barTypeString.split('-')
-                # this is a list of attributes
-                if 'repeat' in barTypeComponents:
-                    self.barType = 'repeat'
-                elif ('first' in barTypeComponents
-                      or 'second' in barTypeComponents):
-                    self.barType = 'barline'
-                    # environLocal.printDebug(['got repeat 1/2:', self.src])
-                else:
-                    self.barType = 'barline'
+        src_strip: str = self.src.strip()
+        if src_strip not in ABC_BARS_DICT:
+            return
 
-                # case of regular, dotted
-                if len(barTypeComponents) == 1:
-                    self.barStyle = barTypeComponents[0]
+        barTypeString = ABC_BARS_DICT[src_strip]
+        # this gets lists of elements like
+        # light-heavy-repeat-end
+        barTypeComponents = barTypeString.split('-')
+        # this is a list of attributes
+        if 'repeat' in barTypeComponents:
+            self.barType = 'repeat'
+        elif ('first' in barTypeComponents
+              or 'second' in barTypeComponents):
+            self.barType = 'barline'
+            # environLocal.printDebug(['got repeat 1/2:', self.src])
+        else:
+            self.barType = 'barline'
 
-                # case of light-heavy, light-light, etc
-                elif len(barTypeComponents) >= 2:
-                    # must get out cases of the start-tags for repeat boundaries
-                    # not yet handling
-                    if 'first' in barTypeComponents:
-                        self.barStyle = 'regular'
-                        self.repeatForm = 'first'  # not a repeat
-                    elif 'second' in barTypeComponents:
-                        self.barStyle = 'regular'
-                        self.repeatForm = 'second'  # not a repeat
-                    else:
-                        self.barStyle = barTypeComponents[0] + '-' + barTypeComponents[1]
-                # repeat form is either start/end for normal repeats
-                # get extra repeat information; start, end, first, second
-                if len(barTypeComponents) > 2:
-                    self.repeatForm = barTypeComponents[3]
+        # case of regular, dotted
+        if len(barTypeComponents) == 1:
+            self.barStyle = barTypeComponents[0]
+
+        # case of light-heavy, light-light, etc
+        elif len(barTypeComponents) >= 2:
+            # must get out cases of the start-tags for repeat boundaries
+            # not yet handling
+            if 'first' in barTypeComponents:
+                self.barStyle = 'regular'
+                self.repeatForm = 'first'  # not a repeat
+            elif 'second' in barTypeComponents:
+                self.barStyle = 'regular'
+                self.repeatForm = 'second'  # not a repeat
+            else:
+                self.barStyle = barTypeComponents[0] + '-' + barTypeComponents[1]
+        # repeat form is either start/end for normal repeats
+        # get extra repeat information; start, end, first, second
+        if len(barTypeComponents) > 2:
+            self.repeatForm = barTypeComponents[3]
 
     def isRepeat(self) -> bool:
         if self.barType == 'repeat':
@@ -863,7 +930,7 @@ class ABCBar(ABCToken):
         else:
             return False
 
-    def isRepeatBracket(self) -> t.Union[int, t.Literal[False]]:
+    def isRepeatBracket(self) -> int|t.Literal[False]:
         '''
         Return a number if this defines a repeat bracket for an alternate ending
         otherwise returns False.
@@ -882,7 +949,7 @@ class ABCBar(ABCToken):
         else:
             return False
 
-    def getBarObject(self) -> t.Optional['music21.bar.Barline']:
+    def getBarObject(self) -> bar.Barline|None:
         '''
         Return a music21 bar object
 
@@ -893,7 +960,7 @@ class ABCBar(ABCToken):
          <music21.bar.Repeat direction=start>
         '''
         from music21 import bar
-        m21bar: t.Optional[bar.Barline]
+        m21bar: bar.Barline|None
         if self.isRepeat():
             if self.repeatForm in ('end', 'start'):
                 m21bar = bar.Repeat(direction=self.repeatForm)
@@ -920,7 +987,9 @@ class ABCTuplet(ABCToken):
 
     In ABCHandler.tokenProcess(), rhythms are adjusted.
     '''
-    def __init__(self, src: str = ''):
+    __slots__ = ('noteCount', 'numberNotesActual', 'numberNotesNormal', 'tupletObj')
+
+    def __init__(self, src: str = '') -> None:
         super().__init__(src)
 
         # self.qlRemain = None  # how many ql are left of this tuplets activity
@@ -934,11 +1003,11 @@ class ABCTuplet(ABCToken):
         self.numberNotesNormal: int = 1
 
         # store an m21 tuplet object
-        self.tupletObj: t.Optional['music21.duration.Tuplet'] = None
+        self.tupletObj: duration.Tuplet|None = None
 
     def updateRatio(
         self,
-        timeSignatureObj: t.Optional['music21.meter.TimeSignature'] = None
+        timeSignatureObj: meter.TimeSignature|None = None
     ) -> None:
         # noinspection PyShadowingNames
         '''
@@ -988,7 +1057,6 @@ class ABCTuplet(ABCToken):
         >>> at.numberNotesActual, at.numberNotesNormal
         (2, 3)
 
-
         Some other types:
 
         >>> for n in 1, 2, 3, 4, 5, 6, 7, 8, 9:
@@ -1022,7 +1090,7 @@ class ABCTuplet(ABCToken):
         splitTuplet = self.src.strip().split(':')
 
         tupletNumber = splitTuplet[0]
-        normalNotes: t.Optional[int] = None
+        normalNotes: int|None = None
 
         if len(splitTuplet) >= 2 and splitTuplet[1] != '':
             normalNotes = int(splitTuplet[1])
@@ -1087,7 +1155,7 @@ class ABCTuplet(ABCToken):
         if self.numberNotesActual == -1:
             raise ABCTokenException('must set numberNotesActual with updateRatio()')
 
-        # nee dto
+        # need to create the tuplet object
         from music21 import duration
         self.tupletObj = duration.Tuplet(
             numberNotesActual=self.numberNotesActual,
@@ -1109,9 +1177,11 @@ class ABCTie(ABCToken):
     Ties are treated as an attribute of the note before the '-';
     the note after is marked as the end of the tie.
     '''
-    def __init__(self, src=''):
+    __slots__ = ('noteObj',)
+
+    def __init__(self, src: str = '') -> None:
         super().__init__(src)
-        self.noteObj = None
+        self.noteObj: note.Note|None = None
 
 
 class ABCSlurStart(ABCToken):
@@ -1119,11 +1189,13 @@ class ABCSlurStart(ABCToken):
     ABCSlurStart tokens always precede the notes in a slur.
     For nested slurs, each open parenthesis gets its own token.
     '''
-    def __init__(self, src=''):
-        super().__init__(src)
-        self.slurObj: t.Optional['music21.spanner.Slur'] = None
+    __slots__ = ('slurObj',)
 
-    def fillSlur(self):
+    def __init__(self, src: str = '') -> None:
+        super().__init__(src)
+        self.slurObj: spanner.Slur|None = None
+
+    def fillSlur(self) -> None:
         '''
         Creates a spanner object for each open paren associated with a slur;
         these slurs are filled with notes until end parens are read.
@@ -1135,8 +1207,9 @@ class ABCSlurStart(ABCToken):
 class ABCParenStop(ABCToken):
     '''
     A general parenthesis stop;
-    comes at the end of a tuplet, slur, or dynamic marking.
+    comes at the end of a slur, crescendo, or diminuendo.
     '''
+    __slots__ = ()
 
 
 class ABCCrescStart(ABCToken):
@@ -1145,12 +1218,13 @@ class ABCCrescStart(ABCToken):
     These tokens coincide with the string "!crescendo(";
     the closing string "!crescendo)" counts as an ABCParenStop.
     '''
+    __slots__ = ('crescObj',)
 
-    def __init__(self, src=''):
+    def __init__(self, src: str = '') -> None:
         super().__init__(src)
-        self.crescObj: t.Optional['music21.dynamics.Crescendo'] = None
+        self.crescObj: dynamics.Crescendo|None = None
 
-    def fillCresc(self):
+    def fillCresc(self) -> None:
         from music21 import dynamics
         self.crescObj = dynamics.Crescendo()
 
@@ -1160,11 +1234,13 @@ class ABCDimStart(ABCToken):
     ABCDimStart tokens always precede the notes in a diminuendo.
     They function identically to ABCCrescStart tokens.
     '''
-    def __init__(self, src=''):
-        super().__init__(src)
-        self.dimObj: t.Optional['music21.dynamics.Diminuendo'] = None
+    __slots__ = ('dimObj',)
 
-    def fillDim(self):
+    def __init__(self, src: str = '') -> None:
+        super().__init__(src)
+        self.dimObj: dynamics.Diminuendo|None = None
+
+    def fillDim(self) -> None:
         from music21 import dynamics
         self.dimObj = dynamics.Diminuendo()
 
@@ -1174,20 +1250,23 @@ class ABCStaccato(ABCToken):
     ABCStaccato tokens "." precede a note or chord;
     they are a property of that note/chord.
     '''
+    __slots__ = ()
 
 
 class ABCUpbow(ABCToken):
     '''
-    ABCStaccato tokens "." precede a note or chord;
+    ABCUpbow tokens "u" precede a note or chord;
     they are a property of that note/chord.
     '''
+    __slots__ = ()
 
 
 class ABCDownbow(ABCToken):
     '''
-    ABCStaccato tokens "." precede a note or chord;
+    ABCDownbow tokens "v" precede a note or chord;
     they are a property of that note/chord.
     '''
+    __slots__ = ()
 
 
 class ABCAccent(ABCToken):
@@ -1196,6 +1275,7 @@ class ABCAccent(ABCToken):
     they are a property of that note/chord.
     These appear as ">" in the output.
     '''
+    __slots__ = ()
 
 
 class ABCStraccent(ABCToken):
@@ -1204,6 +1284,7 @@ class ABCStraccent(ABCToken):
     they are a property of that note/chord.
     These appear as "^" in the output.
     '''
+    __slots__ = ()
 
 
 class ABCTenuto(ABCToken):
@@ -1211,30 +1292,36 @@ class ABCTenuto(ABCToken):
     ABCTenuto tokens "M" precede a note or chord;
     they are a property of that note/chord.
     '''
+    __slots__ = ()
 
 
 class ABCGraceStart(ABCToken):
     '''
     Grace note start
     '''
+    __slots__ = ()
 
 
 class ABCGraceStop(ABCToken):
     '''
     Grace note end
     '''
+    __slots__ = ()
 
 
 class ABCBrokenRhythmMarker(ABCToken):
     '''
     Marks that rhythm is broken with '>>>'
     '''
-    def __init__(self, src=''):
-        super().__init__(src)
-        self.data: t.Optional[str] = None
+    __slots__ = ('data',)
 
-    def preParse(self):
-        '''Called before context adjustments: need to have access to data
+    def __init__(self, src: str = '') -> None:
+        super().__init__(src)
+        self.data: str = ''
+
+    def preParse(self) -> None:
+        '''
+        Called before context adjustments: need to have access to data
 
         >>> brokenRhythm = abcFormat.ABCBrokenRhythmMarker('>>>')
         >>> brokenRhythm.preParse()
@@ -1259,7 +1346,13 @@ class ABCNote(ABCToken):
     these guitar chords) associated with this note. This attribute is
     updated when parse() is called.
     '''
-    def __init__(self, src='', carriedAccidental: str = ''):
+    __slots__ = ('carriedAccidental', 'chordSymbols', 'inBar', 'inBeam',
+                 'inGrace', 'activeDefaultQuarterLength', 'brokenRhythmMarker',
+                 'activeKeySignature', 'activeTuplet', 'applicableSpanners', 'tie',
+                 'articulations', 'accidentalDisplayStatus', 'isRest',
+                 'pitchName', 'quarterLength',)
+
+    def __init__(self, src: str = '', carriedAccidental: str = '') -> None:
         super().__init__(src)
 
         # store the ABC accidental string propagated in the measure that
@@ -1269,50 +1362,50 @@ class ABCNote(ABCToken):
         self.carriedAccidental: str = carriedAccidental
 
         # store chord string if connected to this note
-        self.chordSymbols: t.List[str] = []
+        self.chordSymbols: list[str] = []
 
         # context attributes
-        self.inBar = None
-        self.inBeam = None
-        self.inGrace = None
+        self.inBar: bool|None = None
+        self.inBeam: bool|None = None
+        self.inGrace: bool|None = None
 
         # provide default duration from handler; may change during piece
-        self.activeDefaultQuarterLength: t.Optional[float] = None
+        self.activeDefaultQuarterLength: float|None = None
         # store if a broken symbol applies; a pair of symbols, position (left, right)
-        self.brokenRhythmMarker = None
+        self.brokenRhythmMarker: tuple[str, str]|None = None
 
         # store key signature for pitch processing; this is an M21Object
-        self.activeKeySignature = None
+        self.activeKeySignature: key.KeySignature|None = None
 
         # store a tuplet if active
-        self.activeTuplet = None
+        self.activeTuplet: duration.Tuplet|None = None
 
         # store a spanner if active
-        self.applicableSpanners: t.List['music21.spanner.Spanner'] = []
+        self.applicableSpanners: list[spanner.Spanner] = []
 
-        # store a tie if active
-        self.tie = None
+        # store a tie type if active
+        self.tie: str|None = None
 
         # store articulations if active
-        self.articulations: t.List[str] = []
+        self.articulations: list[str] = []
 
         # set to True if a modification of key signature
         # set to False if an altered tone part of a Key
-        self.accidentalDisplayStatus: t.Union[bool, None] = None
+        self.accidentalDisplayStatus: bool|None = None
 
         # determined during parse() based on if pitch chars are present
         self.isRest: bool = False
 
         # Pitch and duration attributes for m21 conversion
         # they are set via parse() based on other contextual information.
-        self.pitchName: t.Optional[str] = None  # if None, a rest or chord
-        self.quarterLength: float = 0.0
+        self.pitchName: str|None = None  # if None, a rest or chord
+        self.quarterLength: OffsetQL = 0.0
 
     @staticmethod
-    def _splitChordSymbols(strSrc: str) -> t.Tuple[t.List[str], str]:
+    def _splitChordSymbols(strSrc: str) -> tuple[list[str], str]:
         '''
         Splits chord symbols from other string characteristics.
-        Returns a 2-tuple of a list of chord symbols, and clean remaining chars
+        Returns a 2-tuple of a list of chord symbols, and clean remaining chars.
 
         Staticmethod:
 
@@ -1338,8 +1431,8 @@ class ABCNote(ABCToken):
     def getPitchName(
         self,
         strSrc: str,
-        forceKeySignature=None
-    ) -> t.Tuple[t.Optional[str], t.Union[bool, None]]:
+        forceKeySignature: key.KeySignature|None = None
+    ) -> tuple[str|None, bool|None]:
         '''
         Given a note or rest string without a chord symbol,
         return a music21 pitch string or None (if a rest),
@@ -1380,7 +1473,6 @@ class ABCNote(ABCToken):
         >>> an.getPitchName('{c}')
         ('C5', None)
 
-
         Given an active KeySignature object, the pitch name might
         change:
 
@@ -1388,7 +1480,7 @@ class ABCNote(ABCToken):
         >>> an.getPitchName('c')
         ('C#5', False)
 
-        Illegal pitch names raise an ABCHandlerException
+        Illegal pitch names raise an ABCHandlerException:
 
         >>> an.getPitchName('x')
         Traceback (most recent call last):
@@ -1410,6 +1502,7 @@ class ABCNote(ABCToken):
         if name == 'z':
             return (None, None)  # designates a rest
 
+        activeKeySignature: key.KeySignature|None
         if forceKeySignature is not None:
             activeKeySignature = forceKeySignature
         else:  # may be None
@@ -1455,7 +1548,7 @@ class ABCNote(ABCToken):
             raise ABCHandlerException('Carried accidentals not rendered moot.')
         # if there is an explicit accidental, regardless of key, it should
         # be shown: this will work for naturals well
-        accidentalDisplayStatus: t.Union[bool, None]
+        accidentalDisplayStatus: bool|None
         if carriedAccString:
             # An accidental carrying through the measure is supposed to be applied.
             # This will be set iff no explicit accidental is attached to the note.
@@ -1500,9 +1593,9 @@ class ABCNote(ABCToken):
 
     def getQuarterLength(self,
                          strSrc: str,
-                         forceDefaultQuarterLength: t.Optional[float] = None) -> float:
+                         forceDefaultQuarterLength: float|None = None) -> OffsetQL:
         '''
-        Called with parse(), after context processing, to calculate duration
+        Called with parse(), after context processing, to calculate duration.
 
         >>> an = abcFormat.ABCNote()
         >>> an.activeDefaultQuarterLength = 0.5
@@ -1548,7 +1641,7 @@ class ABCNote(ABCToken):
         >>> an.getQuarterLength('A', forceDefaultQuarterLength=1.0)
         1.875
         '''
-        activeDefaultQuarterLength: t.Optional[float]
+        activeDefaultQuarterLength: float|None
         if forceDefaultQuarterLength is not None:
             activeDefaultQuarterLength = forceDefaultQuarterLength
         else:  # may be None
@@ -1558,18 +1651,18 @@ class ABCNote(ABCToken):
             raise ABCTokenException(
                 'cannot calculate quarter length without a default quarter length')
 
-        numStr = []
+        numStrList: list[str] = []
         for c in strSrc:
             if c.isdigit() or c == '/':
-                numStr.append(c)
-        numStr = ''.join(numStr)
+                numStrList.append(c)
+        numStr = ''.join(numStrList)
         numStr = numStr.strip()
 
         # environLocal.printDebug(['numStr', numStr])
 
         # get default
         if numStr == '':
-            ql = activeDefaultQuarterLength
+            ql: OffsetQL = activeDefaultQuarterLength
         # if only, shorthand for /2
         elif numStr == '/':
             ql = activeDefaultQuarterLength * 0.5
@@ -1579,7 +1672,7 @@ class ABCNote(ABCToken):
             ql = activeDefaultQuarterLength * 0.125
         # if a half fraction
         elif numStr.startswith('/'):
-            ql = activeDefaultQuarterLength / int(numStr.split('/')[1])
+            ql = common.opFrac(activeDefaultQuarterLength / int(numStr.split('/')[1]))
         # uncommon usage: 3/ short for 3/2
         elif numStr.endswith('/'):
             n = int(numStr.split('/', maxsplit=1)[0].strip())
@@ -1598,13 +1691,13 @@ class ABCNote(ABCToken):
                 assert dStr is not None
             n = int(nStr.strip())
             d = int(dStr.strip())
-            ql = activeDefaultQuarterLength * n / d
+            ql = common.opFrac(activeDefaultQuarterLength * n / d)
         # not a fraction; a multiplier
         else:
             ql = activeDefaultQuarterLength * int(numStr)
 
         if self.brokenRhythmMarker is not None:
-            symbol, direction = self.brokenRhythmMarker  # pylint: disable=unpacking-non-sequence
+            symbol, direction = self.brokenRhythmMarker
             if symbol == '>':
                 modPair = (1.5, 0.5)
             elif symbol == '<':
@@ -1630,16 +1723,16 @@ class ABCNote(ABCToken):
 
     def parse(
         self,
-        forceDefaultQuarterLength: t.Optional[float] = None,
-        forceKeySignature: t.Optional['music21.key.KeySignature'] = None
+        forceDefaultQuarterLength: float|None = None,
+        forceKeySignature: key.KeySignature|None = None
     ) -> None:
         # environLocal.printDebug(['parse', self.src])
         self.chordSymbols, nonChordSymStr = self._splitChordSymbols(self.src)
-        # get pitch name form remaining string
+        # get pitch name from remaining string
         # rests will have a pitch name of None
 
-        pn: t.Optional[str]
-        accDisp: t.Union[bool, None]
+        pn: str|None
+        accDisp: bool|None
         try:
             pn, accDisp = self.getPitchName(nonChordSymStr,
                                             forceKeySignature=forceKeySignature)
@@ -1671,12 +1764,16 @@ class ABCChord(ABCNote):
     A subclass of ABCNote.
     '''
 
-    def __init__(self, src: str = ''):
+    def __init__(self, src: str = '') -> None:
         super().__init__(src)
         # store a list of component objects
-        self.subTokens: t.List[ABCToken] = []
+        self.subTokens: list[ABCToken] = []
 
-    def parse(self, forceKeySignature=None, forceDefaultQuarterLength=None):
+    def parse(
+        self,
+        forceDefaultQuarterLength: float|None = None,
+        forceKeySignature: key.KeySignature|None = None
+    ) -> None:
         '''
         Handles the following types of chords:
 
@@ -1692,7 +1789,13 @@ class ABCChord(ABCNote):
         self.chordSymbols, nonChordSymStr = self._splitChordSymbols(self.src)
 
         # position of the closing bracket
-        pos = nonChordSymStr.index(']')
+        try:
+            pos = nonChordSymStr.index(']')
+        except ValueError:
+            raise ABCHandlerException(
+                f'Bad chord indicator: {self.src}: no closing bracket found.'
+            )
+
         # Length modifier string behind the chord brackets
         outerLengthModifierStr = nonChordSymStr[pos + 1:]
         # String in the chord brackets
@@ -1705,6 +1808,7 @@ class ABCChord(ABCNote):
         outer_lengthModifier = self.getQuarterLength(outerLengthModifierStr,
                                                      forceDefaultQuarterLength=1.0)
 
+        activeKeySignature: key.KeySignature|None
         if forceKeySignature is not None:
             activeKeySignature = forceKeySignature
         else:  # may be None
@@ -1717,7 +1821,7 @@ class ABCChord(ABCNote):
         # may need to supply key?
         ah.tokenize(tokenStr)
 
-        inner_quarterLength = 0
+        inner_quarterLength: OffsetQL = 0.0
         # tokens contained here are each ABCNote instances
         for token in ah.tokens:
             # environLocal.printDebug(['ABCChord: subTokens', t])
@@ -1747,38 +1851,37 @@ class ABCChord(ABCNote):
 # ------------------------------------------------------------------------------
 class ABCHandler:
     '''
-    An ABCHandler is able to divide elements of a character stream into objects and handle
-    store in a list, and passes global information to components
+    An ABCHandler is able to divide elements of a character stream into objects,
+    store them in a list, and pass global information to components.
 
     Optionally, specify the (major, minor, patch) version of ABC to process--
     e.g., (1.2.0). If not set, default ABC 1.3 parsing is performed.
 
     If lineBreaksDefinePhrases is True then new lines within music elements
     define new phrases.  This is useful for parsing extra information from
-    the Essen Folksong repertory
+    the Essen Folksong repertory.
 
-    New in v6.3 -- lineBreaksDefinePhrases -- does not yet do anything
+    * New in v6.3: lineBreaksDefinePhrases -- does not yet do anything.
     '''
     def __init__(self,
-                 abcVersion: t.Optional[t.Tuple[int, ...]] = None,
-                 lineBreaksDefinePhrases=False):
-        # tokens are ABC objects import n a linear stream
-        self.abcVersion: t.Optional[t.Tuple[int, ...]] = abcVersion
-        self.abcDirectives: t.Dict[str, str] = {}
-        self.tokens: t.List[ABCToken] = []
-        self.activeParens: t.List[str] = []  # e.g. ['Crescendo', 'Slur']
-        self.activeSpanners: t.List['music21.spanner.Spanner'] = []
+                 abcVersion: tuple[int, ...] = defaults.abcVersionDefault,
+                 lineBreaksDefinePhrases: bool = False) -> None:
+        # tokens are ABC objects in a linear stream
+        self.abcVersion: tuple[int, ...] = abcVersion
+        self.abcDirectives: dict[str, str] = {}
+        self.tokens: list[ABCToken] = []
+        self.activeParens: list[str] = []  # e.g. ['Crescendo', 'Slur']
+        self.activeSpanners: list[spanner.Spanner] = []
         self.lineBreaksDefinePhrases: bool = lineBreaksDefinePhrases
         self.pos = -1
         self.skipAhead = 0
-        self.isFirstComment = True
         self.strSrc = ''
         self.srcLen: int = len(self.strSrc)  # just documenting this.
         self.currentCollectStr = ''
 
     @staticmethod
-    def _getLinearContext(source: t.Sequence[_T],
-                          i: int) -> t.Tuple[t.Optional[_T], _T, t.Optional[_T], t.Optional[_T]]:
+    def _getLinearContext(source: Sequence[_T],
+                          i: int) -> tuple[_T|None, _T, _T|None, _T|None]:
         '''
         Find the local context of a string or iterable of objects
         beginning at a particular index.
@@ -1857,7 +1960,7 @@ class ABCHandler:
         return lastIndex + 1
 
     @staticmethod
-    def barlineTokenFilter(token: str) -> t.List[ABCBar]:
+    def barlineTokenFilter(token: str) -> list[ABCBar]:
         '''
         Some single barline tokens are better replaced
         with two tokens. This method, given a token,
@@ -1881,7 +1984,7 @@ class ABCHandler:
         >>> abcFormat.ABCHandler.barlineTokenFilter('hi')
         [<music21.abcFormat.ABCBar 'hi'>]
         '''
-        barTokens: t.List[ABCBar] = []
+        barTokens: list[ABCBar] = []
         if token == '::':
             # create a start and an end
             barTokens.append(ABCBar(':|'))
@@ -1921,57 +2024,57 @@ class ABCHandler:
         'pitch'
         '''
         minVersion = (2, 0, 0)
-        if not self.abcVersion or self.abcVersion < minVersion:
+        if self.abcVersion < minVersion:
             return 'not'
         if 'propagate-accidentals' in self.abcDirectives:
             return self.abcDirectives['propagate-accidentals']
         return 'pitch'  # Default per abc 2.1 standard
 
-    def parseCommentForVersionInformation(self, commentLine: str) -> None:
+    def parseHeaderForVersionInformation(self, inputSearch: str) -> None:
         '''
-        If this is the first comment then searches for a version
-        match and set it as .abcVersion
-
-        If not isFirstComment then does nothing:
+        Search a line of text for a comment abc version number
 
         >>> ah = abcFormat.ABCHandler()
-        >>> ah.abcVersion is None
-        True
-        >>> ah.isFirstComment
-        True
+        >>> ah.abcVersion
+        (1, 3, 0)
 
-        >>> ah.parseCommentForVersionInformation('%abc-2.3.2')
+        >>> ah.parseHeaderForVersionInformation('%abc-2.3.2')
         >>> ah.abcVersion
         (2, 3, 2)
-        >>> ah.isFirstComment
-        False
 
-        Now will do nothing since isFirstComment is False
-
-        >>> ah.parseCommentForVersionInformation('%abc-4.9.7')
-        >>> ah.abcVersion
-        (2, 3, 2)
+        * Changed in v9: abcVersion defaults to (1, 3, 0) as documented.
         '''
-        if not self.isFirstComment:
-            return None
-        self.isFirstComment = False
-        verMats = reAbcVersion.match(commentLine)
+        verMats = reAbcVersion.search(inputSearch)
         if verMats:
-            abcMajor = int(verMats.group(2))
-            abcMinor = int(verMats.group(3))
-            if verMats.group(4):
-                abcPatch = int(verMats.group(4))
-            else:
-                abcPatch = 0
-            verTuple = (abcMajor, abcMinor, abcPatch)
-            self.abcVersion = verTuple
+            self.abcVersion = self.returnAbcVersionFromMatch(verMats)
 
-    def processComment(self):
+    @staticmethod
+    def returnAbcVersionFromMatch(verMats: re.Match) -> tuple[int, int, int]:
         r'''
-        Processes the comment at self.pos in self.strSrc, setting self.skipAhead,
-        possibly self.abcVersion, and self.abcDirectives for the directiveKey.
+        Given a match from a regular expression return the parsed ABC version
 
-        TODO: store the comment in the stream also.
+        >>> import re
+        >>> match = re.match(r'(\d+).(\d+).(\d+)', '2.3.4')
+        >>> ah = abcFormat.ABCHandler()
+        >>> ah.returnAbcVersionFromMatch(match)
+        (2, 3, 4)
+
+        >>> match = re.match(r'(\d+).(\d+).?(\d?)', '1.7')
+        >>> ah.returnAbcVersionFromMatch(match)
+        (1, 7, 0)
+        '''
+        abcMajor = int(verMats.group(1))
+        abcMinor = int(verMats.group(2))
+        if verMats.group(3):
+            abcPatch = int(verMats.group(3))
+        else:
+            abcPatch = 0
+        return (abcMajor, abcMinor, abcPatch)
+
+    def processComment(self) -> None:
+        r'''
+        Processes the comment at self.pos in self.strSrc, setting self.skipAhead
+        and self.abcDirectives for the directiveKey.
 
         >>> from textwrap import dedent
         >>> ah = abcFormat.ABCHandler()
@@ -1986,12 +2089,27 @@ class ABCHandler:
         19
         >>> len(' this is a comment\n')
         19
+
+        Directives get stored in the handler:
+
+        >>> data = '%%abc-hello world'
+        >>> ah = abcFormat.ABCHandler()
+        >>> ah.strSrc = data
+        >>> ah.pos = 0
+        >>> ah.processComment()
+        >>> ah.abcDirectives
+        {'abc-hello': 'world'}
+        >>> ah.abcDirectives['abc-hello']
+        'world'
+
+        * Changed in v9: version is not parsed by this method.
         '''
+        # TODO: store the comment in the stream also.
+
         self.skipAhead = self._getNextLineBreak(
             self.strSrc, self.pos
         ) - (self.pos + 1)
         commentLine = self.strSrc[self.pos:self.pos + self.skipAhead + 1]
-        self.parseCommentForVersionInformation(commentLine)
         directiveMatches = reDirective.match(commentLine)
         if directiveMatches:
             directiveKey = directiveMatches.group(1)
@@ -1999,23 +2117,40 @@ class ABCHandler:
             self.abcDirectives[directiveKey] = directiveValue
         # environLocal.printDebug(['got comment:', repr(self.strSrc[i:j + 1])])
 
+    def _atLineStart(self) -> bool:
+        r'''
+        Return True if only whitespace comes before self.pos on its line.
+
+        >>> ah = abcFormat.ABCHandler()
+        >>> ah.strSrc = 'K:C\n  T:Title'
+        >>> ah.pos = 6
+        >>> ah._atLineStart()
+        True
+        >>> ah.pos = 8
+        >>> ah._atLineStart()
+        False
+        '''
+        lineStart = self.strSrc.rfind('\n', 0, self.pos) + 1
+        return not self.strSrc[lineStart:self.pos].strip()
+
     @staticmethod
     def startsMetadata(c: str,
-                       cNext: t.Optional[str],
-                       cNextNext: t.Optional[str]) -> bool:
+                       cNext: str|None,
+                       cNextNext: str|None,
+                       *,
+                       inHeader: bool = False,
+                       atLineStart: bool = True) -> bool:
         '''
-        Returns True if this context describes the start of a metadata section, like
+        Returns True if this context describes the start of a metadata section
+        (an "information field"), like
 
         A:something
 
-        Metadata: capital letter, with next char as ':' and some following character
+        Metadata: a letter, with next char as ':'
 
         >>> ah = abcFormat.ABCHandler
         >>> ah.startsMetadata('A', ':', 's')
         True
-
-        lowercase w: is a special case for lyric defs
-
         >>> ah.startsMetadata('w', ':', 's')
         True
 
@@ -2024,31 +2159,49 @@ class ABCHandler:
         >>> ah.startsMetadata('A', ' ', 's')
         False
 
-        Pipe after colon indicates not metadata (bar info).
-        For example need to not misinterpret repeat bars as metadata
-        e.g. `dAG FED:|2 dAG FGA|`
-
-        this is incorrect, but we can avoid it by
-        looking for a leading pipe and returning False
+        In the music, a pipe or colon after the colon means that a letter that could be
+        a note is one, before a repeat bar, e.g. `dAG FED:|2 dAG FGA|`
 
         >>> ah.startsMetadata('A', ':', '|')
         False
-
-        >>> ah.startsMetadata('A', ':', None)
+        >>> ah.startsMetadata('A', ':', ':')
         False
-        '''
-        if cNext != ':':
-            return False
-        elif cNextNext is None:
-            return False
-        elif cNextNext == '|':
-            return False
-        elif c == 'w':
-            return True  # special case, w:...
-        elif c.isalpha() and c.isupper():
-            return True
-        return False
 
+        But in a tune's header (`X:` through `K:`) there are no notes:
+
+        >>> ah.startsMetadata('A', ':', ':', inHeader=True)
+        True
+
+        Nor could this letter be one, e.g. `N::1st Setting`
+
+        >>> ah.startsMetadata('N', ':', ':')
+        True
+
+        Metadata should start its line, but capital letters that are not notes
+        are also accepted elsewhere, e.g. `A B|M:9/8`
+
+        >>> ah.startsMetadata('M', ':', '9', atLineStart=False)
+        True
+        >>> ah.startsMetadata('A', ':', 's', atLineStart=False)
+        False
+
+        See https://abcnotation.com/wiki/abc:standard:v2.1#information_fields
+
+        * Changed in v11: added `inHeader` and `atLineStart`; lowercase fields are metadata.
+        '''
+        if cNext != ':' or not (c.isascii() and c.isalpha()):
+            return False
+        beforeText = cNextNext not in ('|', ':', None)
+        if not atLineStart:
+            return c.isupper() and c not in 'ABCDEFG' and beforeText
+        if inHeader:
+            return True
+        if c in 'abcdefgxyz':
+            return False
+        if c in 'ABCDEFGXYZ':
+            # the standard allows only X: here; accept the others if not before a repeat.
+            return beforeText
+        return True
 
     def tokenize(self, strSrc: str) -> None:
         '''
@@ -2094,10 +2247,10 @@ class ABCHandler:
         accidentals = '^=_'
 
         activeChordSymbol = ''  # accumulate, then prepend
-        accidentalized: t.Dict[str, str] = {}
+        accidentalized: dict[str, str] = {}
         accidental: str = ''
         abcPitch: str = ''  # ABC substring defining any pitch within the current token
-        self.isFirstComment = True
+        inHeader = False  # a tune's header runs from X: through K:
 
         while self.pos < self.srcLen - 1:
             self.pos += 1
@@ -2115,14 +2268,27 @@ class ABCHandler:
                 self.processComment()
                 continue
 
-            if self.startsMetadata(c, cNext, cNextNext):
+            if cNext == ':' and self.startsMetadata(
+                c,
+                cNext,
+                cNextNext,
+                inHeader=inHeader,
+                atLineStart=self._atLineStart()
+            ):
                 # collect until end of line; add one to get line break
                 j = self._getNextLineBreak(self.strSrc, self.pos)
                 self.skipAhead = j - (self.pos + 1)
                 self.currentCollectStr = self.strSrc[self.pos:j].strip()
                 # environLocal.printDebug(['got metadata:', repr(self.currentCollectStr)])
                 self.tokens.append(ABCMetadata(self.currentCollectStr))
+                if c == 'X':
+                    inHeader = True
+                elif c == 'K':
+                    inHeader = False
                 continue
+
+            if not c.isspace():
+                inHeader = False  # music has begun, even if K: was missing
 
             # get bars: if not a space and not alphanumeric
             if not c.isspace() and not c.isalnum() and c not in ('~', '('):
@@ -2158,7 +2324,7 @@ class ABCHandler:
                         self.tokens.append(tokenSub)
                     # environLocal.printDebug(['got bars:', repr(self.currentCollectStr)])
                     # if self.currentCollectStr == '::':
-                    #     # create a start and and an end
+                    #     # create a start and an end
                     #     self.tokens.append(ABCBar(':|'))
                     #     self.tokens.append(ABCBar('|:'))
                     # else:
@@ -2196,7 +2362,7 @@ class ABCHandler:
                     j += 1
                 self.currentCollectStr = self.strSrc[self.pos:j]
                 # environLocal.printDebug(
-                #     ['got bidrectional rhythm mod:', repr(self.currentCollectStr)])
+                #     ['got bidirectional rhythm mod:', repr(self.currentCollectStr)])
                 self.tokens.append(ABCBrokenRhythmMarker(self.currentCollectStr))
                 self.skipAhead = j - (self.pos + 1)
                 continue
@@ -2223,7 +2389,7 @@ class ABCHandler:
                             self.skipAhead = j - self.pos  # not + 1
                             break
                     j += 1
-                # not found, continue...
+                # not found, continue
                 continue
 
             # get slurs, ensuring that they're not confused for tuplets
@@ -2319,7 +2485,7 @@ class ABCHandler:
             if c.isalpha() or c in '~^=_':
                 # condition where we start with an alpha that is not an alpha
                 # that comes before a pitch indication
-                # From the 2.2 draft standard, we see the following "decorations"
+                # From the 2.1 standard (4.14), we see the following "decorations"
                 # defined:
                 #     .       staccato mark
                 #     ~       Irish roll
@@ -2384,16 +2550,18 @@ class ABCHandler:
                 # that are not yet supported
                 # some collections here are not yet supported; others may be
                 # the result of errors in encoded files
-                # v is up bow; might be: "^Segno"v which also should be dropped
+                # v is down-bow; might be: "^Segno"v which also should be dropped
                 # H is fermata
                 # . dot may be staccato, but should be attached to pitch
-                if self.currentCollectStr in ('w', 'u', 'v', 'v.', 'h', 'H', 'vk',
-                               'uk', 'U', '~',
-                               '.', '=', 'V', 'v.', 'S', 's',
-                               'i', 'I', 'ui', 'u.', 'Q', 'Hy', 'Hx',
-                               'r', 'm', 'M', 'n', 'N', 'o', 'O', 'P',
-                               'l', 'L', 'R',
-                               'y', 'T', 't', 'x', 'Z'):
+                if self.currentCollectStr in (
+                    'w', 'u', 'v', 'v.', 'h', 'H', 'vk',
+                    'uk', 'U', '~',
+                    '.', '=', 'V', 'v.', 'S', 's',
+                    'i', 'I', 'ui', 'u.', 'Q', 'Hy', 'Hx',
+                    'r', 'm', 'M', 'n', 'N', 'o', 'O', 'P',
+                    'l', 'L', 'R',
+                    'y', 'T', 't', 'x', 'Z',
+                ):
                     pass
                 # these are bad chords, or other problematic notations like
                 # "D.C."x
@@ -2439,7 +2607,7 @@ class ABCHandler:
             # no action: normal continuation of 1 char
             pass
 
-    def tokenProcess(self):
+    def tokenProcess(self) -> None:
         '''
         Process all token objects. First, calls preParse(), then
         does context assignments, then calls parse().
@@ -2459,8 +2627,8 @@ class ABCHandler:
         lastDefaultQL = None
         lastKeySignature = None
         lastTimeSignatureObj = None  # an m21 object
-        lastTupletToken: t.Optional[ABCTuplet] = None  # a token obj; keeps count of usage
-        lastTieToken: t.Optional[ABCTie] = None
+        lastTupletToken: ABCTuplet|None = None  # a token obj; keeps count of usage
+        lastTieToken: ABCTie|None = None
         lastStaccToken = None
         lastUpToken = None
         lastDownToken = None
@@ -2505,28 +2673,36 @@ class ABCHandler:
                 else:
                     environLocal.printDebug(
                         ['broken rhythm marker '
-                         + f'({token.src}) not positioned between two notes or chords'])
+                         f'({token.src}) not positioned between two notes or chords'])
 
             # need to update tuplets with currently active meter
             if isinstance(token, ABCTuplet):
                 token.updateRatio(lastTimeSignatureObj)
                 # set number of notes that will be altered
-                # might need to do this with ql values, or look ahead to nxt
+                # might need to do this with ql values, or look ahead to next
                 # token
                 token.updateNoteCount()
                 lastTupletToken = token
-                self.activeParens.append('Tuplet')
 
             # notes within slur marks need to be added to the spanner
             if isinstance(token, ABCSlurStart):
                 token.fillSlur()
-                self.activeSpanners.append(token.slurObj)
+                slurObj = token.slurObj
+                if t.TYPE_CHECKING:
+                    assert slurObj is not None
+                self.activeSpanners.append(slurObj)
                 self.activeParens.append('Slur')
             elif isinstance(token, ABCParenStop):
-                if self.activeParens:
-                    p = self.activeParens.pop()
-                    if p in ('Slur', 'Crescendo', 'Diminuendo'):
-                        self.activeSpanners.pop()
+                # slurs and hairpins may overlap, so each stop ends the latest of its own kind
+                if token.src == ')':
+                    closes: tuple[str, ...] = ('Slur',)
+                else:
+                    closes = ('Crescendo', 'Diminuendo')
+                for parenIndex in range(len(self.activeParens) - 1, -1, -1):
+                    if self.activeParens[parenIndex] in closes:
+                        del self.activeParens[parenIndex]
+                        del self.activeSpanners[parenIndex]
+                        break
 
             if isinstance(token, ABCTie):
                 # tPrev is usually an ABCNote but may be a GraceStop.
@@ -2556,11 +2732,15 @@ class ABCHandler:
 
             if isinstance(token, ABCCrescStart):
                 token.fillCresc()
+                if t.TYPE_CHECKING:
+                    assert token.crescObj is not None
                 self.activeSpanners.append(token.crescObj)
                 self.activeParens.append('Crescendo')
 
             if isinstance(token, ABCDimStart):
                 token.fillDim()
+                if t.TYPE_CHECKING:
+                    assert token.dimObj is not None
                 self.activeSpanners.append(token.dimObj)
                 self.activeParens.append('Diminuendo')
 
@@ -2575,7 +2755,7 @@ class ABCHandler:
                 if lastDefaultQL is None:
                     raise ABCHandlerException(
                         'no active default note length provided for note processing. '
-                        + f'tPrev: {tPrev}, token: {token}, tNext: {tNext}'
+                        f'tPrev: {tPrev}, token: {token}, tNext: {tNext}'
                     )
                 token.activeDefaultQuarterLength = lastDefaultQL
                 token.activeKeySignature = lastKeySignature
@@ -2621,6 +2801,7 @@ class ABCHandler:
             token.parse()
 
     def process(self, strSrc: str) -> None:
+        self.parseHeaderForVersionInformation(strSrc[:100])
         self.tokens = []
         self.tokenize(strSrc)
         self.tokenProcess()
@@ -2629,17 +2810,16 @@ class ABCHandler:
     # --------------------------------------------------------------------------
     # access tokens
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.tokens)
 
-    def __add__(self, other):
+    def __add__(self, other: ABCHandler) -> ABCHandler:
         '''
         Return a new handler adding the tokens in both
 
         Contrived example appending two separate keys.
 
         Used in polyphonic metadata merge
-
 
         >>> abcStr = 'M:6/8\\nL:1/8\\nK:G\\n'
         >>> ah1 = abcFormat.ABCHandler()
@@ -2660,7 +2840,6 @@ class ABCHandler:
         True
         >>> ah3.tokens[3] == ah2.tokens[0]
         True
-
         '''
         ah = self.__class__()  # will get the same class type
         ah.tokens = self.tokens + other.tokens
@@ -2669,18 +2848,16 @@ class ABCHandler:
     # --------------------------------------------------------------------------
     # utility methods for post-processing
 
-    def definesReferenceNumbers(self):
+    def definesReferenceNumbers(self) -> bool:
         '''
         Return True if this token structure defines more than 1 reference number,
         usually implying multiple pieces encoded in one file.
-
 
         >>> abcStr = 'X:5\\nM:6/8\\nL:1/8\\nK:G\\nB3 A3 | G6 | B3 A3 | G6 ||'
         >>> ah = abcFormat.ABCHandler()
         >>> junk = ah.process(abcStr)
         >>> ah.definesReferenceNumbers()  # only one returns False
         False
-
 
         >>> abcStr = 'X:5\\nM:6/8\\nL:1/8\\nK:G\\nB3 A3 | G6 | B3 A3 | G6 ||\\n'
         >>> abcStr += 'X:6\\nM:6/8\\nL:1/8\\nK:G\\nB3 A3 | G6 | B3 A3 | G6 ||'
@@ -2704,7 +2881,7 @@ class ABCHandler:
                         return True
         return False
 
-    def splitByReferenceNumber(self):
+    def splitByReferenceNumber(self) -> dict[int|None, ABCHandler]:
         # noinspection PyShadowingNames
         r'''
         Split tokens by reference numbers.
@@ -2713,8 +2890,7 @@ class ABCHandler:
         is used to access the music. If no reference numbers are defined,
         the tune is available under the dictionary entry None.
 
-
-        >>> abcStr = 'X:5\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
+        >>> abcStr = 'X:5\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||\n'
         >>> abcStr += 'X:6\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
         >>> ah = abcFormat.ABCHandler()
         >>> junk = ah.process(abcStr)
@@ -2737,18 +2913,21 @@ class ABCHandler:
 
         Header information (except for comments) should be appended to all pieces.
 
-        >>> abcStrWHeader = '%abc-2.1\nO: Irish\n' + abcStr
+        >>> from textwrap import dedent
+        >>> abcEarly = dedent("""X:4
+        ...    M:6/8
+        ...    L:1/8
+        ...    K:F
+        ...    I:abc-version 1.6
+        ...    B=3 B3 | G6 | B3 A3 | G6 ||
+        ...    """)
+        >>> abcStrWHeader = '%abc-2.1\nO: Irish\n' + abcEarly + abcStr
+
         >>> ah = abcFormat.ABCHandler()
         >>> junk = ah.process(abcStrWHeader)
         >>> len(ah)
-        29
+        44
         >>> ahDict = ah.splitByReferenceNumber()
-        >>> 5 in ahDict
-        True
-        >>> 6 in ahDict
-        True
-        >>> 7 in ahDict
-        False
 
         Did we get the origin header in each score?
 
@@ -2756,11 +2935,28 @@ class ABCHandler:
         <music21.abcFormat.ABCMetadata 'O: Irish'>
         >>> ahDict[6].tokens[0]
         <music21.abcFormat.ABCMetadata 'O: Irish'>
+
+        Before parsing all the tokens should have the 2.1 version:
+
+        >>> ahDict[4].abcVersion
+        (2, 1, 0)
+        >>> ahDict[5].abcVersion
+        (2, 1, 0)
+
+        After parsing, the abcVersion should be set for score 4 and
+        revert for score 5.
+
+        >>> for f in ahDict:
+        ...    _ = abcFormat.translate.abcToStreamScore(ahDict[f])
+        >>> ahDict[4].abcVersion
+        (1, 6, 0)
+        >>> ahDict[5].abcVersion
+        (2, 1, 0)
         '''
         if not self.tokens:
             raise ABCHandlerException('must process tokens before calling split')
 
-        ahDict = {}
+        ahDict: dict[int|None, ABCHandler] = {}
 
         # tokens in this list are prepended to all tunes:
         prependToAllList = []
@@ -2772,7 +2968,7 @@ class ABCHandler:
                 if currentABCHandler is not None:
                     currentABCHandler.tokens = activeTokens
                     activeTokens = []
-                currentABCHandler = ABCHandler()
+                currentABCHandler = ABCHandler(abcVersion=self.abcVersion)
                 referenceNumber = int(token.data)
                 ahDict[referenceNumber] = currentABCHandler
 
@@ -2785,18 +2981,17 @@ class ABCHandler:
             currentABCHandler.tokens = activeTokens
 
         if not ahDict:
-            ahDict[None] = ABCHandler()
+            ahDict[None] = ABCHandler(abcVersion=self.abcVersion)
 
         for thisABCHandler in ahDict.values():
             thisABCHandler.tokens = prependToAllList[:] + thisABCHandler.tokens
 
         return ahDict
 
-    def getReferenceNumber(self):
+    def getReferenceNumber(self) -> str|None:
         '''
         If tokens are processed, get the first
         reference number defined.
-
 
         >>> abcStr = 'X:5\\nM:6/8\\nL:1/8\\nK:G\\nB3 A3 | G6 | B3 A3 | G6 ||'
         >>> ah = abcFormat.ABCHandler()
@@ -2812,15 +3007,15 @@ class ABCHandler:
                     return token.data
         return None
 
-    def definesMeasures(self):
+    def definesMeasures(self) -> bool:
         '''
         Returns True if this token structure defines Measures in a normal Measure form.
         Otherwise False
 
-        >>> abcStr = ('M:6/8\\nL:1/8\\nK:G\\nV:1 name="Whistle" ' +
-        ...     'snm="wh"\\nB3 A3 | G6 | B3 A3 | G6 ||\\nV:2 name="violin" ' +
-        ...     'snm="v"\\nBdB AcA | GAG D3 | BdB AcA | GAG D6 ||\\nV:3 name="Bass" ' +
-        ...     'snm="b" clef=bass\\nD3 D3 | D6 | D3 D3 | D6 ||')
+        >>> abcStr = ('M:6/8\\nL:1/8\\nK:G\\nV:1 name="Whistle" '
+        ...           'snm="wh"\\nB3 A3 | G6 | B3 A3 | G6 ||\\nV:2 name="violin" '
+        ...           'snm="v"\\nBdB AcA | GAG D3 | BdB AcA | GAG D6 ||\\nV:3 name="Bass" '
+        ...           'snm="b" clef=bass\\nD3 D3 | D6 | D3 D3 | D6 ||')
         >>> ah = abcFormat.ABCHandler()
         >>> junk = ah.process(abcStr)
         >>> ah.definesMeasures()
@@ -2847,18 +3042,18 @@ class ABCHandler:
                         return True
         return False
 
-    def splitByVoice(self) -> t.List['ABCHandler']:
+    def splitByVoice(self) -> list[ABCHandler]:
         # noinspection PyShadowingNames
         '''
         Given a processed token list, look for voices. If voices exist,
         split into parts: common metadata, then next voice, next voice, etc.
 
-        Each part is returned as a ABCHandler instance.
+        Each part is returned as an ABCHandler instance.
 
-        >>> abcStr = ('M:6/8\\nL:1/8\\nK:G\\nV:1 name="Whistle" ' +
-        ...     'snm="wh"\\nB3 A3 | G6 | B3 A3 | G6 ||\\nV:2 name="violin" ' +
-        ...     'snm="v"\\nBdB AcA | GAG D3 | BdB AcA | GAG D6 ||\\nV:3 name="Bass" ' +
-        ...     'snm="b" clef=bass\\nD3 D3 | D6 | D3 D3 | D6 ||')
+        >>> abcStr = ('M:6/8\\nL:1/8\\nK:G\\nV:1 name="Whistle" '
+        ...           'snm="wh"\\nB3 A3 | G6 | B3 A3 | G6 ||\\nV:2 name="violin" '
+        ...           'snm="v"\\nBdB AcA | GAG D3 | BdB AcA | GAG D6 ||\\nV:3 name="Bass" '
+        ...           'snm="b" clef=bass\\nD3 D3 | D6 | D3 D3 | D6 ||')
         >>> ah = abcFormat.ABCHandler()
         >>> ah.process(abcStr)
         >>> tokenColls = ah.splitByVoice()
@@ -2886,7 +3081,7 @@ class ABCHandler:
          'D3', 'D3', '|', 'D6', '|',
          'D3', 'D3', '|', 'D6', '||']
 
-        Then later the metadata can be merged at the start of each voice...
+        Then later the metadata can be merged at the start of each voice:
 
         >>> mergedTokens = tokenColls[0] + tokenColls[1]
         >>> mergedTokens
@@ -2943,16 +3138,16 @@ class ABCHandler:
 
     @staticmethod
     def _buildMeasureBoundaryIndices(
-        positionList: t.List[int],
+        positionList: list[int],
         lastValidIndex: int
-    ) -> t.List[t.List[int]]:
+    ) -> list[list[int]]:
         '''
         Staticmethod
 
         Given a list of indices of a list marking the position of
         each barline or implied barline, and the last valid index,
         return a list of two-element lists, each indicating
-        the start and positions of a measure.
+        the start and end positions of a measure.
 
         Here's an easy case that makes this method look worthless:
 
@@ -2973,7 +3168,6 @@ class ABCHandler:
         [[0, 9], [10, 16], [16, 23], [23, 29], [29, 36], [36, 42], [42, 49], [49, 56], [56, 61],
          [62, 64], [64, 70], [70, 77], [77, 84], [84, 90], [90, 96],
          [96, 103], [103, 110], [110, 115]]
-
         '''
         # collect start and end pairs of split
         pairs = []
@@ -2994,7 +3188,7 @@ class ABCHandler:
         # environLocal.printDebug(['splitByMeasure(); pairs pre filter', pairs])
         return pairs
 
-    def splitByMeasure(self) -> t.List['ABCHandlerBar']:
+    def splitByMeasure(self) -> list[ABCHandlerBar]:
         '''
         Divide a token list by Measures, also
         defining start and end bars of each Measure.
@@ -3003,7 +3197,7 @@ class ABCHandler:
         as an empty bar. This is often done with leading metadata.
 
         Returns a list of ABCHandlerBar instances.
-        The first usually defines only Metadata
+        The first usually defines only Metadata.
 
         TODO: Test and examples
         '''
@@ -3036,9 +3230,9 @@ class ABCHandler:
                 lbCandidate: ABCBar = tokenAtX
                 # if we get an end repeat, probably already assigned this
                 # in the last measure, so skip
-                # environLocal.printDebug(['reading pairs, got token:', lbCandidate,
-                #    'lbCandidate.barType', lbCandidate.barType,
-                #    'lbCandidate.repeatForm', lbCandidate.repeatForm])
+                # environLocal.printDebug(f'''reading pairs, got token: {lbCandidate}
+                #    {lbCandidate.barType=}
+                #    {lbCandidate.repeatForm=}''')
                 # skip end repeats assigned (improperly) to the left
                 if (lbCandidate.barType == 'repeat'
                         and lbCandidate.repeatForm == 'end'):
@@ -3046,7 +3240,7 @@ class ABCHandler:
                 else:  # assign
                     ah.leftBarToken = lbCandidate
                     # environLocal.printDebug(['splitByMeasure(); assigning left bar token',
-                    #                        lbCandidate])
+                    #                          lbCandidate])
                 # always trim if we have a bar
                 xClip = x + 1
                 # ah.tokens = ah.tokens[1:]  # remove first, as not done above
@@ -3105,7 +3299,7 @@ class ABCHandler:
         #         print('\t', token)
         return abcBarHandlers
 
-    def tokensToBarIndices(self) -> t.List[int]:
+    def tokensToBarIndices(self) -> list[int]:
         '''
         Return a list of indices indicating which tokens in self.tokens are
         bar lines or the last piece of metadata before a note or chord.
@@ -3136,8 +3330,7 @@ class ABCHandler:
     def hasNotes(self) -> bool:
         '''
         If tokens are processed, return True if ABCNote or
-        ABCChord classes are defined
-
+        ABCChord classes are defined.
 
         >>> abcStr = 'M:6/8\\nL:1/8\\nK:G\\n'
         >>> ah1 = abcFormat.ABCHandler()
@@ -3163,7 +3356,7 @@ class ABCHandler:
         else:
             return False
 
-    def getTitle(self) -> t.Optional[str]:
+    def getTitle(self) -> str|None:
         '''
         Get the first title tag. Used for testing.
 
@@ -3186,14 +3379,14 @@ class ABCHandlerBar(ABCHandler):
     # divide elements of a character stream into objects and handle
     # store in a list, and pass global information to components
 
-    def __init__(self):
+    def __init__(self) -> None:
         # tokens are ABC objects in a linear stream
         super().__init__()
 
-        self.leftBarToken: t.Optional[ABCBar] = None
-        self.rightBarToken: t.Optional[ABCBar] = None
+        self.leftBarToken: ABCBar|None = None
+        self.rightBarToken: ABCBar|None = None
 
-    def __add__(self, other):
+    def __add__(self, other: ABCHandler) -> ABCHandlerBar:
         ah = self.__class__()  # will get the same class type
         ah.tokens = self.tokens + other.tokens
         # get defined tokens
@@ -3221,7 +3414,7 @@ class ABCHandlerBar(ABCHandler):
         return ah
 
 
-def mergeLeadingMetaData(barHandlers: t.List[ABCHandlerBar]) -> t.List[ABCHandlerBar]:
+def mergeLeadingMetaData(barHandlers: list[ABCHandlerBar]) -> list[ABCHandlerBar]:
     '''
     Given a list of ABCHandlerBar objects, return a list of ABCHandlerBar
     objects where leading metadata is merged, if possible,
@@ -3270,25 +3463,23 @@ class ABCFile(prebase.ProtoM21Object):
     ABC File or String access
 
     The abcVersion attribution optionally specifies the (major, minor, patch)
-    version of ABC to process-- e.g., (1.2.0).
+    version of ABC to process-- e.g., (2, 1, 0).
+
     If not set, default ABC 1.3 parsing is performed.
     '''
-    def __init__(self, abcVersion=None):
-        self.abcVersion = abcVersion
-        self.file = None
-        self.filename = None
+    def __init__(self, abcVersion: tuple[int, int, int] = defaults.abcVersionDefault) -> None:
+        self.abcVersion: tuple[int, int, int] = abcVersion
+        self.file: t.IO|None = None
+        self.filename: str|pathlib.Path = ''
 
-    def open(self, filename):
+    def open(self, filename: str|pathlib.Path) -> None:
         '''
         Open a file for reading
         '''
-        # try:
-        self.file = io.open(filename, encoding='utf-8')  # pylint: disable=consider-using-with
-        # except
-        # self.file = io.open(filename, encoding='latin-1')
+        self.file = open(filename, encoding='utf-8')  # pylint: disable=consider-using-with
         self.filename = filename
 
-    def openFileLike(self, fileLike):
+    def openFileLike(self, fileLike: t.IO) -> None:
         '''
         Assign a file-like object, such as those provided by
         StringIO, as an open file object.
@@ -3298,20 +3489,48 @@ class ABCFile(prebase.ProtoM21Object):
         '''
         self.file = fileLike  # already 'open'
 
-    def _reprInternal(self):
+    def _reprInternal(self) -> str:
+        '''
+        Return the filename if one is set, otherwise a placeholder for an
+        open file-like object, otherwise the empty string.
+
+        >>> abcFile = abcFormat.ABCFile()
+        >>> abcFile
+        <music21.abcFormat.ABCFile>
+
+        >>> abcFile.filename = 'tune.abc'
+        >>> abcFile
+        <music21.abcFormat.ABCFile tune.abc>
+
+        A file-like object with no filename shows a generic placeholder:
+
+        >>> from io import StringIO
+        >>> abcFile2 = abcFormat.ABCFile()
+        >>> abcFile2.openFileLike(StringIO('X:1'))
+        >>> abcFile2
+        <music21.abcFormat.ABCFile <filelike-object>>
+        '''
+        if self.filename:
+            return str(self.filename)
+        if self.file is not None:
+            return '<filelike-object>'
         return ''
 
-    def close(self):
-        self.file.close()
+    def close(self) -> None:
+        if self.file is not None:
+            self.file.close()
 
-    def read(self, number=None):
+    def read(self, number: int|None = None) -> ABCHandler:
         '''
         Read a file. Note that this calls readstr,
         which processes all tokens.
 
         If `number` is given, a work number will be extracted if possible.
         '''
-        return self.readstr(self.file.read(), number)
+        file = self.file
+        if file is None:
+            raise ABCFileException('cannot read; no file or file-like object is open')
+        return self.readstr(file.read(), number)
 
     @staticmethod
     def extractReferenceNumber(strSrc: str, number: int) -> str:
@@ -3345,11 +3564,10 @@ class ABCFile(prebase.ProtoM21Object):
         music21.abcFormat.ABCFileException: cannot find requested
             reference number in source file: 99
 
-
         If the same number is defined twice in one file (should not be) only
         the first data is returned.
 
-        Changed in v6.2: now a static method.
+        * Changed in v6.2: now a static method.
         '''
         collect = []
         gather = False
@@ -3381,16 +3599,20 @@ class ABCFile(prebase.ProtoM21Object):
         referenceNumbers = '\n'.join(collect)
         return referenceNumbers
 
-    def readstr(self, strSrc: str, number: t.Optional[int] = None) -> ABCHandler:
+    def readstr(self, strSrc: str, number: int|None = None) -> ABCHandler:
         '''
         Read a string and process all Tokens.
-        Returns a ABCHandler instance.
+        Returns an ABCHandler instance.
         '''
+        strSrc = strSrc.removeprefix('\ufeff')  # byte-order mark
         if number is not None:
             # will raise exception if number cannot be found
             strSrc = self.extractReferenceNumber(strSrc, number)
 
         handler = ABCHandler(abcVersion=self.abcVersion)
+        if self.abcVersion == defaults.abcVersionDefault:
+            handler.parseHeaderForVersionInformation(strSrc[:100])
+
         # return the handler instance
         handler.process(strSrc)
         return handler
@@ -3398,10 +3620,11 @@ class ABCFile(prebase.ProtoM21Object):
 
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
+    def testCopyAndDeepcopy(self):
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def testTokenization(self):
-        from music21.abcFormat import testFiles
-
         for (tf, countTokens, noteTokens, chordTokens) in [
             (testFiles.fyrareprisarn, 241, 152, 0),
             (testFiles.mysteryReel, 192, 153, 0),
@@ -3453,8 +3676,6 @@ class Test(unittest.TestCase):
         self.assertEqual(rePitchName.findall(src)[0], 'A')
 
     def testTokenProcessMetadata(self):
-        from music21.abcFormat import testFiles
-
         # noinspection SpellCheckingInspection
         for (tf, titleEncoded, meterEncoded, keyEncoded) in [
             (testFiles.fyrareprisarn, 'Fyrareprisarn', '3/4', 'F'),
@@ -3479,8 +3700,6 @@ class Test(unittest.TestCase):
                         self.assertEqual(token.data, keyEncoded)
 
     def testTokenProcess(self):
-        from music21.abcFormat import testFiles
-
         for tf in [
             testFiles.fyrareprisarn,
             testFiles.mysteryReel,
@@ -3516,30 +3735,26 @@ class Test(unittest.TestCase):
 
     def testSplitByMeasure(self):
 
-        from music21.abcFormat import testFiles
-
         ah = ABCHandler()
         ah.process(testFiles.hectorTheHero)
         ahm = ah.splitByMeasure()
 
-        for i, l, r in [(0, None, None),  # metadata
-                        (2, '|:', '|'),
-                        (3, '|', '|'),
-                        (-2, '[1', ':|'),
-                        (-1, '[2', '|'),
-                        ]:
-            # print('expecting', i, l, r, ahm[i].tokens)
-            # print('have', ahm[i].leftBarToken, ahm[i].rightBarToken)
-            # print()
-            if l is None:
+        for i, left, right in [
+            (0, None, None),  # metadata
+            (2, '|:', '|'),
+            (3, '|', '|'),
+            (-2, '[1', ':|'),
+            (-1, '[2', '|'),
+        ]:
+            if left is None:
                 self.assertEqual(ahm[i].leftBarToken, None)
             else:
-                self.assertEqual(ahm[i].leftBarToken.src, l)
+                self.assertEqual(ahm[i].leftBarToken.src, left)
 
-            if r is None:
+            if right is None:
                 self.assertEqual(ahm[i].rightBarToken, None)
             else:
-                self.assertEqual(ahm[i].rightBarToken.src, r)
+                self.assertEqual(ahm[i].rightBarToken.src, right)
 
         # for ahSub in ah.splitByMeasure():
         #     environLocal.printDebug(['split by measure:', ahSub.tokens])
@@ -3550,43 +3765,41 @@ class Test(unittest.TestCase):
         ah.process(testFiles.theBeggerBoy)
         ahm = ah.splitByMeasure()
 
-        for i, l, r in [(0, None, None),  # metadata
-                        (1, None, '|'),
-                        (-1, '||', None),  # trailing lyric metadata
-                        ]:
-            # print(i, l, r, ahm[i].tokens)
-            if l is None:
+        for i, left, right in [
+            (0, None, None),  # metadata
+            (1, None, '|'),
+            (-1, '||', None),  # trailing lyric metadata
+        ]:
+            if left is None:
                 self.assertEqual(ahm[i].leftBarToken, None)
             else:
-                self.assertEqual(ahm[i].leftBarToken.src, l)
+                self.assertEqual(ahm[i].leftBarToken.src, left)
 
-            if r is None:
+            if right is None:
                 self.assertEqual(ahm[i].rightBarToken, None)
             else:
-                self.assertEqual(ahm[i].rightBarToken.src, r)
+                self.assertEqual(ahm[i].rightBarToken.src, right)
 
         # test a simple string with no bars
         ah = ABCHandler()
         ah.process('M:6/8\nL:1/8\nK:G\nc1D2')
         ahm = ah.splitByMeasure()
 
-        for i, l, r in [(0, None, None),  # metadata
-                        (-1, None, None),  # note data, but no bars
-                        ]:
-            # print(i, l, r, ahm[i].tokens)
-            if l is None:
+        for i, left, right in [
+            (0, None, None),  # metadata
+            (-1, None, None),  # note data, but no bars
+        ]:
+            if left is None:
                 self.assertEqual(ahm[i].leftBarToken, None)
             else:
-                self.assertEqual(ahm[i].leftBarToken.src, l)
+                self.assertEqual(ahm[i].leftBarToken.src, left)
 
-            if r is None:
+            if right is None:
                 self.assertEqual(ahm[i].rightBarToken, None)
             else:
-                self.assertEqual(ahm[i].rightBarToken.src, r)
+                self.assertEqual(ahm[i].rightBarToken.src, right)
 
     def testMergeLeadingMetaData(self):
-        from music21.abcFormat import testFiles
-
         # a case of leading and trailing metadata
         ah = ABCHandler()
         ah.process(testFiles.theBeggerBoy)
@@ -3636,8 +3849,6 @@ class Test(unittest.TestCase):
         self.assertTrue(mergedHandlers[0].hasNotes())
 
     def testSplitByReferenceNumber(self):
-        from music21.abcFormat import testFiles
-
         # a case of leading and trailing metadata
         ah = ABCHandler()
         ah.process(testFiles.theBeggerBoy)
@@ -3704,19 +3915,49 @@ class Test(unittest.TestCase):
         self.assertEqual(len(ah), 101)
 
     def testSlurs(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.slurTest)
         self.assertEqual(len(ah), 70)  # number of tokens
 
+    def testSlurAroundTuplet(self):
+        '''
+        https://github.com/cuthbertLab/music21/issues/1798
+
+        AI-assisted (Claude).
+        '''
+        def spannerNames(abcBody):
+            ah = ABCHandler()
+            ah.process('X:1\nM:4/4\nL:1/8\nK:C\n' + abcBody + '\n')
+            out = []
+            for token in ah.tokens:
+                if isinstance(token, ABCNote):
+                    names = [type(sp).__name__ for sp in token.applicableSpanners]
+                    out.append((token.src.strip(), names))
+            return out
+
+        # a tuplet has no closing parenthesis, so ')' ends the slur
+        self.assertEqual(spannerNames('(a(3bcd e) f|'), [
+            ('a', ['Slur']), ('b', ['Slur']), ('c', ['Slur']), ('d', ['Slur']),
+            ('e', ['Slur']), ('f', []),
+        ])
+        self.assertEqual(spannerNames('!crescendo(! (3abc d !crescendo)! e|'), [
+            ('a', ['Crescendo']), ('b', ['Crescendo']), ('c', ['Crescendo']),
+            ('d', ['Crescendo']), ('e', []),
+        ])
+        # a slur and a crescendo can overlap without nesting
+        self.assertEqual(spannerNames('(a !crescendo(! b) c !crescendo)! d|'), [
+            ('a', ['Slur']), ('b', ['Slur', 'Crescendo']), ('c', ['Crescendo']), ('d', []),
+        ])
+        self.assertEqual(spannerNames('!diminuendo(! a (b !diminuendo)! c) d|'), [
+            ('a', ['Diminuendo']), ('b', ['Diminuendo', 'Slur']), ('c', ['Slur']), ('d', []),
+        ])
+
     def testTies(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.tieTest)
         self.assertEqual(len(ah), 73)  # number of tokens
 
     def testCresc(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.crescTest)
         self.assertEqual(len(ah), 75)
@@ -3728,7 +3969,6 @@ class Test(unittest.TestCase):
         self.assertEqual(i, 1)
 
     def testDim(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.dimTest)
         self.assertEqual(len(ah), 75)
@@ -3740,13 +3980,11 @@ class Test(unittest.TestCase):
         self.assertEqual(i, 1)
 
     def testStaccato(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.staccTest)
         self.assertEqual(len(ah), 80)
 
     def testBow(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.bowTest)
         self.assertEqual(len(ah), 83)
@@ -3762,9 +4000,7 @@ class Test(unittest.TestCase):
         self.assertEqual(downBows, 1)
 
     def testAcc(self):
-        from music21.abcFormat import testFiles
-        from music21 import abcFormat
-        ah = abcFormat.ABCHandler()
+        ah = ABCHandler()
         ah.process(testFiles.accTest)
         # noinspection SpellCheckingInspection
         tokensCorrect = '''<music21.abcFormat.ABCMetadata 'X: 979'>
@@ -3863,24 +4099,116 @@ class Test(unittest.TestCase):
         j = 0
         k = 0
         for token in tokens:
-            if isinstance(token, abcFormat.ABCAccent):
+            if isinstance(token, ABCAccent):
                 i += 1
-            elif isinstance(token, abcFormat.ABCStraccent):
+            elif isinstance(token, ABCStraccent):
                 j += 1
-            elif isinstance(token, abcFormat.ABCTenuto):
+            elif isinstance(token, ABCTenuto):
                 k += 1
         self.assertEqual(i, 2)
         self.assertEqual(j, 2)
         self.assertEqual(k, 2)
 
     def testGrace(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.graceTest)
         self.assertEqual(len(ah), 85)
 
+    def testDoubleRepeatAfterNote(self):
+        # https://github.com/cuthbertLab/music21/issues/202
+        # 'A::' must not be read as a metadata field like 'A:...'
+        for src in ('E F G A::B c', 'E F G A :: B c'):
+            ah = ABCHandler()
+            ah.tokenize(src)
+            self.assertEqual(
+                [t.src for t in ah.tokens],
+                ['E', 'F', 'G', 'A', ':|', '|:', 'B', 'c'],
+                src,
+            )
+
+    def testNoteLettersAreFieldsOnlyInHeader(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nC::anon.\nK:C\nC D\nC::E\nX:2\nC:|anon.|\nK:C\nA:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'C::anon.', 'K:C', 'C', 'D', 'C', ':|', '|:', 'E',
+             'X:2', 'C:|anon.|', 'K:C', 'A', ':|'],
+        )
+
+    def testLowercaseFields(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nK:C\nr:a remark\nC D\nw:|la la\nc:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'K:C', 'r:a remark', 'C', 'D', 'w:|la la', 'c', ':|'],
+        )
+
+    def testHeaderEndsAtMusicWithoutKey(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nC::anon.\nL:1/8\nE F\nA:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'C::anon.', 'L:1/8', 'E', 'F', 'A', ':|'],
+        )
+
+    def testMisplacedHeaderFieldsAreNotMusic(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nK:C\nC D\nZ:abc me\nC:anon.\nE F\nz:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'K:C', 'C', 'D', 'Z:abc me', 'C:anon.', 'E', 'F', 'z', ':|'],
+        )
+
+    def testByteOrderMark(self):
+        tunes = '\ufeffX:1\nL:1/4\nK:C\nA B\n\nX:2\nL:1/4\nK:C\nC'
+        ah = ABCFile().readstr(tunes)
+        self.assertEqual(ah.tokens[0].src, 'X:1')
+        self.assertEqual(len(ah.splitByReferenceNumber()), 2)
+        firstTune = ABCFile().readstr(tunes, number=1)
+        self.assertEqual([t.src for t in firstTune.tokens], ['X:1', 'L:1/4', 'K:C', 'A', 'B'])
+
+    def testNoteBeforeColonIsNotMetadata(self):
+        '''
+        A note or decoration before a colon in the music does not begin a metadata field.
+
+        AI-assisted (Claude).
+        '''
+        def sources(abcStr):
+            ah = ABCHandler()
+            ah.tokenize(abcStr)
+            return [token.src for token in ah.tokens]
+
+        self.assertEqual(sources('F G A:\nB c'), ['F', 'G', 'A', ':', 'B', 'c'])
+        self.assertEqual(sources('F G A: |\nB c'), ['F', 'G', 'A', ':', '|', 'B', 'c'])
+        self.assertEqual(sources('A::B c'), ['A', ':|', '|:', 'B', 'c'])
+        # indented fields are still metadata
+        self.assertEqual(sources('X:1\n  A:Someplace\n\tw:la la\nA B'),
+                         ['X:1', 'A:Someplace', 'w:la la', 'A', 'B'])
+        # M: is still metadata after a barline, as in testFiles.testPrimitive
+        self.assertEqual(sources('A B|M:9/8\nA B'), ['A', 'B', '|', 'M:9/8', 'A', 'B'])
+
+    def testFieldTextStartingWithColon(self):
+        '''
+        A field whose text begins with a colon is metadata, as in the N::1st Setting
+        of oneills1850/1781-1800.abc; a note before a double repeat is not.
+
+        AI-assisted (Claude).
+        '''
+        def sources(abcStr):
+            ah = ABCHandler()
+            ah.tokenize(abcStr)
+            return [token.src for token in ah.tokens]
+
+        self.assertEqual(sources('X:1\nN::1st Setting\nK:C\nA B'),
+                         ['X:1', 'N::1st Setting', 'K:C', 'A', 'B'])
+        self.assertEqual(sources('A B\nw::la la\nA B'),
+                         ['A', 'B', 'w::la la', 'A', 'B'])
+        # a line of music can begin with a note and a double repeat
+        self.assertEqual(sources('E F\nA::B c'), ['E', 'F', 'A', ':|', '|:', 'B', 'c'])
+        # H (fermata) before a double repeat, as in ryansMammoth/EyesRight.abc
+        self.assertEqual(sources('E F H::B c'), ['E', 'F', ':|', '|:', 'B', 'c'])
+
     def testGuineaPig(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.guineapigTest)
         self.assertEqual(len(ah), 105)

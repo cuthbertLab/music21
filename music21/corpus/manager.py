@@ -1,13 +1,12 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         corpus/manager.py
 # Purpose:      Manage multiple corpora
 #
 # Authors:      Christopher Ariza
-#               Josiah Wolf Oberholtzer
+#               Joséphine Wolf Oberholtzer
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009, 2013, 2015-17 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009, 2013, 2015-17, 2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -17,27 +16,36 @@ interface to searching corpora.
 New in v3 -- previously most were static methods on corpus.corpora.Corpus, but that
 seemed inappropriate since these work across corpora.
 '''
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
 import pathlib
 import os
+import typing as t
 
 from music21 import common
 from music21 import converter
+from music21.exceptions21 import CorpusException
 from music21 import environment
 from music21 import metadata
 
 from music21.corpus import corpora
-from music21.exceptions21 import CorpusException
 
-_metadataBundles = {
+
+if t.TYPE_CHECKING:
+    from music21.metadata import bundles
+    from music21 import stream
+
+
+_metadataBundles: dict[str, bundles.MetadataBundle|None] = {
     'core': None,
     'local': None,
-    # 'virtual': None,
 }
 
 # -----------------------------------------------------------------------------
 
 
-def fromName(name):
+def fromName(name: str|None) -> corpora.Corpus:
     '''
     Instantiate a specific corpus based on `name`:
 
@@ -50,27 +58,33 @@ def fromName(name):
     >>> corpus.manager.fromName(None)
     <music21.corpus.corpora.LocalCorpus: 'local'>
 
-
     Note that this corpus probably does not exist on disk, but it's ready to have
     paths added to it and to be stored on disk.
 
     >>> corpus.manager.fromName('testDummy')
     <music21.corpus.corpora.LocalCorpus: 'testDummy'>
     '''
-    # >>> corpus.manager.fromName('virtual')
-    # <music21.corpus.corpora.VirtualCorpus>
-
     if name == 'core':
         return corpora.CoreCorpus()
-    # elif name == 'virtual':
-    #     return corpora.VirtualCorpus()
     elif name == 'local':
         return corpora.LocalCorpus()
     else:
         return corpora.LocalCorpus(name=name)
 
 
-def iterateCorpora(returnObjects=True):
+# TODO(v12): separate into iterateCorporaNames and iterateCorpora
+#    so there is a standard return type for each.
+@t.overload
+def iterateCorpora(returnObjects: t.Literal[True] = True) -> Iterator[corpora.Corpus]:
+    ...
+
+
+@t.overload
+def iterateCorpora(returnObjects: t.Literal[False]) -> Iterator[str]:
+    ...
+
+
+def iterateCorpora(returnObjects: bool = True) -> Iterator[corpora.Corpus|str]:
     '''
     a generator that iterates over the corpora (either as objects or as names)
     for use in pan corpus searching.
@@ -85,8 +99,8 @@ def iterateCorpora(returnObjects=True):
     <music21.corpus.corpora.CoreCorpus>
     <music21.corpus.corpora.LocalCorpus: 'local'>
 
-    We can also get names instead... Note that the name of the main local corpus is 'local' not
-    None
+    We can also get names instead.
+    (Note that the name of the main local corpus is `"local"` not `None`)
 
     >>> for i, corpusName in enumerate(corpus.manager.iterateCorpora(returnObjects=False)):
     ...     print(corpusName)
@@ -95,27 +109,33 @@ def iterateCorpora(returnObjects=True):
     core
     local
 
-    New in v.3
+    * New in v3.
+    * Changed in v11: includes local corpora that have not been saved.
     '''
+    localNames = listLocalCorporaNames()
+    for name, paths in corpora.LocalCorpus._temporaryLocalPaths.items():
+        if paths and name != 'local' and name not in localNames:
+            localNames.append(name)
+
     if returnObjects is True:
         yield corpora.CoreCorpus()
-        # yield corpora.VirtualCorpus()
-        for cn in listLocalCorporaNames():
+        for cn in localNames:
             yield corpora.LocalCorpus(cn)
     else:
         yield corpora.CoreCorpus().name
-        # yield corpora.VirtualCorpus().name
-        for cn in listLocalCorporaNames():
+        for cn in localNames:
             if cn is None:
                 yield 'local'
             else:
                 yield cn
 
 
-def getWork(workName,
-            movementNumber=None,
-            fileExtensions=None,
-            ):
+def getWork(
+    workName: str|pathlib.Path,
+    movementNumber: int|None = None,
+    *,
+    fileExtensions: Iterable[str] = (),
+) -> pathlib.Path|list[pathlib.Path]:
     '''
     this parse function is called from `corpus.parse()` and does nothing differently from it.
 
@@ -125,11 +145,8 @@ def getWork(workName,
     workNameJoined = str(workName)
     mxlWorkName = workNameJoined
 
-    if workName in (None, ''):
-        raise CorpusException(
-            'a work name must be provided as an argument')
-    if not common.isListLike(fileExtensions):
-        fileExtensions = [fileExtensions]
+    if not workName:
+        raise CorpusException('a work name must be provided as an argument')
 
     if workNameJoined.endswith('.xml') or workNameJoined.endswith('.musicxml'):
         # might be compressed MXL file
@@ -138,9 +155,13 @@ def getWork(workName,
 
     filePaths = None
     for corpusObject in iterateCorpora():
-        workList = corpusObject.getWorkList(workName, movementNumber, fileExtensions)
+        workList = corpusObject.getWorkList(workName,
+                                            movementNumber,
+                                            fileExtensions=fileExtensions)
         if not workList and addXMLWarning:
-            workList = corpusObject.getWorkList(mxlWorkName, movementNumber, fileExtensions)
+            workList = corpusObject.getWorkList(mxlWorkName,
+                                                movementNumber,
+                                                fileExtensions=fileExtensions)
             if not workList:
                 continue
         if workList:
@@ -150,7 +171,7 @@ def getWork(workName,
     if filePaths is None:
         warningMessage = 'Could not find a'
         if addXMLWarning:
-            warningMessage += 'n xml or mxl'
+            warningMessage += 'n xml, musicxml, or mxl'
         warningMessage += f' work that met this criterion: {workName};'
         warningMessage += ' if you are searching for a file on disk, '
         warningMessage += 'use "converter" instead of "corpus".'
@@ -164,19 +185,24 @@ def getWork(workName,
 
 # pylint: disable=redefined-builtin
 # noinspection PyShadowingBuiltins
-def parse(workName,
-            movementNumber=None,
-            number=None,
-            fileExtensions=None,
-            forceSource=False,
-            format=None
-          ):
-    filePath = getWork(workName=workName,
-                        movementNumber=movementNumber,
-                        fileExtensions=fileExtensions,
-                       )
-    if isinstance(filePath, list):
-        filePath = filePath[0]
+def parse(
+    workName: str|pathlib.Path,
+    *,
+    movementNumber: int|None = None,
+    number: int|None = None,
+    fileExtensions: Iterable[str] = (),
+    forceSource: bool = False,
+    format: str|None = None,
+) -> stream.Score|stream.Part|stream.Opus:
+    filePaths = getWork(
+        workName=workName,
+        movementNumber=movementNumber,
+        fileExtensions=fileExtensions,
+    )
+    if isinstance(filePaths, list):
+        filePath = filePaths[0]
+    else:
+        filePath = filePaths
 
     streamObject = converter.parse(
         filePath,
@@ -184,13 +210,13 @@ def parse(workName,
         number=number,
         format=format
     )
-    _addCorpusFilepathToStreamObject(streamObject, filePath)
+    _addCorpusFilePathToStreamObject(streamObject, filePath)
     return streamObject
 
 
-def _addCorpusFilepathToStreamObject(streamObj, filePath):
+def _addCorpusFilePathToStreamObject(streamObj, filePath):
     '''
-    Adds an entry 'corpusFilepath' to the Stream object.
+    Adds an entry 'corpusFilePpath' to the Stream object.
 
     TODO: this should work for non-core-corpora
     TODO: this should be in the metadata object
@@ -209,12 +235,22 @@ def _addCorpusFilepathToStreamObject(streamObj, filePath):
         # corpus fix for windows
         dirsEtc = fp2.split(os.sep)
         fp3 = '/'.join(dirsEtc)
-        streamObj.corpusFilepath = fp3
+        streamObj.metadata.corpusFilePath = fp3
     else:
-        streamObj.corpusFilepath = filePath
+        streamObj.metadata.corpusFilePath = filePath
+
+    if isinstance(streamObj.id, int):
+        streamObj.id = streamObj.metadata.corpusFilePath
 
 
-def search(query=None, field=None, corpusNames=None, fileExtensions=None, **kwargs):
+def search(
+    query: str|None = None,
+    field: str|None = None,
+    *,
+    corpusNames=None,
+    fileExtensions: Iterable[str]|str = (),
+    **keywords
+):
     '''
     Search all stored metadata bundles and return a list of file paths.
 
@@ -225,8 +261,8 @@ def search(query=None, field=None, corpusNames=None, fileExtensions=None, **kwar
     >>> corpus.search('china', corpusNames=('core',))  #_DOCS_HIDE
     <music21.metadata.bundles.MetadataBundle {1235 entries}>
 
-    >>> #_DOCS_SHOW corpus.search('china', fileExtensions='.mid')
-    >>> corpus.search('china', fileExtensions='.mid', corpusNames=('core',))  #_DOCS_HIDE
+    >>> #_DOCS_SHOW corpus.search('china', fileExtensions=('.mid',))
+    >>> corpus.search('china', fileExtensions=('.mid',), corpusNames=('core',))  #_DOCS_HIDE
     <music21.metadata.bundles.MetadataBundle {0 entries}>
 
     >>> #_DOCS_SHOW corpus.search('bach', field='composer')
@@ -248,7 +284,6 @@ def search(query=None, field=None, corpusNames=None, fileExtensions=None, **kwar
     >>> corpus.search(sourcePath='bach', numberOfParts=4, corpusNames=('core',))  #_DOCS_HIDE
     <music21.metadata.bundles.MetadataBundle {368 entries}>
 
-
     This function is implemented in `corpus.manager` as a method there but also directly
     available in the corpus module for ease of use.
 
@@ -261,13 +296,19 @@ def search(query=None, field=None, corpusNames=None, fileExtensions=None, **kwar
     ...     )
     <music21.metadata.bundles.MetadataBundle {564 entries}>
 
+    >>> corpus.manager.search(
+    ...     'bach',
+    ...     corpusNames=('core',),
+    ...     fileExtensions=('xml',),
+    ...     )
+    <music21.metadata.bundles.MetadataBundle {412 entries}>
+
     If ``corpusNames`` is None, all corpora known to music21 will be searched.
 
     See usersGuide (chapter 11) for more information on searching
-
     '''
-#     >>> corpus.search('coltrane', corpusNames=('virtual',))
-#     <music21.metadata.bundles.MetadataBundle {1 entry}>
+    if isinstance(fileExtensions, str):
+        fileExtensions = (fileExtensions,)
 
     readAllMetadataBundlesFromDisk()
     allSearchResults = metadata.bundles.MetadataBundle()
@@ -278,13 +319,17 @@ def search(query=None, field=None, corpusNames=None, fileExtensions=None, **kwar
     for corpusName in corpusNames:
         c = fromName(corpusName)
         searchResults = c.metadataBundle.search(
-            query, field, fileExtensions=fileExtensions, **kwargs)
+            query,
+            field,
+            fileExtensions=fileExtensions,
+            **keywords,
+        )
         allSearchResults = allSearchResults.union(searchResults)
 
     return allSearchResults
 
 
-def getMetadataBundleByCorpus(corpusObject):
+def getMetadataBundleByCorpus(corpusObject: corpora.Corpus) -> bundles.MetadataBundle:
     '''
     Return the metadata bundle for a single Corpus object
 
@@ -300,24 +345,27 @@ def getMetadataBundleByCorpus(corpusObject):
     >>> mdb1 is cc.metadataBundle
     True
 
-    Non-existent corpus...
+    Non-existent corpus:
 
     >>> lc = corpus.corpora.LocalCorpus('junk')
     >>> mdb1 = corpus.manager.getMetadataBundleByCorpus(lc)
     >>> mdb1
     <music21.metadata.bundles.MetadataBundle 'junk': {0 entries}>
-
     '''
     cacheMetadataBundleFromDisk(corpusObject)
     corpusName = corpusObject.name
     if corpusName in _metadataBundles:
-        return _metadataBundles[corpusName]
+        mdb = _metadataBundles[corpusName]
+        if t.TYPE_CHECKING:
+            assert mdb is not None  # cacheMetadataBundleFromDisk makes None impossible
+        return mdb
     else:  # pragma: no cover
-        raise CorpusException('No metadata bundle found for corpus {0} with name {1}'.format(
-            corpusObject, corpusName))
+        raise CorpusException(
+            f'No metadata bundle found for corpus {corpusObject} '
+            f'with name {corpusName}'
+        )
 
-
-def cacheMetadataBundleFromDisk(corpusObject):
+def cacheMetadataBundleFromDisk(corpusObject: corpora.Corpus) -> None:
     r'''
     Update a corpus' metadata bundle from its stored JSON file on disk.
     '''
@@ -327,10 +375,7 @@ def cacheMetadataBundleFromDisk(corpusObject):
         metadataBundle = metadata.bundles.MetadataBundle(corpusName)
         metadataBundle.read()
         metadataBundle.validate()
-        # _metadataBundles needs TypedDict.
-        # noinspection PyTypeChecker
         _metadataBundles[corpusName] = metadataBundle
-
 
 def readAllMetadataBundlesFromDisk():
     '''

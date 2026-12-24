@@ -1,10 +1,14 @@
+from __future__ import annotations
+
 import fractions
+import typing as t
 import unittest
 import xml.etree.ElementTree as ET
 
 from music21 import articulations
 from music21 import bar
 from music21 import chord
+from music21 import clef
 from music21 import common
 from music21 import defaults
 from music21 import duration
@@ -14,12 +18,14 @@ from music21 import harmony
 from music21 import instrument
 from music21 import key
 from music21 import layout
+from music21 import metadata
 from music21 import meter
 from music21 import note
 from music21 import pitch
 from music21 import repeat
 from music21 import spanner
 from music21 import stream
+from music21 import style
 from music21 import tempo
 from music21 import text
 
@@ -29,11 +35,6 @@ from music21.musicxml.xmlToM21 import (
 )
 
 class Test(unittest.TestCase):
-    def testParseSimple(self):
-        MI = MusicXMLImporter()
-        MI.xmlText = r'''<score-timewise />'''
-        self.assertRaises(MusicXMLImportException, MI.parseXMLText)
-
     def EL(self, elText):
         return ET.fromstring(elText)
 
@@ -49,17 +50,119 @@ class Test(unittest.TestCase):
         out += ']'
         return out
 
+    def testParseSimple(self):
+        MI = MusicXMLImporter()
+        MI.xmlText = r'''<score-timewise />'''
+        self.assertRaises(MusicXMLImportException, MI.parseXMLText)
+
+    def test_processEncoding(self):
+        '''
+        Test that the Encoding tag sets software etc. properly.
+        '''
+        enc1 = '''
+            <encoding>
+              <encoding-date>2025-05-21</encoding-date>
+              <software>Finale v26.3 for Mac</software>
+              <supports attribute="new-system" element="print" type="yes" value="yes" />
+              <supports attribute="new-page" element="print" type="yes" value="yes" />
+            </encoding>
+        '''
+        mxl_importer = MusicXMLImporter()
+        self.assertFalse(mxl_importer.applyFinaleWorkarounds)
+        self.assertFalse(mxl_importer.definesExplicitSystemBreaks)
+        self.assertFalse(mxl_importer.definesExplicitPageBreaks)
+
+        encoding = self.EL(enc1)
+        md = metadata.Metadata()
+        self.assertEqual(len(md.software), 1)
+        # we add music21 to all initial software...
+        self.assertIn('music21', md.software[0])
+
+        mxl_importer = MusicXMLImporter()
+        mxl_importer.processEncoding(encoding, md)
+        self.assertTrue(mxl_importer.applyFinaleWorkarounds)
+        self.assertTrue(mxl_importer.definesExplicitSystemBreaks)
+        self.assertTrue(mxl_importer.definesExplicitPageBreaks)
+        self.assertIn('Finale v26.3 for Mac', md.software)
+
+        enc1 = '''
+            <encoding>
+              <encoding-date>2099-05-21</encoding-date>
+              <software>music21 v.99</software>
+              <software>Finale v90 for ChatGPT Implant</software>
+              <supports attribute="new-system" element="print" type="yes" value="no" />
+              <supports attribute="new-page" element="print" type="yes" value="yes" />
+            </encoding>
+        '''
+        mxl_importer = MusicXMLImporter()
+        encoding = self.EL(enc1)
+        md = metadata.Metadata()
+        mxl_importer.processEncoding(encoding, md)
+        self.assertFalse(mxl_importer.applyFinaleWorkarounds)
+        self.assertFalse(mxl_importer.definesExplicitSystemBreaks)
+        self.assertTrue(mxl_importer.definesExplicitPageBreaks)
+        self.assertIn('music21 v.99', md.software)
+        self.assertIn('Finale v90 for ChatGPT Implant', md.software)
+
     def testExceptionMessage(self):
         mxScorePart = self.EL('<score-part><part-name>Elec.</part-name></score-part>')
         mxPart = self.EL('<part><measure><note><type>thirty-tooth</type></note></measure></part>')
 
-        PP = PartParser(mxPart=mxPart, mxScorePart=mxScorePart)
-        PP.partId = '1'
+        pp = PartParser(mxPart=mxPart, mxScorePart=mxScorePart)
+        pp.partId = '1'
 
         msg = 'In part (Elec.), measure (0): found unknown MusicXML type: thirty-tooth'
         with self.assertRaises(MusicXMLImportException) as error:
-            PP.parse()
+            pp.parse()
         self.assertEqual(str(error.exception), msg)
+
+    def testMultiMeasureRestCutShort(self):
+        '''
+        A multi-measure rest cut short by the end of the part or by the next
+        one stands in the part with the rests it took.
+
+        AI-assisted (Claude).
+        '''
+        mxScorePart = self.EL('<score-part><part-name>Flute</part-name></score-part>')
+        mxPart = self.EL(
+            '<part>'
+            '<measure number="1"><attributes><divisions>1</divisions>'
+            '<time><beats>4</beats><beat-type>4</beat-type></time>'
+            '<measure-style><multiple-rest>5</multiple-rest></measure-style>'
+            '</attributes>'
+            '<note><rest measure="yes"/><duration>4</duration></note></measure>'
+            '<measure number="2">'
+            '<note><rest measure="yes"/><duration>4</duration></note></measure>'
+            '</part>'
+        )
+        pp = PartParser(mxPart=mxPart, mxScorePart=mxScorePart)
+        pp.partId = '1'
+        pp.parse()
+        mmrs = pp.stream[spanner.MultiMeasureRest]
+        self.assertEqual(len(mmrs), 1)
+        self.assertEqual(mmrs.first().numRests, 2)
+        self.assertIsNone(pp.activeMultiMeasureRestSpanner)
+
+        mxPart = self.EL(
+            '<part>'
+            '<measure number="1"><attributes><divisions>1</divisions>'
+            '<time><beats>4</beats><beat-type>4</beat-type></time>'
+            '<measure-style><multiple-rest>5</multiple-rest></measure-style>'
+            '</attributes>'
+            '<note><rest measure="yes"/><duration>4</duration></note></measure>'
+            '<measure number="2"><attributes>'
+            '<measure-style><multiple-rest>2</multiple-rest></measure-style>'
+            '</attributes>'
+            '<note><rest measure="yes"/><duration>4</duration></note></measure>'
+            '<measure number="3">'
+            '<note><rest measure="yes"/><duration>4</duration></note></measure>'
+            '</part>'
+        )
+        pp = PartParser(mxPart=mxPart, mxScorePart=mxScorePart)
+        pp.partId = '1'
+        pp.parse()
+        self.assertEqual(sorted(mmr.numRests for mmr in pp.stream[spanner.MultiMeasureRest]),
+                         [1, 2])
 
     def testBarRepeatConversion(self):
         from music21 import corpus
@@ -162,6 +265,26 @@ class Test(unittest.TestCase):
         lastElement = lastMeasure.last()
         lastOffset = lastMeasure.elementOffset(lastElement, returnSpecial=True)
         self.assertEqual(lastOffset, 'highestTime')
+
+    def testMultipleStavesInPartWithOttava(self):
+        from music21 import converter
+        from music21.musicxml import testPrimitive
+        s = converter.parse(testPrimitive.pianoStaffWithOttava)
+        self.assertEqual(len(s.getElementsByClass(stream.PartStaff)), 2)
+        ps0 = s[stream.PartStaff][0]
+        self.assertEqual(len(ps0.getElementsByClass(spanner.Ottava)), 1)
+        m0 = ps0[stream.Measure][0]
+        self.assertEqual(
+            [p.nameWithOctave for p in m0.pitches],
+            ['E-5', 'E-6', 'D5', 'D6', 'C5', 'C6', 'E-5', 'E-6', 'F5', 'F6', 'E5', 'E6',
+             'D5', 'D6', 'F5', 'F6', 'F#5', 'A5', 'G#5', 'B5']
+        )
+        s.toWrittenPitch(inPlace=True)
+        self.assertEqual(
+            [p.nameWithOctave for p in m0.pitches],
+            ['E-4', 'E-5', 'D4', 'D5', 'C4', 'C5', 'E-4', 'E-5', 'F4', 'F5', 'E4', 'E5',
+             'D4', 'D5', 'F4', 'F5', 'F#4', 'A4', 'G#4', 'B4']
+        )
 
     def testSpannersA(self):
         from music21 import converter
@@ -337,16 +460,22 @@ class Test(unittest.TestCase):
         self.assertGreater(len(mms), 3)
 
     def testImportMetronomeMarksB(self):
-        pass
-        # TODO: look for files that only have sound tags and create MetronomeMarks
-        # need to look for bundling of Words text expressions with tempo
-
-        # has only sound tempo=x tag
-        # s = converter.parse(testPrimitive.articulations01)
-        # s.show()
+        '''
+        Import sound tempo marks as MetronomeMarks but only set numberSounding
+        '''
+        from music21 import corpus
+        s = corpus.parse('bach/bwv69.6.xml')
+        self.assertEqual(len(s.flatten()[tempo.MetronomeMark]), 8)
+        for p in s.parts:
+            mm = p.measure(0)[tempo.MetronomeMark].first()
+            self.assertIsNone(mm.number)
+            self.assertEqual(mm.numberSounding, 96)
+            self.assertEqual(mm.referent, duration.Duration(1.0))
 
     def testImportMetronomeMarksC(self):
-        '''Import tempo into only the first PartStaff'''
+        '''
+        Import tempo into only the first PartStaff
+        '''
         from music21 import corpus
         s = corpus.parse('demos/two-parts')
         self.assertEqual(len(s.parts.first()[tempo.MetronomeMark]), 1)
@@ -367,7 +496,7 @@ class Test(unittest.TestCase):
         from music21.musicxml import m21ToXml
         from music21 import converter
 
-        # this also tests the EXPORTING of stem directions on notes within chords...
+        # this also tests the EXPORTING of stem directions on notes within chords
         n1 = note.Note('f3')
         n1.notehead = 'diamond'
         n1.stemDirection = 'down'
@@ -385,8 +514,8 @@ class Test(unittest.TestCase):
         #         for n in chordResult:
         #             print(n.stemDirection)
 
-        self.assertEqual(chordResult.getStemDirection(chordResult.pitches[0]), 'down')
-        self.assertEqual(chordResult.getStemDirection(chordResult.pitches[1]), 'noStem')
+        self.assertEqual(chordResult[0].stemDirection, 'down')
+        self.assertEqual(chordResult[1].stemDirection, 'noStem')
 
     def testStaffGroupsA(self):
         from music21.musicxml import testPrimitive
@@ -405,7 +534,7 @@ class Test(unittest.TestCase):
         self.assertEqual(sg2.symbol, 'brace')
         self.assertTrue(sg2.barTogether)
 
-        # TODO: more tests about which parts are there...
+        # TODO: more tests about which parts are there
 
     def testStaffGroupsPiano(self):
         from music21.musicxml import testPrimitive
@@ -429,6 +558,14 @@ class Test(unittest.TestCase):
 
         self.assertEqual(str(i1.transposition), '<music21.interval.Interval M-2>')
         self.assertEqual(str(i2.transposition), '<music21.interval.Interval M-6>')
+
+    def testTransposeOctaveChangeWithoutDiatonic(self):
+        # https://github.com/cuthbertLab/music21/issues/2082
+        MP = MeasureParser()
+        mxTranspose = self.EL('<transpose><chromatic>0</chromatic>'
+                              '<octave-change>-1</octave-change></transpose>')
+        self.assertEqual(str(MP.xmlTransposeToInterval(mxTranspose)),
+                         '<music21.interval.Interval P-8>')
 
     def testInstrumentTranspositionB(self):
         from music21.musicxml import testPrimitive
@@ -510,6 +647,41 @@ class Test(unittest.TestCase):
         self.assertEqual(len(instStream), 7)
         # s.show()
 
+    def testInstrumentTranspositionD(self):
+        # guessed instrument's default must yield to the file's first-measure transpose
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+
+        def mx(name, program, diatonic, chromatic):
+            return ('<?xml version="1.0" encoding="UTF-8"?>'
+                    '<score-partwise version="4.0"><part-list>'
+                    f'<score-part id="P1"><part-name>{name}</part-name>'
+                    f'<score-instrument id="P1-I1"><instrument-name>{name}</instrument-name>'
+                    '</score-instrument>'
+                    '<midi-instrument id="P1-I1"><midi-channel>1</midi-channel>'
+                    f'<midi-program>{program}</midi-program></midi-instrument>'
+                    '</score-part></part-list><part id="P1"><measure number="1"><attributes>'
+                    '<divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>'
+                    '<clef><sign>G</sign><line>2</line></clef>'
+                    f'<transpose><diatonic>{diatonic}</diatonic>'
+                    f'<chromatic>{chromatic}</chromatic></transpose>'
+                    '</attributes><note><pitch><step>D</step><octave>5</octave></pitch>'
+                    '<duration>4</duration><type>whole</type></note>'
+                    '</measure></part></score-partwise>')
+
+        cases = [('Trumpet in E', 57, 2, 4), ('Clarinet', 72, -2, -3),
+                 ('Horn 1', 61, -5, -8), ('Clarinet', 72, -1, -2)]  # last: matches guessed default
+        for name, program, diatonic, chromatic in cases:
+            with self.subTest(name=name, chromatic=chromatic):
+                s = converter.parse(mx(name, program, diatonic, chromatic), format='musicxml')
+                insts = s.parts[0].getElementsByClass(instrument.Instrument)
+                self.assertEqual(len(insts), 1)
+                self.assertEqual(insts.first().transposition.semitones, chromatic)
+                written = m21ToXml.ScoreExporter(s).parse()
+                self.assertEqual(
+                    [int(e.text) for e in written.iterfind('.//transpose/chromatic')],
+                    [chromatic])
+
     def testHarmonyA(self):
         from music21 import corpus
 
@@ -543,7 +715,7 @@ class Test(unittest.TestCase):
     def x_testOrnamentAndTechnical(self):
         from music21 import converter
         beethoven = common.getCorpusFilePath() + '/beethoven/opus133.mxl'
-        # TODO: this is way too long... lots of hidden 32nd notes for trills...
+        # TODO: this is way too long. Lots of hidden 32nd notes for trills.
         s = converter.parse(beethoven, format='musicxml')
         ex = s.parts[0]
         countTrill = 0
@@ -553,8 +725,8 @@ class Test(unittest.TestCase):
                     countTrill += 1
         self.assertEqual(countTrill, 54)
 
-        # TODO: Get a better test... the single harmonic in the viola part,
-        # m. 482 is probably a mistake for an open string.
+        # TODO: Get a better test: the single harmonic in the viola part,
+        #     m. 482 is probably a mistake for an open string.
         countTechnical = 0
         for n in s.parts[2].recurse().notes:
             for a in n.articulations:
@@ -585,7 +757,7 @@ class Test(unittest.TestCase):
             for e in n.expressions:
                 if 'Turn' in e.classes:
                     count += 1
-        self.assertEqual(count, 4)  # include inverted turn
+        self.assertEqual(count, 5)  # include inverted turn
 
         count = 0
         for n in s.recurse().notes:
@@ -593,6 +765,18 @@ class Test(unittest.TestCase):
                 if 'InvertedTurn' in e.classes:
                     count += 1
         self.assertEqual(count, 1)
+
+        upperCount = 0
+        lowerCount = 0
+        for n in s.recurse().notes:
+            for e in n.expressions:
+                if 'Turn' in e.classes:
+                    if e.upperAccidental is not None:
+                        upperCount += 1
+                    if e.lowerAccidental is not None:
+                        lowerCount += 1
+        self.assertEqual(upperCount, 2)
+        self.assertEqual(lowerCount, 1)
 
         count = 0
         for n in s.recurse().notes:
@@ -721,7 +905,8 @@ class Test(unittest.TestCase):
     def testChordSymbolException(self):
         MP = MeasureParser()
         mxHarmony = self.EL('<harmony><root><root-step>A</root-step></root>'
-        '<degree><degree-value></degree-value><degree-type>add</degree-type></degree></harmony>')
+                            '<degree><degree-value></degree-value>'
+                            '<degree-type>add</degree-type></degree></harmony>')
         with self.assertRaisesRegex(MusicXMLImportException, 'degree-value missing'):
             MP.xmlToChordSymbol(mxHarmony)
 
@@ -771,9 +956,30 @@ class Test(unittest.TestCase):
                 sizes.append(s.staffSize)
         self.assertEqual(sizes, [80.0, 120.0, 80.0])
 
+    def testStaffDetailsAfterEmptyStaffLayout(self):
+        # https://github.com/cuthbertLab/music21/issues/2233
+        # music21 writes a measure-1 StaffLayout this way
+        from music21 import converter
+        xml = '''<score-partwise version="4.0">
+            <part-list><score-part id="P1"><part-name>Triangle</part-name></score-part></part-list>
+            <part id="P1"><measure number="1">
+              <print><staff-layout/></print>
+              <attributes>
+                <divisions>1</divisions>
+                <clef><sign>percussion</sign></clef>
+                <staff-details><staff-lines>1</staff-lines></staff-details>
+              </attributes>
+              <note><unpitched><display-step>B</display-step><display-octave>4</display-octave>
+                </unpitched><duration>4</duration><type>whole</type></note>
+            </measure></part>
+        </score-partwise>'''
+        s = converter.parse(xml, format='musicxml')
+        staffLines = [sl.staffLines for sl in s[layout.StaffLayout]]
+        self.assertEqual(staffLines, [1])
+
     def testCountDynamics(self):
         '''
-        good test of both dynamics and a PartStaff...
+        good test of both dynamics and a PartStaff.
         '''
         from music21 import corpus
         c = corpus.parse('schoenberg/opus19/movement2.mxl')
@@ -807,7 +1013,7 @@ class Test(unittest.TestCase):
         lots of lines, including overlapping here; testing that
         a line attached to a rest is still there.  Formerly was a problem.
 
-        Many more tests could be done on this piece...
+        Many more tests could be done on this piece.
         '''
         from music21 import corpus
         c = corpus.parse('luca/gloria')
@@ -875,7 +1081,7 @@ class Test(unittest.TestCase):
             self.assertEqual(len(tuplets), 1)
             self.assertEqual(tuplets[0].type, tupTypes[i])
 
-        # without number....
+        # without number.
         n0 = getNoteByTupletTypeNumber('start')
         n1 = getNoteByTupletTypeNumber()
         n2 = getNoteByTupletTypeNumber('stop')
@@ -991,6 +1197,7 @@ class Test(unittest.TestCase):
     def test34MeasureRestWithoutTag(self):
         from xml.etree.ElementTree import fromstring as EL
 
+        # 40320 = 4 quarter notes
         scoreMeasure = '<measure><note><rest/><duration>40320</duration></note></measure>'
         mxMeasure = EL(scoreMeasure)
         pp = PartParser()
@@ -999,6 +1206,115 @@ class Test(unittest.TestCase):
         measureRest = m.notesAndRests[0]
         self.assertEqual(measureRest.duration.type, 'half')
         self.assertEqual(measureRest.duration.quarterLength, 3.0)
+
+    def testMeasureWithChordAndWholeRestNotStretched(self):
+        # A chord must count as a note: a whole rest after a chord in 3/2
+        # is not a full-measure rest and keeps its own duration (issue #2222).
+        from music21 import converter
+
+        xml = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1">'
+            '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+            '<measure number="1"><attributes><divisions>1</divisions>'
+            '<time><beats>3</beats><beat-type>2</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>2</duration><type>half</type></note>'
+            '<note><chord /><pitch><step>E</step><octave>4</octave></pitch>'
+            '<duration>2</duration><type>half</type></note>'
+            '<note><rest /><duration>4</duration><type>whole</type></note>'
+            '</measure></part></score-partwise>'
+        )
+        s = converter.parse(xml, format='musicxml')
+        m = s.parts.first().measure(1)
+        self.assertIsInstance(m.notesAndRests[0], chord.Chord)
+        self.assertEqual([e.quarterLength for e in m.notesAndRests], [2.0, 4.0])
+        self.assertEqual(m.notesAndRests[1].fullMeasure, 'auto')
+        self.assertEqual(m.duration.quarterLength, 6.0)
+
+    def testFullMeasureRestStretchesOnlyMarkedVoiceRest(self):
+        # A measure='yes' rest in voice 2 must not stretch the whole rest
+        # that happens to be first in another voice (issue #2222).
+        from music21 import converter
+
+        xml = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1">'
+            '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+            '<measure number="1"><attributes><divisions>2</divisions>'
+            '<time><beats>3</beats><beat-type>2</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>1</duration><voice>1</voice><type>eighth</type></note>'
+            '<note><rest /><duration>8</duration><voice>1</voice>'
+            '<type>whole</type></note>'
+            '<note><rest /><duration>3</duration><voice>1</voice>'
+            '<type>quarter</type><dot /></note>'
+            '<backup><duration>12</duration></backup>'
+            '<note><rest measure="yes" /><duration>12</duration>'
+            '<voice>2</voice></note>'
+            '<backup><duration>12</duration></backup>'
+            '<note><rest /><duration>8</duration><voice>3</voice>'
+            '<type>whole</type></note>'
+            '<note><rest /><duration>2</duration><voice>3</voice>'
+            '<type>quarter</type></note>'
+            '<note><pitch><step>E</step><octave>3</octave></pitch>'
+            '<duration>2</duration><voice>3</voice><type>quarter</type></note>'
+            '</measure></part></score-partwise>'
+        )
+        s = converter.parse(xml, format='musicxml')
+        m = s.parts.first().measure(1)
+        voices = {str(v.id): v for v in m.voices}
+        self.assertEqual(
+            [e.quarterLength for e in voices['1'].notesAndRests], [0.5, 4.0, 1.5])
+        self.assertEqual(voices['1'].notesAndRests[1].fullMeasure, 'auto')
+        self.assertEqual([e.quarterLength for e in voices['2'].notesAndRests], [6.0])
+        self.assertIs(voices['2'].notesAndRests[0].fullMeasure, True)
+        self.assertEqual(
+            [e.quarterLength for e in voices['3'].notesAndRests], [4.0, 1.0, 1.0])
+        self.assertEqual(m.duration.quarterLength, 6.0)
+
+    def testFullMeasureRestsByVoice(self):
+        from music21 import converter
+
+        def getMeasure(beats, *notes):
+            xml = (
+                '<score-partwise version="4.0"><part-list><score-part id="P1">'
+                '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+                '<measure number="1"><attributes><divisions>1</divisions>'
+                f'<time><beats>{beats}</beats><beat-type>4</beat-type></time></attributes>'
+                + ''.join(notes)
+                + '</measure></part></score-partwise>'
+            )
+            return converter.parse(xml, format='musicxml').parts.first().measure(1)
+
+        def lengths(m):
+            return [[n.quarterLength for n in v.notesAndRests] for v in m.voices]
+
+        c4 = '<pitch><step>C</step><octave>4</octave></pitch>'
+        e4 = '<pitch><step>E</step><octave>4</octave></pitch>'
+        quarterNote = f'<note>{c4}<duration>1</duration><voice>1</voice></note>'
+        quarterRest = '<note><rest/><duration>1</duration><voice>1</voice></note>'
+
+        with self.subTest('marked rest in a pickup keeps its written length'):
+            m = getMeasure(
+                4, quarterRest, quarterNote, '<backup><duration>2</duration></backup>',
+                '<note><rest measure="yes"/><duration>2</duration><voice>2</voice></note>')
+            self.assertEqual(lengths(m), [[1.0, 1.0], [2.0]])
+            self.assertIs(m.voices[1].notesAndRests[0].fullMeasure, True)
+
+        with self.subTest('all voices marked in a pickup'):
+            m = getMeasure(
+                4, '<note><rest measure="yes"/><duration>1</duration><voice>1</voice></note>',
+                '<backup><duration>1</duration></backup>',
+                '<note><rest measure="yes"/><duration>1</duration><voice>2</voice></note>')
+            self.assertEqual(lengths(m), [[1.0], [1.0]])
+
+        with self.subTest('unmarked whole rest alone in its voice fits the bar'):
+            m = getMeasure(
+                3, f'<note>{c4}<duration>3</duration><voice>1</voice></note>',
+                f'<note><chord/>{e4}<duration>3</duration><voice>1</voice></note>',
+                '<backup><duration>3</duration></backup>',
+                '<note><rest/><duration>4</duration><voice>2</voice><type>whole</type></note>')
+            self.assertEqual(lengths(m), [[3.0], [3.0]])
+            self.assertEqual(m.duration.quarterLength, 3.0)
 
     def testPickupMeasureRestSchoenberg(self):
         '''
@@ -1022,9 +1338,85 @@ class Test(unittest.TestCase):
         self.assertEqual(len(rmIterator), 4)
         self.assertEqual(rmIterator[0].content, 'A')
         self.assertEqual(rmIterator[1].content, 'B')
-        self.assertEqual(rmIterator[1].style.enclosure, None)
+        self.assertEqual(rmIterator[1].style.enclosure,
+                         style.Enclosure.NO_ENCLOSURE)
         self.assertEqual(rmIterator[2].content, 'Test')
         self.assertEqual(rmIterator[2].style.enclosure, 'square')
+
+    def testPedalMarks(self):
+        from music21 import converter
+        from music21 import corpus
+        from music21.musicxml import testPrimitive
+
+        s = converter.parse(testPrimitive.directions31a)
+        pedals = list(s[expressions.PedalMark])
+        self.assertEqual(len(pedals), 1)
+        pm = pedals[0]
+        pm.fill(s)
+        self.assertIsNone(pm.pedalForm)
+        self.assertEqual(pm.pedalType, expressions.PedalType.Sustain)
+        spElements = pm.getSpannedElements()
+        self.assertEqual(len(spElements), 4)
+        expectedOffsets = [0.0, 1.0, 1.0, 2.0]
+        for i, (el, expectedOffset) in enumerate(zip(spElements, expectedOffsets)):
+            if i == 1:
+                self.assertIsInstance(el, expressions.PedalBounce)
+            else:
+                self.assertIsInstance(el, note.Note)
+                self.assertEqual(el.fullName, 'C in octave 4 Quarter Note')
+            self.assertEqual(el.offset, expectedOffset)
+
+        s = converter.parse(testPrimitive.spanners33a)
+        pedals = list(s[expressions.PedalMark])
+        self.assertEqual(len(pedals), 1)
+        pm = pedals[0]
+        pm.fill(s)
+        self.assertIsNone(pm.pedalForm)
+        self.assertEqual(pm.pedalType, expressions.PedalType.Sustain)
+        spElements = pm.getSpannedElements()
+        self.assertEqual(len(spElements), 3)
+        expectedOffsets = [0.0, 1.0, 1.0]
+        for i, (el, expectedOffset) in enumerate(zip(spElements, expectedOffsets)):
+            if i == 1:
+                self.assertIsInstance(el, expressions.PedalBounce)
+            else:
+                self.assertIsInstance(el, note.Note)
+                self.assertEqual(el.fullName, 'B in octave 4 Quarter Note')
+            self.assertEqual(el.offset, expectedOffset)
+
+        s = corpus.parse('beach')
+        pedals = list(s[expressions.PedalMark])
+        self.assertEqual(len(pedals), 1)
+        pm = pedals[0]
+        pm.fill(s.parts[5])
+        self.assertEqual(pm.pedalForm, expressions.PedalForm.Symbol)
+        self.assertEqual(pm.pedalType, expressions.PedalType.Sustain)
+        spElements = pm.getSpannedElements()
+        self.assertEqual(len(spElements), 2)
+        self.assertIsInstance(spElements[0], chord.Chord)
+        self.assertEqual(
+            spElements[0].fullName,
+            'Chord {E-flat in octave 2 | B-flat in octave 2} Whole'
+        )
+        self.assertEqual(spElements[0].offset, 0.)
+        self.assertIsInstance(spElements[1], note.Note)
+        self.assertEqual(spElements[1].fullName, 'E-flat in octave 1 Whole Note')
+        self.assertEqual(spElements[1].offset, 0.)
+
+        s = corpus.parse('dichterliebe_no2')
+        pedals = list(s[expressions.PedalMark])
+        self.assertEqual(len(pedals), 1)
+        pm = pedals[0]
+        pm.fill(s.parts[2])
+        self.assertEqual(pm.pedalForm, expressions.PedalForm.Symbol)
+        self.assertEqual(pm.pedalType, expressions.PedalType.Sustain)
+        spElements = pm.getSpannedElements()
+        self.assertEqual(len(spElements), 5)
+        expectedOffsets = [1.5, 1.75, 0.0, 0.75, 1.0]
+        for i, (el, expectedOffset) in enumerate(zip(spElements, expectedOffsets)):
+            self.assertIsInstance(el, note.Note)
+            self.assertEqual(el.nameWithOctave, 'A3')
+            self.assertEqual(el.offset, expectedOffset)
 
     def testNoChordImport(self):
         from music21 import converter
@@ -1072,6 +1464,28 @@ class Test(unittest.TestCase):
                               offsets):
             self.assertEqual(ch.offset, offset)
 
+    def testChordSymbolPlacement(self):
+        from xml.etree.ElementTree import fromstring as EL
+        mp = MeasureParser()
+
+        h_below = EL('<harmony placement="below">'
+                     '<root><root-step>C</root-step></root>'
+                     '<kind>major</kind></harmony>')
+        cs = mp.xmlToChordSymbol(h_below)
+        self.assertEqual(cs.placement, 'below')
+
+        h_above = EL('<harmony placement="above">'
+                     '<root><root-step>G</root-step></root>'
+                     '<kind>major</kind></harmony>')
+        cs2 = mp.xmlToChordSymbol(h_above)
+        self.assertEqual(cs2.placement, 'above')
+
+        h_none = EL('<harmony>'
+                    '<root><root-step>F</root-step></root>'
+                    '<kind>major</kind></harmony>')
+        cs3 = mp.xmlToChordSymbol(h_none)
+        self.assertIsNone(cs3.placement)
+
     def testChordInversion(self):
         from xml.etree.ElementTree import fromstring as EL
         h = EL('''
@@ -1112,6 +1526,14 @@ class Test(unittest.TestCase):
 
         self.assertIsInstance(notes[3].articulations[0], articulations.StringIndication)
         self.assertEqual(notes[3].articulations[0].number, 2)
+
+    def testArticulationsOnChord(self):
+        from music21 import converter
+        from music21.musicxml import testPrimitive
+
+        s = converter.parse(testPrimitive.multipleFingeringsOnChord)
+        c = s[chord.Chord].first()
+        self.assertEqual(len(c.articulations), 3)
 
     def testFretIndication(self):
         from music21 import converter
@@ -1175,22 +1597,88 @@ class Test(unittest.TestCase):
 
                     gnote_index += 1
 
-    def testArpeggioMarkSpanners(self):
+    def testArpeggioMarkSpanners(self) -> None:
         from music21 import converter
         from music21.musicxml import testPrimitive
 
-        s = converter.parse(testPrimitive.multiStaffArpeggios)
+        s = t.cast(stream.Score, converter.parse(testPrimitive.multiStaffArpeggios))
         sb = s.spannerBundle.getByClass(expressions.ArpeggioMarkSpanner)
         self.assertIsNotNone(sb)
         sp = sb[0]
         # go find all the chords and check for spanner vs expressions
-        chords: [chord.Chord] = []
+        chords: list[chord.Chord] = []
         for i, p in enumerate(s.parts):
             # ArpeggioMarkSpanner spans the second chord (index == 1) across both parts
             chords.append(p[chord.Chord][1])
 
         for spanned, ch in zip(sp, chords):
             self.assertIs(spanned, ch)
+
+    @staticmethod
+    def arpeggiatedChordsXml(partIds: list[str]) -> str:
+        '''
+        One part per id, each with two measures holding one arpeggiated chord,
+        every <arpeggiate> with number="1", as MuseScore writes them.
+
+        AI-assisted (Claude).
+        '''
+        def mxChord(steps: tuple[str, str]) -> str:
+            return ''.join(
+                f'<note>{"<chord/>" if i else ""}'
+                f'<pitch><step>{step}</step><octave>4</octave></pitch><duration>4</duration>'
+                '<notations><arpeggiate number="1"/></notations></note>'
+                for i, step in enumerate(steps)
+            )
+
+        mxParts = ''.join(
+            f'<part id="{partId}">'
+            f'<measure number="1"><attributes><divisions>1</divisions></attributes>'
+            f'{mxChord(("C", "E"))}</measure>'
+            f'<measure number="2">{mxChord(("D", "F"))}</measure>'
+            '</part>'
+            for partId in partIds
+        )
+        mxScoreParts = ''.join(
+            f'<score-part id="{partId}"><part-name/></score-part>' for partId in partIds
+        )
+        return (f'<score-partwise><part-list>{mxScoreParts}</part-list>'
+                f'{mxParts}</score-partwise>')
+
+    def testArpeggioMarkSpannersSameNumberDifferentOffsets(self) -> None:
+        '''
+        The same number at two offsets makes two arpeggios, not one.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        s = t.cast(stream.Score,
+                   converter.parse(self.arpeggiatedChordsXml(['P1']), format='musicxml'))
+        spanners = s.spannerBundle.getByClass(expressions.ArpeggioMarkSpanner)
+        chords = s.parts[0][chord.Chord]
+        self.assertEqual(
+            [[id(spanned) for spanned in sp] for sp in spanners],
+            [[id(ch)] for ch in chords],
+        )
+
+    def testArpeggioMarkSpannersSameNumberDifferentParts(self) -> None:
+        '''
+        The same number at the same offset in two parts makes two arpeggios:
+        number only tells apart arpeggios within a part, where they may
+        cross staves (see testArpeggioMarkSpanners).
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        s = t.cast(stream.Score,
+                   converter.parse(self.arpeggiatedChordsXml(['P1', 'P2']), format='musicxml'))
+        spanners = s.spannerBundle.getByClass(expressions.ArpeggioMarkSpanner)
+        chords = [ch for p in s.parts for ch in p[chord.Chord]]
+        self.assertEqual(
+            [[id(spanned) for spanned in sp] for sp in spanners],
+            [[id(ch)] for ch in chords],
+        )
 
     def testHiddenRests(self):
         from music21 import converter
@@ -1199,7 +1687,17 @@ class Test(unittest.TestCase):
 
         # Voice 1: Half note, <forward> (quarter), quarter note
         # Voice 2: <forward> (half), quarter note, <forward> (quarter)
-        s = converter.parse(testPrimitive.hiddenRests)
+        s = converter.parse(testPrimitive.hiddenRestsNoFinale)
+        v1, v2 = s.recurse().voices
+        # No rests should have been added
+        self.assertFalse(v1.getElementsByClass(note.Rest))
+        self.assertFalse(v2.getElementsByClass(note.Rest))
+
+        # Finale uses <forward> tags to represent hidden rests,
+        # so we want to have rests here
+        # Voice 1: Half note, <forward> (quarter), quarter note
+        # Voice 2: <forward> (half), quarter note, <forward> (quarter)
+        s = converter.parse(testPrimitive.hiddenRestsFinale)
         v1, v2 = s.recurse().voices
         self.assertEqual(v1.duration.quarterLength, v2.duration.quarterLength)
 
@@ -1224,6 +1722,24 @@ class Test(unittest.TestCase):
         self.assertEqual(len(lh_last.voices), 0)
         self.assertEqual([r.style.hideObjectOnPrint for r in lh_last[note.Rest]], [False] * 3)
 
+    def testFinaleZeroForward(self):
+        '''
+        A Finale <forward> of no duration makes no hidden rest.
+        '''
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+        from music21.musicxml import testPrimitive
+
+        forward = '<forward>\n        <duration>2</duration>'
+        zeroForward = '<forward><duration>0</duration><voice>1</voice></forward>'
+        self.assertIn(forward, testPrimitive.hiddenRestsFinale)
+        xmlText = testPrimitive.hiddenRestsFinale.replace(forward, zeroForward + forward, 1)
+        s = converter.parse(xmlText, format='musicxml')
+        v1 = s.recurse().voices.first()
+        self.assertEqual([r.quarterLength for r in v1.getElementsByClass(note.Rest)], [1.0])
+        GEX = m21ToXml.GeneralObjectExporter(s)
+        GEX.parse()
+
     def testHiddenRestImpliedVoice(self):
         '''
         MuseScore expects readers to infer the voice context surrounding
@@ -1240,7 +1756,7 @@ class Test(unittest.TestCase):
 
         self.assertEqual(len(MP.stream.voices), 2)
         self.assertEqual(len(MP.stream.voices[0].elements), 1)
-        self.assertEqual(len(MP.stream.voices[1].elements), 2)
+        self.assertEqual(len(MP.stream.voices[1].elements), 1)
         self.assertEqual(MP.stream.voices[1].id, 'non-integer-value')
 
     def testMultiDigitEnding(self):
@@ -1254,13 +1770,13 @@ class Test(unittest.TestCase):
         # Measure 3, right barline: <ending number="3" type="stop"/>
         score = converter.parse(testPrimitive.multiDigitEnding)
         repeatBrackets = score.recurse().getElementsByClass(spanner.RepeatBracket)
-        self.assertListEqual(repeatBrackets[0].getNumberList(), [1, 2])
-        self.assertListEqual(repeatBrackets[1].getNumberList(), [3])
+        self.assertListEqual(repeatBrackets[0].numberRange, [1, 2])
+        self.assertListEqual(repeatBrackets[1].numberRange, [3])
 
         nonconformingInput = testPrimitive.multiDigitEnding.replace('1,2', 'ad lib.')
         score2 = converter.parse(nonconformingInput)
         repeatBracket = score2.recurse().getElementsByClass(spanner.RepeatBracket).first()
-        self.assertListEqual(repeatBracket.getNumberList(), [1])
+        self.assertListEqual(repeatBracket.numberRange, [1])
 
     def testChordAlteration(self):
         from music21 import musicxml
@@ -1321,6 +1837,25 @@ class Test(unittest.TestCase):
         self.assertEqual(ly3.components[2].syllabic, 'end')
         self.assertEqual(len(s.lyrics(recurse=True)[1][0]), 4)
 
+    def testLyricPrintObject(self):
+        # print-object="no" was read as hideObjectOnPrint = False, and "yes" as True
+        from music21 import converter
+        from music21.musicxml import m21ToXml
+
+        MP = MeasureParser()
+        hiddenLyric = MP.xmlToLyric(self.EL('<lyric print-object="no"><text>la</text></lyric>'))
+        self.assertIs(hiddenLyric.style.hideObjectOnPrint, True)
+        shownLyric = MP.xmlToLyric(self.EL('<lyric print-object="yes"><text>la</text></lyric>'))
+        self.assertIs(shownLyric.style.hideObjectOnPrint, False)
+
+        n = note.Note('D4')
+        n.lyric = 'la'
+        n.lyrics[0].style.hideObjectOnPrint = True
+        GEX = m21ToXml.GeneralObjectExporter()
+        xmlOut = GEX.parse(n).decode('utf-8')
+        roundTrip = converter.parse(xmlOut, format='musicxml')
+        self.assertIs(roundTrip.flatten().notes[0].lyrics[0].style.hideObjectOnPrint, True)
+
     def testDirectionPosition(self):
         from music21 import converter
         from music21 import corpus
@@ -1339,7 +1874,7 @@ class Test(unittest.TestCase):
         # TextExpression
         s = converter.parse(testPrimitive.textExpressions)
         positionedEls = [el for el in s.recurse() if el.hasStyleInformation
-            and el.style.relativeX is not None]
+                         and el.style.relativeX is not None]
         self.assertEqual(len(positionedEls), 3)
         self.assertEqual(
             list(set(type(el) for el in positionedEls)),
@@ -1349,7 +1884,7 @@ class Test(unittest.TestCase):
         # Wedge
         s = corpus.parse('beach')
         positionedEls = [el for el in s.recurse() if el.hasStyleInformation
-            and el.style.relativeX is not None]
+                         and el.style.relativeX is not None]
         self.assertEqual(len(positionedEls), 40)
         self.assertEqual(
             sorted(set(type(el) for el in positionedEls), key=repr),
@@ -1405,10 +1940,10 @@ class Test(unittest.TestCase):
 
         MP = MeasureParser()
         MP.divisions = 4
-        d = duration.Duration(2 / 3)
+        d = duration.Duration(2/3)
         self.assertEqual(len(d.tuplets), 1)
         mxNoteNoType = EL('<note><pitch><step>D</step><octave>6</octave></pitch>'
-                            '<duration>3</duration></note>')
+                          '<duration>3</duration></note>')
         MP.xmlToDuration(mxNoteNoType, inputM21=d)
         self.assertEqual(len(d.tuplets), 0)
         self.assertEqual(d.linked, True)
@@ -1428,23 +1963,156 @@ class Test(unittest.TestCase):
         </score-part>
         '''
 
-        PP = PartParser()
+        pp = PartParser()
         mxScorePart = EL(scorePart)
-        tmb = PP.getDefaultInstrument(mxScorePart)
+        tmb = pp.getDefaultInstrument(mxScorePart)
         self.assertIsInstance(tmb, instrument.Tambourine)
         self.assertEqual(tmb.percMapPitch, 54)  # 1-indexed
 
-        # An instrument music21 doesn't have yet (Cabasa):
-        scorePart = scorePart.replace('Tambourine', 'Cabasa')
-        scorePart = scorePart.replace('Tamb.', 'Cab.')
-        scorePart = scorePart.replace('55', '70')  # 1-indexed
-        PP = PartParser()
+        # A number outside the GM percussion map:
+        scorePart = scorePart.replace('Tambourine', 'Hi-Hat Rim')
+        scorePart = scorePart.replace('Tamb.', 'HH Rim')
+        scorePart = scorePart.replace('55', '23')  # 1-indexed
+        pp = PartParser()
         mxScorePart = EL(scorePart)
-        msg = '69 does not map to a valid instrument!'
+        msg = '22 does not map to a valid instrument!'
         with self.assertWarnsRegex(MusicXMLWarning, msg):
-            unp = PP.getDefaultInstrument(mxScorePart)
+            unp = pp.getDefaultInstrument(mxScorePart)
         self.assertIsInstance(unp, instrument.UnpitchedPercussion)
-        self.assertEqual(unp.percMapPitch, 69)
+        self.assertEqual(unp.percMapPitch, 22)
+
+    def testImportImplicitMeasureNumber(self):
+        from music21 import converter
+
+        xml_dir = common.getSourceFilePath() / 'musicxml' / 'lilypondTestSuite'
+        s = converter.parse(xml_dir / '46d-PickupMeasure-ImplicitMeasures.xml')
+        m = s[stream.Measure].first()
+        self.assertIs(m.showNumber, stream.enums.ShowNumber.NEVER)
+
+    def testAdjustTimeAttributesFromMeasure(self):
+        # Ignore import artifacts:
+        d = duration.Duration(3 + 3/480)
+        m = stream.Measure([meter.TimeSignature('6/8'), note.Note(duration=d)])
+        pp = PartParser()
+        pp.lastMeasureOffset = 21.0
+        pp.setLastMeasureInfo(m)
+        with self.assertWarns(MusicXMLWarning):
+            pp.adjustTimeAttributesFromMeasure(m)
+        self.assertEqual(pp.lastMeasureOffset, 24.0)
+
+        # Keep 'round' overful measures and extremely overful measures, as they were
+        # likely intentional.
+        d = duration.Duration(3.125)
+        m = stream.Measure([meter.TimeSignature('6/8'), note.Note(duration=d)])
+        pp = PartParser()
+        pp.lastMeasureOffset = 21.0
+        pp.setLastMeasureInfo(m)
+        pp.adjustTimeAttributesFromMeasure(m)
+        self.assertEqual(pp.lastMeasureOffset, 24.125)
+
+        d = duration.Duration(4.0)
+        m = stream.Measure([meter.TimeSignature('6/8'), note.Note(duration=d)])
+        pp = PartParser()
+        pp.lastMeasureOffset = 21.0
+        pp.setLastMeasureInfo(m)
+        pp.adjustTimeAttributesFromMeasure(m)
+        self.assertEqual(pp.lastMeasureOffset, 25.0)
+
+    def testPianoStaffWithRepeatEndings(self):
+        from music21 import converter
+        from music21.musicxml import testFiles
+
+        s = converter.parse(testFiles.pianoRepeatEndings)
+        self.assertEqual(len(s.parts), 2)
+        self.assertTrue(s[layout.StaffGroup])
+        sg = s[layout.StaffGroup].first()
+
+        for p_num in (0, 1):
+            p = s.parts[p_num]
+            self.assertIn(p, sg)
+            self.assertEqual(len(p[note.Note]), 3)
+            self.assertEqual(len(p[stream.Measure]), 3)
+            m1, m2, m3 = p[stream.Measure]
+            self.assertTrue(m1[bar.Repeat])
+            repeat_start = m1[bar.Repeat].first()
+            self.assertEqual(repeat_start.direction, 'start')
+            self.assertEqual(repeat_start.offset, 0.0)
+            self.assertTrue(m2[bar.Repeat])
+            repeat_end = m2[bar.Repeat].first()
+            self.assertEqual(repeat_end.direction, 'end')
+            self.assertEqual(repeat_end.offset, 4.0)
+            self.assertFalse(m3[bar.Repeat])
+            self.assertTrue(m3[bar.Barline].getElementsByOffset(4.0))
+            final_bar = m3[bar.Barline].getElementsByOffset(4.0, 4.0).first()
+            self.assertEqual(final_bar.type, 'final')
+
+            # formerly mistake
+            repeat_bracket_iterator = p[spanner.RepeatBracket]
+            self.assertTrue(repeat_bracket_iterator, f'Part {p_num}:{p} has no RepeatBrackets')
+            self.assertEqual(len(repeat_bracket_iterator), 2)
+            rb1, rb2 = repeat_bracket_iterator
+            if rb1.number == 2:
+                # these should iterate as 1, 2 but there's no guarantee
+                rb1, rb2 = rb2, rb1
+            self.assertEqual(list(rb1), [m2])
+            self.assertEqual(list(rb2), [m3])
+
+            p_notes = [n.name for n in p[note.Note]]
+            self.assertEqual(p_notes, ['G', 'A', 'B'])
+
+            p_expanded = repeat.Expander[stream.Part](p).process()
+            p_notes2 = [n.name for n in p_expanded[note.Note]]
+            self.assertEqual(p_notes2, ['G', 'A', 'G', 'B'])
+
+    def testSegnoAndCodaInBarline(self):
+        '''
+        MusicXML allows <segno/> and <coda/> inside a <barline>, not only in a
+        <direction>.  They should be imported, so that a later D.S. can find the segno.
+        '''
+        from music21 import converter
+
+        def measure(number, step, before='', after=''):
+            return (f'<measure number="{number}">{before}<note><pitch><step>{step}</step>'
+                    f'<octave>4</octave></pitch><duration>4</duration>'
+                    f'<type>whole</type></note>{after}</measure>')
+
+        def score(*measures):
+            return ('<score-partwise version="4.0"><part-list><score-part id="P1">'
+                    '<part-name>Music</part-name></score-part></part-list><part id="P1">'
+                    + ''.join(measures) + '</part></score-partwise>')
+
+        attributes = '<attributes><divisions>1</divisions></attributes>'
+        ds = '<direction><direction-type><words>D.S.</words></direction-type></direction>'
+        s = converter.parse(score(measure(1, 'C', attributes),
+                                  measure(2, 'D', '<barline location="left"><segno/></barline>'),
+                                  measure(3, 'E', after=ds)),
+                            format='musicxml')
+        segnos = s.parts.first().measure(2)[repeat.Segno]
+        self.assertEqual(len(segnos), 1)
+        self.assertEqual(segnos.first().offset, 0.0)
+        expanded = s.expandRepeats()
+        self.assertEqual([n.name for n in expanded[note.Note]], ['C', 'D', 'E', 'D', 'E'])
+
+        s = converter.parse(score(measure(1, 'C', attributes),
+                                  measure(2, 'D', '<barline location="left"><coda/></barline>')),
+                            format='musicxml')
+        codas = s.parts.first().measure(2)[repeat.Coda]
+        self.assertEqual(len(codas), 1)
+        self.assertEqual(codas.first().offset, 0.0)
+
+    def testRestOnMiddleLineOfOctaveClef(self):
+        MP = MeasureParser()
+        for clefObj, displayStep, displayOctave in (
+            (clef.Treble8vbClef(), 'B', 3),
+            (clef.Treble8vaClef(), 'B', 5),
+            (clef.Bass8vbClef(), 'D', 2),
+            (clef.Bass8vaClef(), 'D', 4),
+        ):
+            MP.lastClefs[1] = clefObj
+            mxRest = self.EL(f'<note><rest><display-step>{displayStep}</display-step>'
+                             f'<display-octave>{displayOctave}</display-octave></rest>'
+                             '<duration>5</duration><type>eighth</type></note>')
+            self.assertEqual(MP.xmlToRest(mxRest).stepShift, 0)
 
 
 if __name__ == '__main__':

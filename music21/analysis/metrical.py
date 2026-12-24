@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         metrical.py
 # Purpose:      Tools for metrical analysis
@@ -6,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2012 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2012 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -16,12 +15,14 @@ See the chapter :ref:`User's Guide Chapter 14: Time Signatures <usersGuide_14_ti
 for more information on defining
 metrical structures in music21.
 '''
+from __future__ import annotations
+
 import copy
 import unittest
 
+from music21 import environment
 from music21 import stream
 
-from music21 import environment
 environLocal = environment.Environment('analysis.metrical')
 
 
@@ -42,7 +43,7 @@ def labelBeatDepth(streamIn):
     >>> sOut = []
     >>> for n in s.flatten().notes:
     ...     stars = "".join([l.text for l in n.lyrics])
-    ...     sOut.append("{0:8s} {1}".format(n.beatStr, stars))
+    ...     sOut.append(f'{n.beatStr:8s} {stars}')
     >>> print("\n".join(sOut))
     1        ****
     1 1/2    *
@@ -60,7 +61,7 @@ def labelBeatDepth(streamIn):
 
         # need to make a copy otherwise the .beat/.beatStr values will be messed up (1/4 the normal)
         tsTemp = copy.deepcopy(ts)
-        tsTemp.beatSequence.subdivideNestedHierarchy(depth=3)
+        tsTemp.beatSequence = tsTemp.beatSequence.subdividedNestedHierarchy(depth=3)
 
         for n in m.notesAndRests:
             if hasattr(n, 'tie') and n.tie is not None:
@@ -113,7 +114,6 @@ def thomassenMelodicAccent(streamIn: stream.Stream):
     ('E4', 0.5561)
     ('D4', 0.17)
     ('D4', 0.0)
-
     '''
     # we use .ps instead of Intervals for speed, since
     # we just need perceived contours
@@ -167,7 +167,8 @@ class TestExternal(unittest.TestCase):
     show = True
 
     def testSingle(self):
-        '''Need to test direct meter creation w/o stream
+        '''
+        Need to test direct meter creation w/o stream
         '''
         from music21 import note
         from music21 import meter

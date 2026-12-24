@@ -1,16 +1,17 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         corpus/work.py
 # Purpose:      Manage one work
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2015 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2015 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
 This is a lightweight module that stores information about individual corpus works.
 '''
+from __future__ import annotations
+
 from collections import namedtuple, OrderedDict
 import os
 
@@ -18,9 +19,8 @@ from music21 import common
 from music21 import prebase
 
 # -----------------------------------------------------------------------------
-CorpusWork = namedtuple('CorpusWork', ['title', 'files', 'virtual'])
+CorpusWork = namedtuple('CorpusWork', ['title', 'files'])
 CorpusFile = namedtuple('CorpusFile', ['path', 'title', 'filename', 'format', 'ext'])
-# VirtualCorpusFile = namedtuple('VirtualCorpusFile', ['path', 'title', 'url', 'format'])
 
 
 class DirectoryInformation(prebase.ProtoM21Object):
@@ -44,14 +44,14 @@ class DirectoryInformation(prebase.ProtoM21Object):
         return str(self.directoryName)
 
     def findWorks(self):
-        '''
+        r'''
         Populate other information about the directory such as
         files and filenames.
 
         >>> di = corpus.work.DirectoryInformation('schoenberg',
         ...             corpusObject=corpus.corpora.CoreCorpus())
         >>> di.findWorks()
-        OrderedDict([('opus19', CorpusWork(title='Opus 19',
+        OrderedDict({'opus19': CorpusWork(title='Opus 19',
                                     files=[CorpusFile(path='schoenberg...opus19...movement2.mxl',
                                                         title='Movement 2',
                                                         filename='movement2.mxl',
@@ -61,8 +61,10 @@ class DirectoryInformation(prebase.ProtoM21Object):
                                                         title='Movement 6',
                                                         filename='movement6.mxl',
                                                         format='musicxml',
-                                                        ext='.mxl')],
-                                    virtual=False))])
+                                                        ext='.mxl')])})
+
+        (The ellipses in the documentation above represent '/' on Mac/Unix systems and
+        '\' on Windows.)
         '''
         self.works.clear()
         works = self.corpusObject.getComposer(self.directoryName)
@@ -70,7 +72,13 @@ class DirectoryInformation(prebase.ProtoM21Object):
         for path in works:
             # split by the composer dir to get relative path
             # environLocal.printDebug(['dir composer', composerDirectory, path])
-            junk, fileStub = str(path).split(self.directoryName)
+            try:
+                # only split once in case a composer name appears in the path and filename.
+                junk, fileStub = str(path).split(self.directoryName, 1)
+            except ValueError:  # too many/few values to unpack
+                print('Error in processing path:', path, 'directoryName:', self.directoryName)
+                continue
+
             if fileStub.startswith(os.sep):
                 fileStub = fileStub[len(os.sep):]
             # break into file components
@@ -91,7 +99,7 @@ class DirectoryInformation(prebase.ProtoM21Object):
             # create list location if not already added
             if workStub not in self.works:
                 title = common.spaceCamelCase(workStub).title()
-                self.works[workStub] = CorpusWork(title=title, files=[], virtual=False)
+                self.works[workStub] = CorpusWork(title=title, files=[])
             # last component is the name
             m21Format, ext = common.findFormatExtFile(fileComponents[-1])
             # all path parts after corpus

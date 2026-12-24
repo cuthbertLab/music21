@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         audioSearch.py
 # Purpose:      base subroutines for all audioSearching and score following
@@ -7,7 +6,7 @@
 # Authors:      Jordi Bartolome
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-2020 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2020 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -16,22 +15,29 @@ Base routines used throughout audioSearching and score-following.
 Requires numpy and matplotlib.  Installing scipy makes the process faster
 and more accurate using FFT convolve.
 '''
+from __future__ import annotations
+
 __all__ = [
-    'transcriber', 'recording', 'scoreFollower',
-    'histogram', 'autocorrelationFunction',
-    'prepareThresholds', 'interpolation',
-    'normalizeInputFrequency', 'pitchFrequenciesToObjects',
-    'getFrequenciesFromMicrophone',
-    'getFrequenciesFromAudioFile',
-    'getFrequenciesFromPartialAudioFile',
+    'AudioSearchException',
+    'autocorrelationFunction',
+    'decisionProcess',
     'detectPitchFrequencies',
-    'smoothFrequencies',
+    'getFrequenciesFromAudioFile',
+    'getFrequenciesFromMicrophone',
+    'getFrequenciesFromPartialAudioFile',
+    'histogram',
+    'interpolation',
     'joinConsecutiveIdenticalPitches',
+    'normalizeInputFrequency',
+    'notesAndDurationsToStream',
+    'pitchFrequenciesToObjects',
+    'prepareThresholds',
     'quantizeDuration',
     'quarterLengthEstimation',
-    'notesAndDurationsToStream',
-    'decisionProcess',
-    'AudioSearchException',
+    'recording',
+    'scoreFollower',
+    'smoothFrequencies',
+    'transcriber',
 ]
 
 import copy
@@ -41,12 +47,12 @@ import wave
 import warnings
 import unittest
 
-import typing as t
+from typing import cast
 
 # cannot call this base, because when audioSearch.__init__.py
 # imports * from base, it overwrites audioSearch!
 from music21 import base
-from music21 import common
+from music21 import environment
 from music21 import exceptions21
 from music21 import features
 from music21 import metadata
@@ -56,9 +62,9 @@ from music21 import scale
 from music21 import stream
 
 from music21.audioSearch import recording
+from music21.audioSearch import scoreFollower
 from music21.audioSearch import transcriber
 
-from music21 import environment
 environLocal = environment.Environment('audioSearch')
 
 audioChunkLength = 1024
@@ -102,8 +108,7 @@ def histogram(data, bins):
             count += 1
         container[count - 1] += 1
 
-    binsLimits = []
-    binsLimits.append(minValue)
+    binsLimits = [minValue]
     count = 1
     for i in range(int(bins)):
         binsLimits.append(minValue + count * lengthEachBin)
@@ -114,9 +119,9 @@ def histogram(data, bins):
 def autocorrelationFunction(recordedSignal, recordSampleRateIn):
     # noinspection PyShadowingNames
     '''
-    Converts the temporal domain into a frequency domain. In order to do that, it
+    Converts the temporal domain into a frequency domain. To do that, it
     uses the autocorrelation function, which finds periodicities in the signal
-    in the temporal domain and, consequently, obtains the frequency in each instant
+    in the temporal domain and, consequently, finds the frequency in each instant
     of time.
 
     >>> import wave
@@ -131,30 +136,33 @@ def autocorrelationFunction(recordedSignal, recordSampleRateIn):
     >>> print(finalResult)
     143.6276...
     '''
-    if 'numpy' in base._missingImport:
+    # noinspection PyProtectedMember
+    if 'numpy' in (bmi := base._missingImport):
         # len(_missingImport) > 0:
         raise AudioSearchException(
             'Cannot run autocorrelationFunction without '
-            + f'numpy installed (scipy recommended).  Missing {base._missingImport}')
+            f'numpy installed (scipy recommended).  Missing {bmi}')
     import numpy
+    convolve = None
     try:
-        with warnings.catch_warnings():  # scipy.signal gives ImportWarning...
+        with warnings.catch_warnings():  # scipy.signal gives ImportWarning
             warnings.simplefilter('ignore', ImportWarning)
             # numpy warns scipy that oldnumeric will be dropped soon.
             warnings.simplefilter('ignore', DeprecationWarning)
             # noinspection PyPackageRequirements
             from scipy.signal import fftconvolve as convolve  # type: ignore
     except ImportError:  # pragma: no cover
-        warnings.warn('Running convolve without scipy -- will be slower')
+        warnings.warn('Running convolve without scipy -- will be slower', stacklevel=2)
         convolve = numpy.convolve
 
-    recordedSignal = numpy.array(recordedSignal)
+    # floats, so that sixteen-bit samples do not overflow when multiplied
+    recordedSignal = numpy.array(recordedSignal, dtype=float)
     correlation = convolve(recordedSignal, recordedSignal[::-1], mode='full')
     lengthCorrelation = len(correlation) // 2
     correlation = correlation[lengthCorrelation:]
     difference = numpy.diff(correlation)  # Calculates the difference between slots
     positiveDifferences = numpy.where(difference > 0)[0]
-    if len(positiveDifferences) == 0:  # pylint: disable=len-as-condition
+    if len(positiveDifferences) == 0:
         finalResult = 10  # Rest
     else:
         beginning = positiveDifferences[0]
@@ -181,8 +189,7 @@ def prepareThresholds(useScale=None):
 
     Thus, the list returned has one less element than the number of notes in the
     scale + octave repetition.  If useScale is a ChromaticScale, `prepareThresholds`
-    will return a 12 element list.  If it's a diatonic scale, it'll have 7 elements.
-
+    will return a 12-element list.  If it's a diatonic scale, it'll have 7 elements.
 
     >>> pitchThresholds, pitches = audioSearch.prepareThresholds(scale.MajorScale('A3'))
     >>> for i in range(len(pitchThresholds)):
@@ -225,7 +232,7 @@ def interpolation(correlation, peak):
 
     >>> import numpy
     >>> f = [2, 3, 1, 6, 4, 2, 3, 1]
-    >>> peak = numpy.argmax(f)
+    >>> peak = int(numpy.argmax(f))
     >>> peak  # f[3] is 6, which is the max.
     3
     >>> audioSearch.interpolation(f, peak)
@@ -248,7 +255,7 @@ def normalizeInputFrequency(inputPitchFrequency, thresholds=None, pitches=None):
     pitch detected (as a :class:`~music21.pitch.Pitch` object)
 
     It will convert the frequency to be within the range of the default frequencies
-    (usually C4 to C5) but the pitch object will have the correct octave.
+    (usually C4 to C5), but the pitch object will have the correct octave.
 
     >>> audioSearch.normalizeInputFrequency(441.72)
     (440.0, <music21.pitch.Pitch A4>)
@@ -264,11 +271,13 @@ def normalizeInputFrequency(inputPitchFrequency, thresholds=None, pitches=None):
     (277.18263..., <music21.pitch.Pitch C#5>)
     (293.66476..., <music21.pitch.Pitch D5>)
     '''
-    if ((thresholds is None and pitches is not None)
-         or (thresholds is not None and pitches is None)):
+    if (
+        (thresholds is None and pitches is not None)
+        or (thresholds is not None and pitches is None)
+    ):
         raise AudioSearchException(
             'Cannot normalize input frequency if thresholds are given and '
-            + 'pitches are not, or vice-versa')
+            + 'pitches are not, or vice versa')
 
     if thresholds is None:
         (thresholds, pitches) = prepareThresholds()
@@ -351,8 +360,9 @@ def getFrequenciesFromMicrophone(length=10.0, storeWaveFilename=None):
 
     Returns a list of frequencies detected.
 
-    TODO -- find a way to test... or at least demo
+    TODO -- find a way to test or at least demo
     '''
+    # noinspection PyProtectedMember
     if 'numpy' in base._missingImport:
         raise AudioSearchException(
             'Cannot run getFrequenciesFromMicrophone without numpy installed')
@@ -386,6 +396,7 @@ def getFrequenciesFromAudioFile(waveFilename='xmas.wav'):
     >>> print(freq)
     [143.627..., 99.083..., 211.004..., 4700.313..., ...]
     '''
+    # noinspection PyProtectedMember
     if 'numpy' in base._missingImport:
         raise AudioSearchException(
             'Cannot run getFrequenciesFromAudioFile without numpy installed')
@@ -395,7 +406,7 @@ def getFrequenciesFromAudioFile(waveFilename='xmas.wav'):
     environLocal.printDebug('* reading entire file from disk')
     try:
         wv = wave.open(str(waveFilename), 'r')
-    except IOError:
+    except OSError:
         raise AudioSearchException(f'Cannot open {waveFilename} for reading, does not exist')
 
     # modify it to read the entire file
@@ -406,7 +417,7 @@ def getFrequenciesFromAudioFile(waveFilename='xmas.wav'):
     freqFromAQList = []
     for data in storedWaveSampleList:
         samples = numpy.frombuffer(data, dtype=numpy.int16)
-        freqFromAQList.append(autocorrelationFunction(samples, recordSampleRate))
+        freqFromAQList.append(float(autocorrelationFunction(samples, recordSampleRate)))
     wv.close()
 
     return freqFromAQList
@@ -436,7 +447,7 @@ def getFrequenciesFromPartialAudioFile(waveFilenameOrHandle='temp', length=10.0,
     >>> print(currentSample)  # should be near 44100, but probably not exact
     44032
 
-    Now read the next 1 second...
+    Now read the next 1 second:
 
     >>> fTup = audioSearch.getFrequenciesFromPartialAudioFile(pachelbelFileHandle, length=1.0,
     ...                                                       startSample=currentSample)
@@ -451,6 +462,7 @@ def getFrequenciesFromPartialAudioFile(waveFilenameOrHandle='temp', length=10.0,
     >>> print(currentSample)  # should be exactly double the previous
     88064
     '''
+    # noinspection PyProtectedMember
     if 'numpy' in base._missingImport:
         raise AudioSearchException(
             'Cannot run getFrequenciesFromPartialAudioFile without numpy installed')
@@ -466,12 +478,13 @@ def getFrequenciesFromPartialAudioFile(waveFilenameOrHandle='temp', length=10.0,
         # waveFilenameOrHandle is a filename
         waveFilename = waveFilenameOrHandle
         try:
+            # noinspection PyUnusedLocal
             waveHandle = wave.open(waveFilename, 'r')
-        except IOError:
+        except OSError:
             raise AudioSearchException(f'Cannot open {waveFilename} for reading, does not exist')
     else:
         # waveFilenameOrHandle is a file handle
-        waveHandle = waveFilenameOrHandle
+        waveHandle = cast(wave.Wave_read, waveFilenameOrHandle)
 
     storedWaveSampleList = []
 
@@ -525,16 +538,16 @@ def detectPitchFrequencies(freqFromAQList, useScale=None):
 
 
 def smoothFrequencies(
-    frequencyList: t.List[t.Union[int, float]],
+    frequencyList: list[int|float],
     *,
     smoothLevels=7,
     inPlace=False
-) -> t.List[int]:
+) -> list[int]|None:
     '''
-    Smooths the shape of the signal in order to avoid false detections in the fundamental
+    Smooths the shape of the signal to avoid false detections in the fundamental
     frequency.  Takes in a list of ints or floats.
 
-    The second pitch below is obviously too low.  It will be smoothed out...
+    The second pitch below is certainly too low.  It will be smoothed out:
 
     >>> inputPitches = [440, 220, 440, 440, 442, 443, 441, 470, 440, 441, 440,
     ...                 442, 440, 440, 440, 397, 440, 440, 440, 442, 443, 441,
@@ -560,7 +573,6 @@ def smoothFrequencies(
 
     >>> audioSearch.smoothFrequencies(inputPitches, smoothLevels=28)[:5]
     [432, 432, 432, 432, 432]
-
 
     If inPlace is True then the list is modified in place and nothing is returned:
 
@@ -591,9 +603,9 @@ def smoothFrequencies(
     This function always returns a list of ints -- rounding to the nearest
     hertz (you did want it smoothed right?)
 
-    Changed in v.6 -- inPlace defaults to False (like other music21
-    functions) and if done in Place, returns nothing.  smoothLevels and inPlace
-    became keyword only.
+    * Changed in v6: inPlace defaults to False (like other music21
+      functions) and if done in Place, returns nothing.  smoothLevels and inPlace
+      became keyword only.
     '''
     if smoothLevels < 1:
         raise ValueError('smoothLevels must be >= 1')
@@ -605,7 +617,7 @@ def smoothFrequencies(
         )
 
     dpf = frequencyList
-    detectedPitchesFreq: t.List[float]
+    detectedPitchesFreq: list[float]
     if inPlace:
         detectedPitchesFreq = [float(f) for f in dpf]
     else:
@@ -633,12 +645,13 @@ def smoothFrequencies(
                 change += detectedPitchesFreq[i + j - int(math.floor(smoothLevels / 2.0))]
             detectedPitchesFreq[i] = change / smoothLevels
 
-    out: t.List[int] = [int(round(f)) for f in detectedPitchesFreq]
+    out: list[int] = [int(round(f)) for f in detectedPitchesFreq]
     if not inPlace:
         return out
     else:
         for i in range(len(frequencyList)):
             frequencyList[i] = out[i]
+        return None
 
 
 # ------------------------------------------------------
@@ -648,7 +661,7 @@ def smoothFrequencies(
 def joinConsecutiveIdenticalPitches(detectedPitchObjects):
     # noinspection PyShadowingNames
     '''
-    takes a list of equally-spaced :class:`~music21.pitch.Pitch` objects
+    takes a list of equally spaced :class:`~music21.pitch.Pitch` objects
     and returns a tuple of two lists, the first a list of
     :class:`~music21.note.Note`
     or :class:`~music21.note.Rest` objects (each of quarterLength 1.0)
@@ -824,7 +837,6 @@ def notesAndDurationsToStream(
     contains the notes, etc.  Does not run :meth:`~music21.stream.base.Stream.makeNotation`
     on the Score.
 
-
     >>> durationList = [20, 19, 10, 30, 6, 21]
     >>> n = note.Note
     >>> noteList = [n('C#4'), n('D5'), n('B4'), n('F#5'), n('C5'), note.Rest()]
@@ -971,11 +983,11 @@ def decisionProcess(
         countdown = countdown + 1
     elif dist > 20 and countdown == 0:
         countdown += 1
-        environLocal.printDebug(f'Excessive distance....? {dist=}')
+        environLocal.printDebug(f'Excessive distance? {dist=}')
 
     elif dist > 30 and countdown == 1:
         countdown += 1
-        environLocal.printDebug(f'Excessive distance....? {dist=}')
+        environLocal.printDebug(f'Excessive distance? {dist=}')
 
     elif ((firstNotePage is not None and lastNotePage is not None)
           and ((positionBeginningData < firstNotePage
@@ -998,12 +1010,33 @@ class AudioSearchException(exceptions21.Music21Exception):
 
 
 class Test(unittest.TestCase):
-    pass
+
+    def testAutocorrelationWithoutScipy(self):
+        '''
+        Sixteen-bit samples, as read from a wave file, give their frequency
+        when numpy convolves them in place of scipy.
+        '''
+        if 'numpy' in base._missingImport:
+            self.skipTest('needs numpy')
+        import sys
+        from unittest import mock
+        import numpy
+
+        rate = 44100
+        samples = numpy.array(
+            [int(10000 * math.sin(2 * math.pi * 441 * i / rate)) for i in range(1024)],
+            dtype=numpy.int16,
+        )
+        with mock.patch.dict(sys.modules, {'scipy.signal': None}):
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                frequency = autocorrelationFunction(samples, rate)
+        self.assertAlmostEqual(frequency, 441, delta=2)
 
 
 # ------------------------------------------------------------------------------
 # define presented order in documentation
-_DOC_ORDER: t.List[type] = []
+_DOC_ORDER: list[type] = []
 
 
 if __name__ == '__main__':

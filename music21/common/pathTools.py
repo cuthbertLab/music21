@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         common/pathTools.py
 # Purpose:      Utilities for paths
@@ -6,9 +5,11 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2015 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
+
 __all__ = [
     'getRootFilePath',
     'getSourceFilePath',
@@ -26,7 +27,7 @@ import os
 import pathlib
 import unittest
 
-StrOrPath = t.TypeVar('StrOrPath', bound=t.Union[str, pathlib.Path])
+StrOrPath = t.TypeVar('StrOrPath', bound=str|pathlib.Path)
 
 # ------------------------------------------------------------------------------
 def getSourceFilePath() -> pathlib.Path:
@@ -39,7 +40,7 @@ def getSourceFilePath() -> pathlib.Path:
     fpMusic21 = fpThis.parent.parent  # common is two levels deep
     # use stream as a test case
     if 'stream' not in [x.name for x in fpMusic21.iterdir()]:
-        raise Exception(
+        raise FileNotFoundError(
             f'cannot find expected music21 directory: {fpMusic21}'
         )  # pragma: no cover
     return fpMusic21
@@ -57,7 +58,8 @@ def getMetadataCacheFilePath() -> pathlib.Path:
 
 
 def getCorpusFilePath() -> pathlib.Path:
-    r'''Get the stored music21 directory that contains the corpus metadata cache.
+    r'''
+    Get the stored music21 directory that contains the corpus metadata cache.
 
     >>> fp = common.getCorpusFilePath()
     >>> fp.name == 'corpus' and fp.parent.name == 'music21'
@@ -70,7 +72,7 @@ def getCorpusFilePath() -> pathlib.Path:
     return pathlib.Path(coreCorpus.manualCoreCorpusPath)
 
 
-def getCorpusContentDirs() -> t.List[str]:
+def getCorpusContentDirs() -> list[str]:
     '''
     Get all dirs that are found in the CoreCorpus that contain content;
     that is, exclude dirs that have code or other resources.
@@ -79,11 +81,13 @@ def getCorpusContentDirs() -> t.List[str]:
     >>> fp  # this list will be fragile, depending on composition of dirs
     ['airdsAirs', 'bach', 'beach', 'beethoven', 'chopin',
      'ciconia', 'corelli', 'cpebach',
-     'demos', 'essenFolksong', 'handel', 'haydn', 'joplin', 'josquin',
-     'leadSheet', 'luca', 'miscFolk', 'monteverdi', 'mozart', 'nottingham-dataset',
+     'demos', 'essenFolksong', 'handel', 'haydn', 'johnson_j_r', 'joplin', 'josquin',
+     'leadSheet', 'liliuokalani', 'luca', 'lusitano',
+     'miscFolk', 'monteverdi', 'mozart',
+     'nottingham-dataset',
      'oneills1850', 'palestrina',
-     'ryansMammoth', 'schoenberg', 'schubert', 'schumann', 'schumann_clara',
-     'theoryExercises', 'trecento', 'verdi', 'weber']
+     'ryansMammoth', 'schoenberg', 'schubert', 'schumann_clara', 'schumann_robert',
+     'theoryExercises', 'trecento', 'verdi', 'weber', 'webern']
 
     Make sure that all corpus data has a directoryInformation tag in
     CoreCorpus.
@@ -132,7 +136,7 @@ def getRootFilePath() -> pathlib.Path:
     return fpParent
 
 
-def relativepath(path: StrOrPath, start: t.Optional[str] = None) -> t.Union[StrOrPath, str]:
+def relativepath(path: StrOrPath, start: str|None = None) -> StrOrPath|str:
     '''
     A cross-platform wrapper for `os.path.relpath()`, which returns `path` if
     under Windows, otherwise returns the relative path of `path`.
@@ -149,25 +153,25 @@ def relativepath(path: StrOrPath, start: t.Optional[str] = None) -> t.Union[StrO
 @overload
 def cleanpath(path: pathlib.Path, *,
               returnPathlib: t.Literal[None] = None) -> pathlib.Path:
-    return pathlib.Path('/')  # dummy until Astroid #1015 is fixed.
+    ...
 
 @overload
 def cleanpath(path: str, *,
               returnPathlib: t.Literal[None] = None) -> str:
-    return '/'  # dummy until Astroid #1015 is fixed.
+    ...
 
 @overload
-def cleanpath(path: t.Union[str, pathlib.Path], *,
+def cleanpath(path: str|pathlib.Path, *,
               returnPathlib: t.Literal[True]) -> pathlib.Path:
-    return pathlib.Path('/')  # dummy until Astroid #1015 is fixed.
+    ...
 
 @overload
-def cleanpath(path: t.Union[str, pathlib.Path], *,
+def cleanpath(path: str|pathlib.Path, *,
               returnPathlib: t.Literal[False]) -> str:
-    return '/'  # dummy until Astroid #1015 is fixed.
+    ...
 
-def cleanpath(path: t.Union[str, pathlib.Path], *,
-              returnPathlib: t.Union[bool, None] = None) -> t.Union[str, pathlib.Path]:
+def cleanpath(path: str|pathlib.Path, *,
+              returnPathlib: bool|None = None) -> str|pathlib.Path:
     '''
     Normalizes the path by expanding ~user on Unix, ${var} environmental vars
     (is this a good idea?), expanding %name% on Windows, normalizing path names
@@ -176,6 +180,10 @@ def cleanpath(path: t.Union[str, pathlib.Path], *,
 
     v5 -- returnPathlib -- None (default) does not convert. False, returns a string,
     True, returns a pathlib.Path.
+
+    A '..' is collapsed only if the folders before it exist, so text such as this
+    TinyNotation excerpt, when fed to converter.parse(), would not become a real path:
+    "4/4 c4 /../../../../x.tntxt"
     '''
     if isinstance(path, pathlib.Path):
         path = str(path)
@@ -184,9 +192,22 @@ def cleanpath(path: t.Union[str, pathlib.Path], *,
     elif returnPathlib is None:
         returnPathlib = False
     path = os.path.expanduser(path)
-    path = os.path.normpath(path)
     if not os.path.isabs(path):
-        path = os.path.abspath(path)
+        path = os.path.join(os.getcwd(), path)
+    canNormalize = True
+    folders: list[str] = []
+    for part in pathlib.PurePath(path).parts:
+        if part != '..':
+            folders.append(part)
+        elif not os.path.isdir(os.path.join(*folders)):
+            # do not treat .. as directory up if the parent dir does not exist
+            canNormalize = False
+            break
+        elif len(folders) > 1:
+            folders.pop()
+
+    if canNormalize:
+        path = os.path.normpath(path)
 
     path = os.path.expandvars(path)
     if not returnPathlib:
@@ -196,9 +217,16 @@ def cleanpath(path: t.Union[str, pathlib.Path], *,
 
 
 class Test(unittest.TestCase):
-    def testGetSourcePath(self):
+    def testGetSourcePath(self) -> None:
         fp = getSourceFilePath()
         self.assertIsInstance(fp, pathlib.Path)
+
+    def testCleanpathParentDirs(self) -> None:
+        fp = getSourceFilePath()
+        self.assertFalse((fp / 'noSuchFolder').exists())
+        missingThenUp = str(fp / 'noSuchFolder' / '..' / 'corpus')
+        self.assertEqual(cleanpath(missingThenUp), missingThenUp)
+        self.assertEqual(cleanpath(str(fp / 'common' / '..' / 'corpus')), str(fp / 'corpus'))
 
 
 if __name__ == '__main__':

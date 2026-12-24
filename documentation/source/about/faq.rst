@@ -9,18 +9,26 @@ General
 How do I ask a question so that it becomes frequently asked?
 
     Don't you hate FAQs that are not based on anything anyone's ever asked?  
-    To ask, post to https://groups.google.com/g/music21list.  
+    To ask, post to https://groups.google.com/g/music21list or post an issue on
+    `GitHub <https://github.com/cuthbertLab/music21/issues>`__.
     But first read what we've already come up with below.
 
 Why is it called `music21`?
 
-    `music21` gets its name from the fact that it was (mainly) created at
-    MIT in the Music and Theater Arts Section there.  At MIT, everything
-    has a number, and the department number for music is 21M.  There's
+    `music21` gets its name from the fact that it was originally created
+    while Cuthbert was a professor at MIT
+    in the Music and Theater Arts Section there.  At MIT, everything
+    has a number, and the department number for music is 21M.  It seemed like
+    a nice way to honor where initial support came from, while not tying it
+    to one institution.
+
+    (btw: There's
     no connection to "Twenty-first century" etc. and therefore superior
     to older software. In fact, if I had thought of that mental connection 
-    I probably would have come up with a different name.
-    
+    I probably would have come up with a different name.)
+
+So is this a `MUSIC-N` software?
+
     There was a tradition early on of naming software that dealt with
     music, with "MUSIC" followed by a number (https://en.wikipedia.org/wiki/MUSIC-N).      
     There is famously Max Matthews'
@@ -32,13 +40,17 @@ Why is it called `music21`?
     
     I figured that since no one had actually released a piece of software
     in over 35 years that actually followed the "Music N" naming structure,
-    it was fair game to think of it not as the paradigmatic name for a
+    it was fair game to think of it not as the paradigmatic name just for a
     software synthesis package, but for any new or original usage of software
     and music.  
     
-    I'm pretty tickled that the new naming convention is getting an hommage
+    I'm pretty tickled that the new naming convention is getting an homage
     in Anas Ghrab's music22 package: https://pypi.org/project/music22
-    
+
+    When I was giving a talk in Germany, everyone referred to it as
+    Musikeinundzwanzig, and that made me happy, so feel free to localize
+    the name however you like when speaking in your language.
+    Musique vignt-et-un, 音楽二十一, whatever.
     
 What is the native `music21` data format?
 
@@ -70,7 +82,8 @@ What is the native `music21` data format?
       (This is the reverse of the problem Finale has, 
       where you can only read older versions of files), so it 
       should not be used for long term storage and sharing.  
-      Run :meth:`~music21.stream.Stream.setupSerializationScaffold` and
+      Run `s.freeze()` and then `s.thaw()` later.  Or for more deeply configurable
+      needs, :meth:`~music21.stream.Stream.setupSerializationScaffold` and
       :meth:`~music21.stream.Stream.teardownSerializationScaffold` 
       before running `pickle.dump(yourStream)` and
       after running `pickle.load(yourStream)` 
@@ -79,7 +92,7 @@ What is the native `music21` data format?
     * For data that cannot easily be recreated but needs long-term storage and sharing, 
       try saving the relevant 
       parts of the data in an XML, json, or even CSV(!) format. 
-      See plistlib https://docs.python.org/dev/library/plistlib.html 
+      See plistlib at https://docs.python.org/dev/library/plistlib.html
       or https://code.activestate.com:443/recipes/440595. You cannot store every 
       element of python's object structure, 
       but you should easily be able to store the parts that are difficult to recreate. 
@@ -89,26 +102,8 @@ What is the native `music21` data format?
       in one of the solutions above, 
       you should have enough experience to create a data storage format of your own. 
       Please consider contributing 
-      your solution to improve the package.
+      your solution to improve the package. (We might try to use MNX soon as it's stable.)
 
-Can I synthesize new sounds with `music21`?
-
-    Yes, and no.  `Music21` is primarily built for manipulating symbolic 
-    musical data not sound waves.  There are lots of great programs for
-    doing that.  But the symbolic data, however, can be used as data within 
-    a large variety of synthesis packages. So you could create new
-    `music21` objects that control the synthesis package of your choosing.   
-    
-Can `music21` read in music directly from an image or a .pdf?
-
-    Sorry, that's beyond `music21`'s capabilities. This technology
-    is called OMR (Optical Music Recognition) and it's a whole separate
-    field of research in itself.  Audiveris is an open-source OMR
-    software toolkit.  The development team here has had good experience
-    with the commercial SmartScore application.  `Music21` does have a
-    good set of modules for improving the output of OMR after it's done.
-    See :ref:`moduleOmrCorrectors`.
- 
 I'm ready to give it a try, but how do I install `music21`?
 
     Please see the complete install instructions: 
@@ -118,43 +113,106 @@ I'm using Linux/GNU/Unix and I'm having trouble configuring `music21`, can
 you help?
 
     Unfortunately, due to the number of different flavors of open-source
-    operating systems, the development team can only give free help to
-    Mac and Windows installation. (but see paid support, below).
+    operating systems, the development team can only give help to
+    Mac and Windows installation. Most AI agents can help you nowadays, however.
 
+Recurring misunderstandings
+----------------------------
+When I call `.transpose(i)` where `i` is an integer, the enharmonics are wrong, even if `i == 0`.
+
+    Transposing by a number is equivalent to creating an :class:`music21.interval.ChromaticInterval`
+    object.  ChromaticIntervals are designed *not* to care about enharmonics.  When transposing
+    by a chromatic interval, `music21` will freely change the enharmonic to whatever it feels is
+    best in context (maybe right, maybe wrong).
+
+    If you care about enharmonics (I do!) use a string representing a
+    :class:`music21.interval.DiatonicInterval`, such as "P8" for up a perfect octave, or
+    "m-3" for down a minor third.  Unless the interval causes the note to have quintuple sharps
+    or flats (which `music21` does not support), it will always honor your enharmonic.
+
+When I call `.show()` something doesn't work.  Here's my code: `...Score...Measure...Notes`:
+
+    Much of `music21` will work no matter what your Stream structure is, but for certain
+    analyses or writing out to formats (including MusicXML), your stream structure needs to
+    be well formed.  That is, Scores must contain Parts which must contain Measures.
+    Measures can optionally contain Voices.  Only Measures and Voices can contain notes.
+
+    To check if you've done it right call `isWellFormedNotation()` on your stream.  If it
+    returns False, try something else.
+
+
+Uses
+---------
+Can I synthesize new sounds with `music21`?
+
+    Yes, and no.  `Music21` is primarily built for manipulating symbolic
+    musical data not sound waves.  There are lots of great programs for
+    doing that.  But the symbolic data, however, can be used as data within
+    a large variety of synthesis packages. So you could create new
+    `music21` objects that control the synthesis package of your choosing.
+
+Can `music21` read in music directly from an image or a .pdf?
+
+    Sorry, that's beyond `music21`'s capabilities. This technology
+    is called OMR (Optical Music Recognition) and it's a whole separate
+    field of research in itself.  Audiveris is an open-source OMR
+    software toolkit.  (Download it only from its GitHub page,
+    https://github.com/Audiveris/audiveris/releases -- other sites offering
+    Audiveris downloads are often scams or carry malware.)
+    The development team here has had good experience
+    with the commercial SmartScore application.  `Music21` does have a
+    set of modules for improving the output of OMR after it's done.
+    See :ref:`moduleOmrCorrectors`.
+
+I'm having trouble reading in MIDI.  The docs for `music21.midi.translate`
+and `music21.converter.subConverters.ConverterMIDI` are rather hard
+to understand.  (Same for `musicxml`, `mei`, etc.)
+
+    You shouldn't need to be going into subConverters or the various format
+    modules, like `music21.midi` or `music21.musicxml` in everyday use.
+    Just load the file into the system with `music21.converter.parse(filename)`
+    and it will figure out the right format and everything else, and give you
+    a `Stream` object.  To load
+    from the internet, you can pass in a URL instead.  If
+    `filename` does not give enough information to determine the file type,
+    add `format='midi'` and it will do the right thing.
+
+    To save a `Stream` (stored as variable `s`) afterwards, just call:
+    `s.write('midi', fp='filename.mid')`.  Or to hear it immediately,
+    `s.show('midi')`.
+
+    By the way: MuseScore and other software generally do a better job of reading
+    performed MIDI files than `music21` does, so for complex tasks, we often
+    recommend converting to MusicXML with other software first, and then loading
+    those XML files into music21 instead.
+
+
+Feature requests
+-------------------------------
 `Music21` doesn't have some feature that I need, how do I get it added?
 
-    It won't hurt to email the list (or us directly) and we'll consider it.
-    However, we do have a priority list based on what we think the widest
-    audience will require or what we need for our own research.  If you'd
-    like your request to leap-frog to the front of the line, the best way
-    is to endow the programming of your feature through a donation that will
-    enable us to increase the number of student programming assistants we
-    employ.  (Or side-step us and offer a cash bounty on the music21list
-    itself).
+    You can put a request as an "Issue" on
+    `GitHub <https://github.com/cuthbertLab/music21/issues>`__
+    (just report it as a request, not a bug).
+    In general though, the core team has a priority list based on what we think the widest
+    audience is needing (or what we need for our own research), so please don't be surprised if
+    no `music21` core devs have time to implement it.
+    You can also rally support on the mailing list and hope for an angel programmer to help there.
 
-Consulting
-----------    
 No, you don't understand, I **really** need this feature!
 
-    If you really need something done in `music21`, we offer paid support
-    by the hour at standard consulting rates. Contact `cuthbert@mit.edu`
-    for details and rates.
+    The `music21` project does not offer paid consulting.
+    But if you really need something done in `music21`, there are people who do `music21` work
+    on paid consulting contracts. Often even the main developer wearing a separate hat.
+    But be kind, only contact devs if you are willing
+    to actually pay consulting rates. (Otherwise, it means you
+    don't *really* need the feature.)
     
-Is this also what I should do if I need help using `music21` for my own project?
+Is this also what I should do if I need help integrating or using `music21` in my own project?
 
     Yes, if you're having trouble getting `music21` to do what you want and you've
-    tried the mailing list/StackOverflow, etc. consulting is available to help.
-    
-Why not put the rate here?
-
-    The rate varies according to the difficulty of the feature--whether it
-    requires a principal investigator to run or whether it could be incorporated
-    into the education of a student; whether licensing agreements need to be signed, etc.
-    
-    Discounts are available for
-    academic researchers/composers who consider the consultation sufficiently 
-    essential as to add
-    authorship credit to the development team on a publication. 
+    tried the mailing list/Agents/StackOverflow, etc. there are often people on the
+    music21list who are open to doing work for hire in that realm.
 
 
 3rd-Party Utilities
@@ -181,6 +239,6 @@ And this Humdrum about which you speak?
     Information on Humdrum can be found here at the following links:
 
     * https://www.humdrum.org
-    * http://kern.humdrum.org
+    * https://kern.humdrum.org
 
 

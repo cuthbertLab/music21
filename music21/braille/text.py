@@ -1,13 +1,14 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         text.py
 # Purpose:      music21 class which allows for accurate formatting of braille transcription
 # Authors:      Jose Cabal-Ugaz
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011, 2016 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011, 2016, 2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
+
 import unittest
 
 from music21 import exceptions21
@@ -63,12 +64,11 @@ class BrailleText(prebase.ProtoM21Object):
 
     @showHand.setter
     def showHand(self, newHand):
-        if newHand == 'right':
-            self.rightHandSymbol = True
-        elif newHand == 'left':
-            self.leftHandSymbol = True
-        elif newHand is not None:
+        if newHand not in ('right', 'left', None):
             raise BrailleTextException('Illegal hand sign request.')
+        self._showHand = newHand
+        self.rightHandSymbol = (newHand == 'right')
+        self.leftHandSymbol = (newHand == 'left')
 
     def addHeading(self, heading):
         '''
@@ -146,7 +146,6 @@ class BrailleText(prebase.ProtoM21Object):
         >>> print(str(bt))
         hi
         ⠨⠜⠄⠹⠹⠹
-
         '''
         self.makeNewLine()
         if self.rightHandSymbol or self.leftHandSymbol:
@@ -297,7 +296,7 @@ class BrailleText(prebase.ProtoM21Object):
         Recenter each of the headings so that they exactly align
         with the text beneath them.
 
-        Demonstration with non braille text...
+        Demonstration with non braille text:
 
         >>> heading1 = 'hello'
         >>> body1 = 'anyoneHome?' + braille.lookup.symbols['space'] + 'yup!'
@@ -334,8 +333,7 @@ class BrailleText(prebase.ProtoM21Object):
                 if self.allLines[i].isHeading:
                     break
                 lineLength = self.allLines[i].textLocation
-                if lineLength > maxLineLength:
-                    maxLineLength = lineLength
+                maxLineLength = max(maxLineLength, lineLength)
             for j in range(indexStart, indexFinal):
                 brailleTextLine = self.allLines[j]
                 lineStrToCenter = str(brailleTextLine)
@@ -563,12 +561,10 @@ class BrailleTextLine(prebase.ProtoM21Object):
         '''
         if not self.canInsert(textLocation, text):
             raise BrailleTextException('Text cannot be inserted at specified location.')
-        self.textLocation = textLocation
-        for char in list(text):
-            self.allChars[self.textLocation] = char
-            self.textLocation += 1
-        if self.textLocation > self.highestUsedLocation:
-            self.highestUsedLocation = self.textLocation
+        for i, char in enumerate(text, start=textLocation):
+            self.allChars[i] = char
+        self.textLocation = textLocation + len(text)
+        self.highestUsedLocation = max(self.highestUsedLocation, self.textLocation)
 
     def canAppend(self, text, addSpace=True):
         '''
@@ -598,10 +594,7 @@ class BrailleTextLine(prebase.ProtoM21Object):
         >>> btl.canAppend('1234', addSpace=False)
         False
         '''
-        if self.highestUsedLocation > self.textLocation:
-            searchLocation = self.highestUsedLocation
-        else:
-            searchLocation = self.textLocation
+        searchLocation = max(self.highestUsedLocation, self.textLocation)
         addSpaceAmount = 1 if addSpace else 0
         if (searchLocation + len(text) + addSpaceAmount) > self.lineLength:
             return False
@@ -671,7 +664,48 @@ class BrailleTextException(exceptions21.Music21Exception):
 
 
 class Test(unittest.TestCase):
-    pass
+    def testShowHandReturnsTheHandSet(self):
+        bt = BrailleText(lineLength=40)
+        self.assertIsNone(bt.showHand)
+        bt.showHand = 'right'
+        self.assertEqual(bt.showHand, 'right')
+        self.assertTrue(bt.rightHandSymbol)
+
+        bt = BrailleText(lineLength=40, showHand='left')
+        self.assertEqual(bt.showHand, 'left')
+        self.assertTrue(bt.leftHandSymbol)
+        self.assertFalse(bt.rightHandSymbol)
+
+        with self.assertRaises(BrailleTextException):
+            bt.showHand = 'both'
+        self.assertEqual(bt.showHand, 'left')
+
+    def testShowHandSetsOnlyThatHandsSymbol(self):
+        bt = BrailleText(lineLength=40, showHand='right')
+        bt.showHand = 'left'
+        self.assertTrue(bt.leftHandSymbol)
+        self.assertFalse(bt.rightHandSymbol)
+
+        bt.showHand = 'right'
+        self.assertTrue(bt.rightHandSymbol)
+        self.assertFalse(bt.leftHandSymbol)
+
+        bt.showHand = None
+        self.assertFalse(bt.rightHandSymbol)
+        self.assertFalse(bt.leftHandSymbol)
+
+        bt.showHand = 'left'
+        with self.assertRaises(BrailleTextException):
+            bt.showHand = 'both'
+        self.assertTrue(bt.leftHandSymbol)
+        self.assertFalse(bt.rightHandSymbol)
+
+    def testShowHandChangedPrintsTheNewHandSymbol(self):
+        c = lookup.pitchNameToNotes['C']['quarter']
+        bt = BrailleText(lineLength=10, showHand='right')
+        bt.showHand = 'left'
+        bt.addToNewLine(c + c + c)
+        self.assertEqual(str(bt).strip(), symbols['lh_keyboard'] + symbols['dot'] + c + c + c)
 
 
 if __name__ == '__main__':

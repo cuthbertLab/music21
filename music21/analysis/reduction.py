@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         reduction.py
 # Purpose:      Tools for creating a score reduction.
@@ -6,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-2013 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -15,23 +14,26 @@ and one or more reductive representation lines.
 
 Used by graph.PlotHorizontalBarWeighted()
 '''
-import re
-import unittest
+from __future__ import annotations
+
 import copy
+import re
+import typing as t
+import unittest
 
 from music21 import exceptions21
 
 from music21 import chord
 from music21 import common
+from music21.common.types import DocOrder
+from music21 import environment
 from music21 import expressions
 from music21 import instrument
 from music21 import note
 from music21 import pitch
 from music21 import prebase
 from music21 import stream
-from music21.common.types import DocOrder
 
-from music21 import environment
 environLocal = environment.Environment('analysis.reduction')
 
 
@@ -112,7 +114,7 @@ class ReductiveNote(prebase.ProtoM21Object):
     def __getitem__(self, key):
         return self._parameters[key]
 
-    def _parseSpecification(self, spec):
+    def _parseSpecification(self, spec: str):
         # start with the defaults
         self._parameters = copy.deepcopy(self._defaultParameters)
         spec = spec.strip()
@@ -132,26 +134,28 @@ class ReductiveNote(prebase.ProtoM21Object):
                 self._parameters[attr] = value
         self._isParsed = True
 
-    def isParsed(self):
+    def isParsed(self) -> bool:
         return self._isParsed
 
     def getNoteAndTextExpression(self):
         '''
         Produce a new note, a deep copy of the supplied note
         and with the specified modifications.
+
+        From a chord, takes the note named by the specification's pitch,
+        or else the highest note.
         '''
         n = None
         if self._note.isChord:
             # need to permit specification by pitch
-            if 'pitch' in self._parameters:
+            if self._parameters['pitch'] is not None:
                 p = pitch.Pitch(self._parameters['pitch'])
                 for sub in self._note:  # iterate over components
                     if p.name.lower() == sub.pitch.name.lower():
                         # copy the component
                         n = copy.deepcopy(sub)
-            else:  # get first, or get entire chord?
-                # n = copy.deepcopy(self._note.pitches[0])
-                n = copy.deepcopy(self._note.pitches[0])
+            else:
+                n = copy.deepcopy(max(self._note, key=lambda sub: sub.pitch.ps))
         else:
             n = copy.deepcopy(self._note)
         # always clear certain parameters
@@ -198,7 +202,7 @@ class ScoreReduction:
     '''
     An object to reduce a score.
     '''
-    def __init__(self, *args, **keywords):
+    def __init__(self, **keywords):
         # store a list of one or more reductions
         self._reductiveNotes = {}
         self._reductiveVoices = []
@@ -209,10 +213,23 @@ class ScoreReduction:
         self._chordReduction = None  # store a chordal reduction of available
 
 
-    def _setScore(self, value):
+    @property
+    def score(self):
+        '''
+        Get or set the Score. Setting the score set a deepcopy of the score; the score
+        set here will not be altered.
+
+        >>> s = corpus.parse('bwv66.6')
+        >>> sr = analysis.reduction.ScoreReduction()
+        >>> sr.score = s
+        '''
+        return self._score
+
+    @score.setter
+    def score(self, value):
         if not isinstance(value, stream.Stream):
             raise ScoreReductionException('cannot set a non Stream')
-        if value.hasPartLikeStreams:
+        if value.hasPartLikeStreams():
             # make a local copy
             self._score = copy.deepcopy(value)
         else:  # assume a single stream, place in a Score
@@ -221,20 +238,16 @@ class ScoreReduction:
             self._score = s
         self._score.setDerivationMethod('ScoreReduction', recurse=True)
 
-    def _getScore(self):
-        return self._score
+    @property
+    def chordReduction(self):
+        '''
+        Get or set a Chord reduction as a Stream or Score. Setting the this values
+        set a deepcopy of the reduction; the reduction set here will not be altered.
+        '''
+        return self._chordReduction
 
-    score = property(_getScore, _setScore, doc='''
-        Get or set the Score. Setting the score set a deepcopy of the score; the score
-        set here will not be altered.
-
-        >>> s = corpus.parse('bwv66.6')
-        >>> sr = analysis.reduction.ScoreReduction()
-        >>> sr.score = s
-        ''')
-
-
-    def _setChordReduction(self, value):
+    @chordReduction.setter
+    def chordReduction(self, value):
         if not isinstance(value, stream.Stream):
             raise ScoreReductionException('cannot set a non Stream')
         if value.hasPartLikeStreams():
@@ -244,14 +257,6 @@ class ScoreReduction:
             s = stream.Score()
             s.insert(0, copy.deepcopy(value))
             self._chordReduction = s
-
-    def _getChordReduction(self):
-        return self._chordReduction
-
-    chordReduction = property(_getChordReduction, _setChordReduction, doc='''
-        Get or set a Chord reduction as a Stream or Score. Setting the this values
-        set a deepcopy of the reduction; the reduction set here will not be altered.
-        ''')
 
 
 
@@ -283,23 +288,23 @@ class ScoreReduction:
             return
 
         removalIndices = []
-        if m.hasElement(n):
+        if n in m:
             offset = n.getOffsetBySite(m)
         else:  # it is in a Voice
             offset = 0.0
             for v in m.voices:
-                if v.hasElement(n):
+                if n in v:
                     offset = n.getOffsetBySite(v)
 
 
         # a list of Lyric objects
-        for k, l in enumerate(n.lyrics):
+        for k, lyr in enumerate(n.lyrics):
             # store measure index
-            rn = ReductiveNote(l.text, n, infoDict['measureIndex'], offset)
+            rn = ReductiveNote(lyr.text, n, infoDict['measureIndex'], offset)
             if rn.isParsed():
                 # environLocal.printDebug(['parsing reductive note', rn])
                 # use id, lyric text as hash
-                key = str(id(n)) + l.text
+                key = str(id(n)) + lyr.text
                 self._reductiveNotes[key] = rn
                 removalIndices.append(k)
         if removeAfterParsing:
@@ -417,7 +422,8 @@ class ScoreReduction:
         return s
 
     def reduce(self):
-        '''Given a score, populate this Score reduction
+        '''
+        Given a score, populate this Score reduction
         '''
         # if not set here or before
         if self.score is None and self.chordReduction is None:
@@ -459,9 +465,16 @@ class PartReduction:
     of all parts. The default is True.
 
     If the `normalize` parameter is False, no normalization will take place. The default is True.
-
     '''
-    def __init__(self, srcScore=None, *args, **keywords):
+    def __init__(self,
+                 srcScore=None,
+                 *,
+                 partGroups: list[dict[str, t.Any]]|None = None,
+                 fillByMeasure: bool = True,
+                 segmentByTarget: bool = True,
+                 normalize: bool = True,
+                 normalizeByPart: bool = False,
+                 **keywords):
         if srcScore is None:
             return
         if not isinstance(srcScore, stream.Score):
@@ -469,32 +482,21 @@ class PartReduction:
         self._score = srcScore
         # an ordered list of dictionaries for
         # part id, part color, and a list of Part objs
-        self._partBundles = []
+        # TODO: typed dict
+        self._partBundles: list[dict[str, t.Any]] = []
         # a dictionary of part id to a list of events
-        self._eventSpans = {}
+        self._eventSpans: dict[str|int, list[t.Any]] = {}
 
         # define how parts are grouped
         # a list of dictionaries, with keys for name, color, and a match list
-        self._partGroups = None
-        if 'partGroups' in keywords:
-            self._partGroups = keywords['partGroups']
+        self._partGroups = partGroups
 
-        self._fillByMeasure = True
-        if 'fillByMeasure' in keywords:
-            self._fillByMeasure = keywords['fillByMeasure']
+        self._fillByMeasure = fillByMeasure
 
         # We re-partition if the spans change
-        self._segmentByTarget = True
-        if 'segmentByTarget' in keywords:
-            self._segmentByTarget = keywords['segmentByTarget']
-
-        self._normalizeByPart = False  # norm by all parts is default
-        if 'normalizeByPart' in keywords:
-            self._normalizeByPart = keywords['normalizeByPart']
-
-        self._normalizeToggle = True
-        if 'normalize' in keywords:
-            self._normalizeToggle = keywords['normalize']
+        self._segmentByTarget = segmentByTarget
+        self._normalizeByPart = normalizeByPart  # norm by all parts is default
+        self._normalizeToggle = normalize
 
         # check that there are measures
         for p in self._score.parts:
@@ -615,11 +617,10 @@ class PartReduction:
                     #         eLast = partMeasures[0][i]
                     #     # use duration, not barDuration.quarterLength
                     #     # as want filled duration?
-                    #     eEnd = (eLast.getOffsetBySite(
-                    #             partMeasures[0]) +
-                    #             eLast.barDuration.quarterLength)
-                    #     ds = {'eStart':eStart, 'span':eEnd-eStart,
-                    #           'weight':None, 'color':pColor}
+                    #     eEnd = (eLast.getOffsetBySite(partMeasures[0])
+                    #             + eLast.barDuration.quarterLength)
+                    #     ds = {'eStart': eStart, 'span': eEnd - eStart,
+                    #           'weight': None, 'color': pColor}
                     #     dataEvents.append(ds)
                     #     eStart = None
 #                    eLast = partMeasures[0][i]
@@ -684,6 +685,8 @@ class PartReduction:
 
         If `splitSpans` is True, a span will be split of the target changes over the span.
         Otherwise, Spans will be averaged. This is the `segmentByTarget` parameter.
+        When splitting, each span starts with the weight of the last target at
+        or before its start.
 
         The `targetToWeight` parameter is a function that takes a list or Stream of objects
         (of the class specified by `target`) and returns a single floating-point value.
@@ -734,23 +737,31 @@ class PartReduction:
                     offsetEnd = offsetStart + ds['span']
                     # get all targets within the contiguous region
                     # e.g., Dynamics objects
-                    match = flatRef.getElementsByOffset(offsetStart, offsetEnd,
-                        includeEndBoundary=True, mustFinishInSpan=False,
-                        mustBeginInSpan=True).getElementsByClass(target).stream()
+                    inRegion = flatRef.getElementsByOffset(
+                        offsetStart,
+                        offsetEnd,
+                        includeEndBoundary=False,
+                        mustFinishInSpan=False,
+                        mustBeginInSpan=True,
+                    )
+                    match = inRegion.getElementsByClass(target).stream()
                     # environLocal.printDebug(['matched elements', target, match])
-                    # extend duration of all found dynamics
-                    match.extendDuration(target, inPlace=True)
+                    # extend duration of copies of all found dynamics
+                    match = match.extendDuration(target, inPlace=False)
                     # match.show('t')
                     dsFirst = copy.deepcopy(ds)
+                    prior = flatRef.getElementAtOrBefore(offsetStart, [target])
+                    if prior is not None:
+                        dsFirst['weight'] = targetToWeight(prior)
                     if not match:
                         # weight is not known
                         finalBundle.append(dsFirst)
                         continue
                     # create new spans for each target in this segment
-                    for i, t in enumerate(match):
-                        targetStart = t.getOffsetBySite(flatRef)
+                    for i, tar in enumerate(match):
+                        targetStart = match.elementOffset(tar)
                         # can use extended duration
-                        targetSpan = t.duration.quarterLength
+                        targetSpan = tar.duration.quarterLength
                         # if dur of target is greater tn this span
                         # end at this span
                         if targetStart + targetSpan > offsetEnd:
@@ -768,9 +779,9 @@ class PartReduction:
                             # as the start of this existing span
                             # dsFirst['eStart'] = targetStart
                             dsFirst['span'] = targetSpan
-                            dsFirst['weight'] = targetToWeight(t)
+                            dsFirst['weight'] = targetToWeight(tar)
                             finalBundle.append(dsFirst)
-                        elif t == 0 and ds['eStart'] != targetStart:
+                        elif i == 0 and ds['eStart'] != targetStart:
                             # add two, one for the empty region, one for target
                             # adjust span of first; weight is not known
                             # (hangs over from last)
@@ -779,13 +790,13 @@ class PartReduction:
                             dsNext = copy.deepcopy(ds)
                             dsNext['eStart'] = targetStart
                             dsNext['span'] = targetSpan
-                            dsNext['weight'] = targetToWeight(t)
+                            dsNext['weight'] = targetToWeight(tar)
                             finalBundle.append(dsNext)
                         else:  # for all other cases, create segment for each
                             dsNext = copy.deepcopy(ds)
                             dsNext['eStart'] = targetStart
                             dsNext['span'] = targetSpan
-                            dsNext['weight'] = targetToWeight(t)
+                            dsNext['weight'] = targetToWeight(tar)
                             finalBundle.append(dsNext)
                 # after iterating all ds spans, reassign
                 self._eventSpans[partBundle['pGroupId']] = finalBundle
@@ -827,7 +838,8 @@ class PartReduction:
 #                 print(ds)
 
     def _normalize(self, byPart=False):
-        '''Normalize, either within each Part, or for all parts
+        '''
+        Normalize, either within each Part, or for all parts
         '''
         partMaxRef = {}
         for partBundle in self._partBundles:
@@ -855,7 +867,8 @@ class PartReduction:
                     ds['weight'] = 1  # error?
 
     def process(self):
-        '''Core processing routines.
+        '''
+        Core processing routines.
         '''
         self._createPartBundles()
         self._createEventSpans()
@@ -888,6 +901,9 @@ class PartReduction:
 
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
+    def testCopyAndDeepcopy(self):
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def testExtractionA(self):
         from music21 import analysis
@@ -950,6 +966,30 @@ class Test(unittest.TestCase):
         self.assertEqual(len(match), 3)
         # post.show()
 
+    def testChordWithoutPitchTakesHighest(self):
+        c = chord.Chord(['E4', 'B4', 'G4'], quarterLength=2)
+        rn = ReductiveNote('::/o:5', c, 0, 0.0)
+        n, unused_te = rn.getNoteAndTextExpression()
+        self.assertEqual(n.nameWithOctave, 'B5')
+        self.assertEqual(n.quarterLength, 2)
+
+        rn = ReductiveNote('::/p:g', c, 0, 0.0)
+        n, unused_te = rn.getNoteAndTextExpression()
+        self.assertEqual(n.nameWithOctave, 'G4')
+
+        rn = ReductiveNote('::/tb:x', c, 0, 0.0)
+        n, unused_te = rn.getNoteAndTextExpression()
+        self.assertEqual(n.nameWithOctave, 'B4')
+
+        rn = ReductiveNote('::/p:d', c, 0, 0.0)
+        with self.assertRaises(ReductiveEventException):
+            rn.getNoteAndTextExpression()
+
+        cMajor = chord.Chord(['C4', 'E4', 'G4'])
+        rn = ReductiveNote('::/tb:x', cMajor, 0, 0.0)
+        n, unused_te = rn.getNoteAndTextExpression()
+        self.assertEqual(n.nameWithOctave, 'G4')
+
     # def testExtractionC(self):
     #     from music21 import analysis
     #     from music21 import corpus
@@ -1011,7 +1051,6 @@ class Test(unittest.TestCase):
         unused_post = sr.reduce()
         # post.show()
 
-
     def testExtractionD2(self):
         # this shows a score, extracting a single pitch
         from music21 import analysis
@@ -1035,7 +1074,21 @@ class Test(unittest.TestCase):
         unused_post = sr.reduce()
         # post.show()
 
+    def testReduceLonePart(self):
+        from music21 import analysis
+        p = stream.Part()
+        p.append(note.Note('C4'))
+        p.append(note.Note('E4'))
+        p.makeMeasures(inPlace=True)
+        p.recurse().notes[1].addLyric('::/o:5')
 
+        sr = analysis.reduction.ScoreReduction()
+        sr.score = p
+        self.assertIsInstance(sr.score, stream.Score)
+        post = sr.reduce()
+        self.assertEqual(len(post.parts), 2)
+        reduced = [n.nameWithOctave for n in post.parts[0].recurse().notes]
+        self.assertEqual(reduced, ['E5'])
 
     def testExtractionE(self):
         from music21 import analysis
@@ -1051,7 +1104,57 @@ class Test(unittest.TestCase):
         unused_post = sr.reduce()
         # post.show()
 
+    def testPartReductionDynamicOnBarline(self):
+        '''
+        A dynamic on a barline starts the span after the barline.
+        '''
+        from music21 import analysis
+        from music21 import dynamics
+        p = stream.Part()
+        p.id = 'solo'
+        for unused_i in range(3):
+            p.append(note.Note(quarterLength=4))
+        p.insert(0, dynamics.Dynamic('p'))
+        p.insert(4, dynamics.Dynamic('f'))
+        p.makeMeasures(inPlace=True)
+        s = stream.Score([p])
 
+        pr = analysis.reduction.PartReduction(s)
+        pr.process()
+        self._matchWeightedData(pr.getGraphHorizontalBarWeightedData(),
+                                [('solo', [[0.0, 4.0, 0.5, '#666666'],
+                                           [4.0, 4.0, 1.0, '#666666'],
+                                           [8.0, 4.0, 1.0, '#666666']])])
+
+        pr = analysis.reduction.PartReduction(s, fillByMeasure=False)
+        pr.process()
+        self._matchWeightedData(pr.getGraphHorizontalBarWeightedData(),
+                                [('solo', [[0.0, 4.0, 0.5, '#666666'],
+                                           [4.0, 8.0, 1.0, '#666666']])])
+
+    def testPartReductionDynamicBetweenSpans(self):
+        '''
+        A dynamic in a rest measure, or on the barline before it, starts
+        the next span.
+        '''
+        from music21 import analysis
+        from music21 import dynamics
+        for fOffset in (4, 5):
+            p = stream.Part()
+            p.id = 'solo'
+            p.append(note.Note(quarterLength=4))
+            p.append(note.Rest(quarterLength=4))
+            p.append(note.Note(quarterLength=4))
+            p.insert(0, dynamics.Dynamic('p'))
+            p.insert(fOffset, dynamics.Dynamic('f'))
+            p.makeMeasures(inPlace=True)
+            s = stream.Score([p])
+            target = [('solo', [[0.0, 4.0, 0.5, '#666666'],
+                                [8.0, 4.0, 1.0, '#666666']])]
+            for fillByMeasure in (True, False):
+                pr = analysis.reduction.PartReduction(s, fillByMeasure=fillByMeasure)
+                pr.process()
+                self._matchWeightedData(pr.getGraphHorizontalBarWeightedData(), target)
 
     def testPartReductionA(self):
         from music21 import analysis
@@ -1078,11 +1181,14 @@ class Test(unittest.TestCase):
 
 
     def _matchWeightedData(self, match, target):
-        '''Utility function to compare known data but not compare floating point weights.
         '''
+        Utility function to compare known data but not compare floating point weights.
+        '''
+        self.assertEqual(len(match), len(target))
         for partId, b in enumerate(target):
             a = match[partId]
             self.assertEqual(a[0], b[0])
+            self.assertEqual(len(a[1]), len(b[1]))
             for i, dataMatch in enumerate(a[1]):  # second item has data
                 dataTarget = b[1][i]
                 # start
@@ -1094,15 +1200,16 @@ class Test(unittest.TestCase):
                     dataMatch[2],
                     dataTarget[2],
                     msg=(f'for partId {partId}, entry {i}: '
-                         + f'should be {dataMatch[2]} <-> was {dataTarget[2]}')
+                         f'should be {dataMatch[2]} <-> was {dataTarget[2]}')
                 )
 
     def testPartReductionB(self, show=False):
-        '''Artificially create test cases.
         '''
+        Artificially create test cases.
+        '''
+        from music21 import analysis
         from music21 import dynamics
         from music21 import graph
-        from music21 import analysis
         durDynPairsA = [(1, 'mf'), (3, 'f'), (2, 'p'), (4, 'ff'), (2, 'mf')]
         durDynPairsB = [(1, 'mf'), (3, 'f'), (2, 'p'), (4, 'ff'), (2, 'mf')]
 
@@ -1120,7 +1227,7 @@ class Test(unittest.TestCase):
             s.insert(0, p)
             pCount += 1
 
-        if show is True:
+        if show:
             s.show()
 
         pr = analysis.reduction.PartReduction(s, normalize=False)
@@ -1139,16 +1246,61 @@ class Test(unittest.TestCase):
 
         self._matchWeightedData(match, target)
 
-        if show is True:
+        if show:
             p = graph.plot.Dolan(s, title='Dynamics')
             p.run()
 
+    def testPartReductionSpanBeforeFirstDynamic(self):
+        '''
+        The second measure is mf until its p.
+        '''
+        from music21 import analysis
+        from music21 import dynamics
+        p = stream.Part()
+        p.id = 'solo'
+        p.append(note.Note(quarterLength=4))
+        p.append(note.Note(quarterLength=4))
+        p.insert(0, dynamics.Dynamic('mf'))
+        p.insert(6, dynamics.Dynamic('p'))
+        p.makeMeasures(inPlace=True)
+        s = stream.Score([p])
+
+        pr = analysis.reduction.PartReduction(s)
+        pr.process()
+        match = pr.getGraphHorizontalBarWeightedData()
+        target = [('solo', [[0.0, 4.0, 1.0, '#666666'],
+                            [4.0, 2.0, 1.0, '#666666'],
+                            [6.0, 2.0, 0.35 / 0.55, '#666666']])]
+        self._matchWeightedData(match, target)
+
+    def testPartReductionSpanBeforeLateDynamic(self):
+        from music21 import analysis
+        from music21 import dynamics
+        p = stream.Part()
+        p.id = 'solo'
+        p.append(note.Note(quarterLength=4))
+        p.append(note.Note(quarterLength=4))
+        p.insert(2, dynamics.Dynamic('mf'))
+        p.makeMeasures(inPlace=True)
+        s = stream.Score([p])
+
+        def spans(pr):
+            pr.process()
+            return [(start, span) for start, span, unused_weight, unused_color
+                    in pr.getGraphHorizontalBarWeightedData()[0][1]]
+
+        self.assertEqual(spans(analysis.reduction.PartReduction(s)),
+                         [(0.0, 2.0), (2.0, 2.0), (4.0, 4.0)])
+        self.assertEqual(spans(analysis.reduction.PartReduction(s, fillByMeasure=False)),
+                         [(0.0, 2.0), (2.0, 6.0)])
+
 
     def testPartReductionC(self):
-        '''Artificially create test cases.
         '''
-        from music21 import dynamics
+        Artificially create test cases.
+        '''
         from music21 import analysis
+        from music21 import dynamics
 
         s = stream.Score()
         p1 = stream.Part()
@@ -1180,10 +1332,11 @@ class Test(unittest.TestCase):
 
 
     def testPartReductionD(self):
-        '''Artificially create test cases. Here, uses rests.
         '''
-        from music21 import dynamics
+        Artificially create test cases. Here, uses rests.
+        '''
         from music21 import analysis
+        from music21 import dynamics
 
         s = stream.Score()
         p1 = stream.Part()
@@ -1210,21 +1363,42 @@ class Test(unittest.TestCase):
         match = pr.getGraphHorizontalBarWeightedData()
         # print(match)
         target = [(0, [[2.0, 2.0, 1.0, '#666666'],
-                       [6.0, 2.0, 1 / 6, '#666666'],
-                       [10.0, 2.0, 1 / 6, '#666666']]),
-                  (1, [[2.0, 2.0, 7 / 9, '#666666'],
+                       [6.0, 2.0, 1/6, '#666666'],
+                       [10.0, 2.0, 1/6, '#666666']]),
+                  (1, [[2.0, 2.0, 7/9, '#666666'],
                        [6.0, 2.0, 0.6111111111111112, '#666666'],
                        [10.0, 2.0, 0.6111111111111112, '#666666']])]
         self._matchWeightedData(match, target)
         # p = graph.PlotDolan(s, title='Dynamics')
         # p.process()
 
+    def testPartReductionLeavesScore(self):
+        from music21 import analysis
+        from music21 import dynamics
+        p = stream.Part()
+        p.id = 'solo'
+        p.append(note.Note(quarterLength=4))
+        p.insert(0, dynamics.Dynamic('p'))
+        p.insert(2, dynamics.Dynamic('f'))
+        s = stream.Score([p])
+
+        pr = analysis.reduction.PartReduction(s)
+        pr.process()
+        self.assertEqual([d.quarterLength for d in p[dynamics.Dynamic]], [0.0, 0.0])
+        target = [('solo', [[0.0, 2.0, 0.5, '#666666'],
+                            [2.0, 2.0, 1.0, '#666666']])]
+        self._matchWeightedData(pr.getGraphHorizontalBarWeightedData(), target)
+
+        pr.process()
+        self._matchWeightedData(pr.getGraphHorizontalBarWeightedData(), target)
+
 
     def testPartReductionE(self):
-        '''Artificially create test cases.
         '''
-        from music21 import dynamics
+        Artificially create test cases.
+        '''
         from music21 import analysis
+        from music21 import dynamics
         s = stream.Score()
         p1 = stream.Part()
         p1.id = 0
@@ -1247,7 +1421,7 @@ class Test(unittest.TestCase):
         s.insert(0, p2)
         # s.show()
         pr = analysis.reduction.PartReduction(s, fillByMeasure=True,
-                    segmentByTarget=False, normalize=False)
+                                              segmentByTarget=False, normalize=False)
         pr.process()
         target = pr.getGraphHorizontalBarWeightedData()
         match = [(0, [[0.0, 4.0, 0.178571428571, '#666666'],
@@ -1260,7 +1434,7 @@ class Test(unittest.TestCase):
         self._matchWeightedData(match, target)
 
         pr = analysis.reduction.PartReduction(s, fillByMeasure=False,
-                    segmentByTarget=True, normalize=False)
+                                              segmentByTarget=True, normalize=False)
         pr.process()
         target = pr.getGraphHorizontalBarWeightedData()
         match = [(0, [[0.0, 2.0, 0.05, '#666666'],
@@ -1277,7 +1451,7 @@ class Test(unittest.TestCase):
 
 
         pr = analysis.reduction.PartReduction(s, fillByMeasure=False,
-                    segmentByTarget=False)
+                                              segmentByTarget=False)
         pr.process()
         target = pr.getGraphHorizontalBarWeightedData()
         # print(target)
@@ -1291,15 +1465,17 @@ class Test(unittest.TestCase):
 
 
         pr = analysis.reduction.PartReduction(s, fillByMeasure=True,
-                    segmentByTarget=True)
+                                              segmentByTarget=True)
         pr.process()
         target = pr.getGraphHorizontalBarWeightedData()
         match = [(0, [[0.0, 2.0, 0.3888888888888, '#666666'],
                       [2.0, 2.0, 1.0, '#666666'],
+                      [4.0, 2.0, 1.0, '#666666'],
                       [6.0, 2.0, 0.166666666667, '#666666'],
                       [8.0, 4.0, 0.166666666667, '#666666']]),
                  (1, [[0.0, 2.0, 0.6111111111111112, '#666666'],
                       [2.0, 2.0, 0.7777777777777776, '#666666'],
+                      [4.0, 2.0, 0.7777777777777776, '#666666'],
                       [6.0, 2.0, 0.611111111111111, '#666666'],
                       [8.0, 4.0, 0.611111111111111, '#666666']])]
         self._matchWeightedData(match, target)
@@ -1324,8 +1500,8 @@ class TestExternal(unittest.TestCase):
     show = True
 
     def testPartReductionB(self):
-        t = Test()
-        t.testPartReductionB(show=self.show)
+        test = Test()
+        test.testPartReductionB(show=self.show)
 
 
 # ------------------------------------------------------------------------------

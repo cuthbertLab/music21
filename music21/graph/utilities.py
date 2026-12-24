@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         graph/utilities.py
 # Purpose:      Functions for finding external modules, manipulating colors, etc.
@@ -6,32 +5,31 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2022 Michael Scott Asato Cuthbert,
-#               and the music21 Project
+# Copyright:    Copyright © 2009-2023 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Functions for finding external modules, converting colors to Matplotlib colors, etc.
 '''
-import unittest
+from __future__ import annotations
+
 from collections import namedtuple
 import typing as t
-
-import webcolors  # type: ignore
+import unittest
+import webcolors  # type: ignore  # no typing in module
 
 # TODO: Move _missingImport to environment or common so this is unnecessary.
 from music21.base import _missingImport
-
 from music21 import common
+from music21 import environment
 from music21 import exceptions21
 from music21 import pitch
 
-from music21 import environment
 environLocal = environment.Environment('graph.utilities')
 
 
 ExtendedModules = namedtuple('ExtendedModules',
-                             ['matplotlib', 'Axes3D', 'collections', 'patches', 'plt', 'networkx'])
+                             ['matplotlib', 'Axes3D', 'collections', 'patches', 'plt'])
 
 
 def getExtendedModules():
@@ -39,7 +37,7 @@ def getExtendedModules():
     this is done inside a function, so that the slow import of matplotlib is not done
     in ``from music21 import *`` unless it's actually needed.
 
-    Returns a namedtuple: (matplotlib, Axes3D, collections, patches, plt, networkx)
+    Returns a namedtuple: (matplotlib, Axes3D, collections, patches, plt)
     '''
     if 'matplotlib' in _missingImport:
         raise GraphException(
@@ -63,13 +61,7 @@ def getExtendedModules():
     # from matplotlib.colors import colorConverter
     import matplotlib.pyplot as plt  # type: ignore
 
-    try:
-        # noinspection PyPackageRequirements
-        import networkx  # type: ignore
-    except ImportError:  # pragma: no cover
-        networkx = None  # use for testing
-
-    return ExtendedModules(matplotlib, Axes3D, collections, patches, plt, networkx)
+    return ExtendedModules(matplotlib, Axes3D, collections, patches, plt)
 
 # ------------------------------------------------------------------------------
 
@@ -91,7 +83,7 @@ def accidentalLabelToUnicode(label):
     'B♭4'
 
     Since matplotlib's default fonts do not support double sharps or double flats,
-    etc. these are converted as best we can...
+    etc. these are converted as best we can.
 
     >>> graph.utilities.accidentalLabelToUnicode('B--4')
     'B♭♭4'
@@ -100,7 +92,7 @@ def accidentalLabelToUnicode(label):
         return label
     for modifier, unicodeAcc in pitch.unicodeFromModifier.items():
         if modifier != '' and modifier in label and modifier in ('-', '#'):
-            # ideally eventually matplotlib will do the other accidentals...
+            # ideally eventually matplotlib will do the other accidentals
             label = label.replace(modifier, unicodeAcc)
             break
 
@@ -180,7 +172,7 @@ def getColor(color):
             if len(color) == 1:
                 color = [color[0], color[0], color[0]]
             # convert to 0 100% values as strings with % symbol
-            colorStrList = t.cast(t.Tuple[str, str, str], tuple(str(x * 100) + '%' for x in color))
+            colorStrList = t.cast(tuple[str, str, str], tuple(str(x * 100) + '%' for x in color))
             return webcolors.rgb_percent_to_hex(colorStrList)
         else:  # assume integers
             return webcolors.rgb_to_hex(tuple(color))

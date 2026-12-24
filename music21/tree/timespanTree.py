@@ -1,13 +1,11 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         tree/timespanTree.py
 # Purpose:      Subclasses of tree.trees.OffsetTree for manipulation
 #
-# Authors:      Josiah Wolf Oberholtzer
+# Authors:      Joséphine Wolf Oberholtzer
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2013-16 Michael Scott Asato Cuthbert and the music21
-#               Project
+# Copyright:    Copyright © 2013-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -15,7 +13,9 @@ Tools for grouping elements, timespans, and especially
 pitched elements into kinds of searchable tree organized by start and stop offsets
 and other positions.
 '''
-import collections.abc
+from __future__ import annotations
+
+from collections.abc import Generator, Iterable
 import itertools
 import random
 import typing as t
@@ -24,11 +24,17 @@ import unittest
 import more_itertools
 
 from music21 import common
+from music21 import environment
 from music21 import exceptions21
 
-from music21.tree import spans, trees
+from music21.tree import spans
+from music21.tree import trees
 
-from music21 import environment
+
+if t.TYPE_CHECKING:
+    from music21.tree.verticality import VerticalitySequence
+
+
 environLocal = environment.Environment('tree.timespanTree')
 
 
@@ -44,7 +50,7 @@ class TimespanTree(trees.OffsetTree):
     like all :class:`~music21.tree.trees.OffsetTree` objects, for searching large scores
     quickly by time.
 
-    While you can construct an TimespanTree by hand, inserting timespans one at
+    While you can construct a TimespanTree by hand, inserting timespans one at
     a time, the common use-case is to construct the TimespanTree from an entire
     score at once:
 
@@ -99,7 +105,7 @@ class TimespanTree(trees.OffsetTree):
     (26.5, 9.5)
 
     Example: Remove neighbor tones from the Bach chorale.  (It's actually quite viscous
-    in its pruning...)
+    in its pruning.)
 
     Here in Alto, measure 7, there's a neighbor tone E#.
 
@@ -124,9 +130,10 @@ class TimespanTree(trees.OffsetTree):
     ...             scoreTree.removeTimespan(horizontality[2])
     ...             scoreTree.insert(merged)
 
-
-    >>> #_DOCS_SHOW newBach = tree.toStream.partwise(scoreTree, templateStream=bach)
-    >>> #_DOCS_SHOW newBach.parts['#Alto'].measure(7).show('text')
+    >>> alto = bach.parts['#Alto']
+    >>> altoTree = scoreTree.toPartwiseTimespanTrees()[alto]
+    >>> newAlto = tree.toStream.chordified(altoTree, templateStream=alto)
+    >>> newAlto.measure(7).show('text')
     {0.0} <music21.chord.Chord F#4>
     {1.5} <music21.chord.Chord F#3>
     {2.0} <music21.chord.Chord C#4>
@@ -143,14 +150,13 @@ class TimespanTree(trees.OffsetTree):
         TimespanTree is an extended AVL tree because each node in the
         tree keeps track of not just the start offsets of PitchedTimespans
         stored at that node, but also the earliest and latest stop offset of
-        all PitchedTimespans stores at both that node and all nodes which are
-        children of that node. This lets us quickly located PitchedTimespans
+        all PitchedTimespans stored at both that node and all nodes which are
+        children of that node. This lets us quickly locate PitchedTimespans
         which overlap offsets or which are contained within ranges of offsets.
         This also means that the contents of a TimespanTree are always
         sorted.
 
     OMIT_FROM_DOCS
-
 
     TODO: Doc examples for all functions, including privates.
     '''
@@ -161,7 +167,7 @@ class TimespanTree(trees.OffsetTree):
         # if hasattr(x, 'element'):
         #     return x.element.sortTuple()[2:]
         # elif isinstance(x, TimespanTree) and x.source is not None:
-        #     environLocal.printDebug("Timespan tree added to Tree...nope...")
+        #     environLocal.printDebug("Timespan tree added to Tree: nope.")
         #     return x.source.sortTuple()[2:]
         # else:
         #     return x.endTime  # PitchedTimespan with no Element!
@@ -172,7 +178,7 @@ class TimespanTree(trees.OffsetTree):
     def elementEndTime(el, unused_node):
         '''
         Use so that both OffsetTrees, which have elements which do not have a .endTime, and
-        TimespanTrees, which have element that have an .endTime but not a duration, can
+        TimespanTrees, which have elements that have an .endTime but not a duration, can
         use most of the same code.
         '''
         return el.endTime
@@ -181,7 +187,7 @@ class TimespanTree(trees.OffsetTree):
         r'''
         Gets index of a TimeSpan in a TimespanTree.
 
-        Since Timespans do not have .sites, there is only one offset to deal with...
+        Since Timespans do not have .sites, there is only one offset to deal with
 
         >>> tsList = [(0, 2), (0, 9), (1, 1), (2, 3), (3, 4),
         ...           (4, 9), (5, 6), (5, 8), (6, 8), (7, 7)]
@@ -190,8 +196,7 @@ class TimespanTree(trees.OffsetTree):
         >>> tsTree.insert(ts)
 
         >>> for timespan in ts:
-        ...     print("%r %s" % (timespan, tsTree.index(timespan)))
-        ...
+        ...     print(f'{timespan!r} {tsTree.index(timespan)}')
         <Timespan 0.0 2.0> 0
         <Timespan 0.0 9.0> 1
         <Timespan 1.0 1.0> 2
@@ -219,28 +224,32 @@ class TimespanTree(trees.OffsetTree):
         '''
         this is just for mimicking elements as streams.
 
-        Changed in v7 -- this was always meant to be a property, but was
-        incorrectly a method earlier.
+        * Changed in v7: this was always meant to be a property, but was
+          incorrectly a method earlier.
         '''
         return self.lowestPosition()
 
     def removeTimespanList(self, elements, offsets=None, runUpdate=True):
         '''
-        this will eventually be different from above...
+        this will eventually be different from above
         '''
         self.removeElements(elements, offsets, runUpdate)
 
     def removeTimespan(self, elements, offsets=None, runUpdate=True):
         '''
-        this will eventually be different from above...
+        this will eventually be different from above.
         '''
         self.removeElements(elements, offsets, runUpdate)
 
-    def findNextPitchedTimespanInSameStreamByClass(self, pitchedTimespan, classList=None):
+    def findNextPitchedTimespanInSameStreamByClass(
+        self,
+        pitchedTimespan: spans.PitchedTimespan,
+        classList=None
+    ) -> spans.PitchedTimespan | None:
         r'''
         Finds next element timespan in the same stream class as `PitchedTimespan`.
 
-        Default classList is (stream.Part, )
+        Default classList is (stream.Part,)
 
         >>> score = corpus.parse('bwv66.6')
         >>> scoreTree = score.asTimespans(classList=(note.Note,))
@@ -269,7 +278,7 @@ class TimespanTree(trees.OffsetTree):
         if classList is None:
             classList = (stream.Part,)
         if not isinstance(pitchedTimespan, spans.PitchedTimespan):
-            message = f'PitchedTimespan {pitchedTimespan!r}, must be an PitchedTimespan'
+            message = f'PitchedTimespan {pitchedTimespan!r}, must be a PitchedTimespan'
             raise TimespanTreeException(message)
         verticality = self.getVerticalityAt(pitchedTimespan.offset)
         while verticality is not None:
@@ -281,9 +290,13 @@ class TimespanTree(trees.OffsetTree):
                         pitchedTimespan.getParentageByClass(classList)):
                     return nextPitchedTimespan
 
-    def findPreviousPitchedTimespanInSameStreamByClass(self, pitchedTimespan, classList=None):
+    def findPreviousPitchedTimespanInSameStreamByClass(
+        self,
+        pitchedTimespan: spans.PitchedTimespan,
+        classList=None
+    ) -> spans.PitchedTimespan | None:
         r'''
-        Finds next element timespan in the same Part/Measure, etc. (specify in classList) as
+        Finds previous element timespan in the same Part/Measure, etc. (specify in classList) as
         the `pitchedTimespan`.
 
         >>> score = corpus.parse('bwv66.6')
@@ -313,7 +326,7 @@ class TimespanTree(trees.OffsetTree):
         if classList is None:
             classList = (stream.Part,)
         if not isinstance(pitchedTimespan, spans.PitchedTimespan):
-            message = f'PitchedTimespan {pitchedTimespan!r}, must be an PitchedTimespan'
+            message = f'PitchedTimespan {pitchedTimespan!r}, must be a PitchedTimespan'
             raise TimespanTreeException(message)
         verticality = self.getVerticalityAt(pitchedTimespan.offset)
         while verticality is not None:
@@ -359,8 +372,7 @@ class TimespanTree(trees.OffsetTree):
         ...     for verticality in subsequence:
         ...         verticalityChord = verticality.toChord()
         ...         print(f'\t[{verticality.measureNumber}] '
-        ...               + f'{verticality}: {verticalityChord.isConsonant()}')
-        ...
+        ...               f'{verticality}: {verticalityChord.isConsonant()}')
         Subsequence:
             [2] <music21.tree.verticality.Verticality 6.0 {E3 E4 G#4 B4}>: True
             [2] <music21.tree.verticality.Verticality 6.5 {E3 D4 G#4 B4}>: False
@@ -437,8 +449,8 @@ class TimespanTree(trees.OffsetTree):
 
     def iterateVerticalities(
         self,
-        reverse=False,
-    ):
+        reverse: bool = False,
+    ) -> Generator['music21.tree.verticality.Verticality', None, None]:
         r'''
         Iterates all vertical moments in this TimespanTree, represented as
         :class:`~music21.tree.verticality.Verticality` objects.
@@ -484,6 +496,8 @@ class TimespanTree(trees.OffsetTree):
         <music21.tree.verticality.Verticality 30.0 {A#2 C#4 E4 F#4}>
         <music21.tree.verticality.Verticality 29.5 {A#2 F#3 D4 F#4}>
         '''
+        if self.rootNode is None:
+            return
         if reverse:
             offset = self.highestPosition()
             verticality = self.getVerticalityAt(offset)
@@ -503,7 +517,7 @@ class TimespanTree(trees.OffsetTree):
 
     def iterateVerticalitiesNwise(
             self, n: int = 3, *, reverse: bool = False, padEnd: bool = False
-    ) -> t.Generator['music21.tree.verticality.VerticalitySequence', None, None]:
+    ) -> Generator[VerticalitySequence, None, None]:
         r'''
         Iterates :class:`~music21.tree.verticality.Verticality` objects in groups of length `n`.
 
@@ -575,8 +589,7 @@ class TimespanTree(trees.OffsetTree):
             (36.0 {})
             ]>
 
-
-        Changed in v8 -- added padEnd.  Streams with fewer than n elements
+        * Changed in v8: added padEnd.  Streams with fewer than n elements
             also return an empty sentinel entry.
         '''
         from music21.tree.verticality import VerticalitySequence, Verticality
@@ -637,8 +650,7 @@ class TimespanTree(trees.OffsetTree):
         ()
 
         >>> for timespan in scoreTree.elementsOverlappingOffset(0.1):
-        ...     print("%r, %s" % (timespan, timespan.part.id))
-        ...
+        ...     print(f'{timespan!r}, {timespan.part.id}')
         <PitchedTimespan (0.0 to 0.5) <music21.note.Note C#>>, Soprano
         <PitchedTimespan (0.0 to 0.5) <music21.note.Note A>>, Tenor
         <PitchedTimespan (0.0 to 0.5) <music21.note.Note A>>, Bass
@@ -649,8 +661,7 @@ class TimespanTree(trees.OffsetTree):
 
         >>> scoreTree.splitAt(0.1)
         >>> for timespan in scoreTree.elementsStartingAt(0.1):
-        ...     print("%r, %s" % (timespan, timespan.part.id))
-        ...
+        ...     print(f'{timespan!r}, {timespan.part.id}')
         <PitchedTimespan (0.1 to 0.5) <music21.note.Note C#>>, Soprano
         <PitchedTimespan (0.1 to 0.5) <music21.note.Note A>>, Tenor
         <PitchedTimespan (0.1 to 0.5) <music21.note.Note A>>, Bass
@@ -659,7 +670,7 @@ class TimespanTree(trees.OffsetTree):
         >>> scoreTree.elementsOverlappingOffset(0.1)
         ()
         '''
-        if not isinstance(offsets, collections.abc.Iterable):
+        if not isinstance(offsets, Iterable):
             offsets = [offsets]
         for offset in offsets:
             overlaps = self.elementsOverlappingOffset(offset)
@@ -680,12 +691,13 @@ class TimespanTree(trees.OffsetTree):
         Used by reduceChords.  May disappear at any time without a deprecation
         notice.
         '''
-        partwiseTimespanTrees = {}
-        for part in self.allParts():
-            partwiseTimespanTrees[part] = TimespanTree()
+        partwiseTimespans = {part: [] for part in self.allParts()}
         for timespan in self:
-            partwiseTimespanTree = partwiseTimespanTrees[timespan.part]
-            partwiseTimespanTree.insert(timespan)
+            partwiseTimespans[timespan.part].append(timespan)
+        partwiseTimespanTrees = {}
+        for part, timespans in partwiseTimespans.items():
+            partwiseTimespanTrees[part] = TimespanTree()
+            partwiseTimespanTrees[part].insert(timespans)
         return partwiseTimespanTrees
 
     @staticmethod
@@ -704,7 +716,7 @@ class TimespanTree(trees.OffsetTree):
         ...     print(part)
         ...     horizontality = unwrapped[part]
         ...     for timespan in horizontality:
-        ...         print('\t%r' % timespan)
+        ...         print(f'\t{timespan!r}')
         ...
         <music21.stream.Part Alto>
             <PitchedTimespan (0.0 to 1.0) <music21.note.Note E>>
@@ -730,11 +742,33 @@ class TimespanTree(trees.OffsetTree):
     # PUBLIC PROPERTIES #
 
     def allParts(self):
-        parts = set()
-        for timespan in self:
-            parts.add(timespan.part)
-        parts = sorted(parts, key=lambda x: x.getInstrument().partId)
-        return parts
+        '''
+        Returns a list of the parts that the timespans in this tree belong to.
+
+        If the tree's source has parts (such as a Score), the parts are returned
+        in the order they appear in the source.  Other parts come after them,
+        sorted by the partId of their instrument.
+
+        Parts do not need a partId:
+
+        >>> upper = stream.Part([instrument.Instrument(), note.Note('E4')])
+        >>> lower = stream.Part([instrument.Instrument(), note.Note('C3')])
+        >>> score = stream.Score([upper, lower])
+        >>> scoreTree = score.asTimespans()
+        >>> scoreTree.allParts() == [upper, lower]
+        True
+        '''
+        parts = {timespan.part for timespan in self}
+        source = self.source
+        sourceOrder = {}
+        if source is not None and hasattr(source, 'parts'):
+            sourceOrder = {id(part): i for i, part in enumerate(source.parts)}
+
+        def sortKey(part):
+            partId = part.getInstrument().partId
+            return (sourceOrder.get(id(part), len(sourceOrder)), partId is None, str(partId))
+
+        return sorted(parts, key=sortKey)
 
     def maximumOverlap(self):
         '''
@@ -785,9 +819,9 @@ class TimespanTree(trees.OffsetTree):
     @property
     def element(self):
         '''
-        defined so a TimespanTree can be used like an PitchedTimespan
+        defined so a TimespanTree can be used like a PitchedTimespan
 
-        TODO: Look at subclassing or at least deriving from a common base...
+        TODO: Look at subclassing or at least deriving from a common base.
         '''
         return common.unwrapWeakref(self._source)
 
@@ -799,9 +833,9 @@ class TimespanTree(trees.OffsetTree):
 class Test(unittest.TestCase):
 
     def testGetVerticalityAtWithKey(self):
-        from music21 import stream
         from music21 import key
         from music21 import note
+        from music21 import stream
         s = stream.Stream()
         s.insert(0, key.Key('C'))
         s.insert(0, note.Note('F#4'))
@@ -809,6 +843,22 @@ class Test(unittest.TestCase):
         v = scoreTree.getVerticalityAt(0.0)
         ps = v.pitchSet
         self.assertEqual(len(ps), 1)
+
+    def testIterateVerticalitiesEmptyTree(self):
+        emptyTree = TimespanTree()
+        self.assertEqual(list(emptyTree.iterateVerticalities()), [])
+        self.assertEqual(list(emptyTree.iterateVerticalities(reverse=True)), [])
+        self.assertEqual(list(emptyTree.iterateVerticalitiesNwise()), [])
+
+    def testToPartwiseTimespanTrees(self):
+        from music21 import corpus
+        from music21 import note
+        score = corpus.parse('bwv66.6')
+        scoreTree = score.asTimespans(classList=(note.Note,))
+        partwise = scoreTree.toPartwiseTimespanTrees()
+        self.assertEqual(list(partwise), list(score.parts))
+        for part, subtree in partwise.items():
+            self.assertEqual(list(subtree), [ts for ts in scoreTree if ts.part is part])
 
     def testTimespanTree(self):
         for attempt in range(100):
@@ -841,9 +891,8 @@ class Test(unittest.TestCase):
                                  max(x.endTime for x in currentTimespansInList))
                 self.assertEqual(tsTree.lowestPosition(), currentPosition)
                 self.assertEqual(tsTree.endTime, currentEndTime)
-                # pylint: disable=consider-using-enumerate
-                for j in range(len(currentTimespansInTree)):
-                    self.assertEqual(currentTimespansInList[j], currentTimespansInTree[j])
+                for inList, inTree in zip(currentTimespansInList, currentTimespansInTree):
+                    self.assertEqual(inList, inTree)
 
             random.shuffle(tss)
             while tss:
@@ -864,9 +913,8 @@ class Test(unittest.TestCase):
                                      max(x.endTime for x in currentTimespansInList))
                     self.assertEqual(tsTree.lowestPosition(), currentPosition)
                     self.assertEqual(tsTree.endTime, currentEndTime)
-                    # pylint: disable=consider-using-enumerate
-                    for i in range(len(currentTimespansInTree)):
-                        self.assertEqual(currentTimespansInList[i], currentTimespansInTree[i])
+                    for inList, inTree in zip(currentTimespansInList, currentTimespansInTree):
+                        self.assertEqual(inList, inTree)
 # -----------------------------------------------------------------------------
 
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         musicxml/xmlObjects.py
 # Purpose:      MusicXML objects for conversion to and from music21
@@ -6,12 +5,14 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2022 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2024 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
-import re
+from __future__ import annotations
 
 from collections import OrderedDict
+import re
+
 # these single-entity tags are bundled together.
 from music21 import articulations
 from music21 import exceptions21
@@ -21,7 +22,7 @@ DYNAMIC_MARKS = ['p', 'pp', 'ppp', 'pppp', 'ppppp', 'pppppp',
                  'f', 'ff', 'fff', 'ffff', 'fffff', 'ffffff',
                  'mp', 'mf', 'sf', 'sfp', 'sfpp', 'fp', 'rf', 'rfz', 'sfz', 'sffz', 'fz',
                  'n', 'pf', 'sfzp',  # musicxml 3.1
-                 'other-dynamics'  # non-empty...
+                 'other-dynamics'  # non-empty
                  ]
 
 ARTICULATION_MARKS = OrderedDict(
@@ -65,10 +66,11 @@ TECHNICAL_MARKS = OrderedDict([('up-bow', articulations.UpBow),
                                ('stopped', articulations.Stopped),
                                ('snap-pizzicato', articulations.SnapPizzicato),
                                ('string', articulations.StringIndication),
-                               ('hammer-on', articulations.HammerOn),
-                               ('pull-off', articulations.PullOff),
-                               # bend not implemented because it needs many subcomponents
-                               # ('bend', articulations.FretBend),
+                               # hammer-on and pull-off not implemented because handled
+                               # in method objectAttachedSpannersToTechnicals of m21ToXml.py
+                               # ('hammer-on', articulations.HammerOn),
+                               # ('pull-off', articulations.PullOff),
+                               ('bend', articulations.FretBend),
                                ('tap', articulations.FretTap),
                                ('fret', articulations.FretIndication),
                                ('heel', articulations.OrganHeel),
@@ -88,22 +90,22 @@ TECHNICAL_MARKS_REV[articulations.Harmonic] = 'harmonic'
 # NON-spanner ornaments that go into Expressions
 ORNAMENT_MARKS = {'trill-mark': expressions.Trill,
                   'turn': expressions.Turn,
-                  # TODO: 'delayed-turn'
+                  'delayed-turn': expressions.Turn,
                   'inverted-turn': expressions.InvertedTurn,
-                  # TODO: 'delayed-inverted-turn'
+                  'delayed-inverted-turn': expressions.InvertedTurn,
                   # TODO: 'vertical-turn'
                   'shake': expressions.Shake,
                   'mordent': expressions.Mordent,
                   'inverted-mordent': expressions.InvertedMordent,
                   'schleifer': expressions.Schleifer,
                   'other-ornament': expressions.Ornament
-                  # TODO: 'accidental-mark' -- something else...
+                  # TODO: 'accidental-mark' -- something else
                   }
 
 # ------------------------------------------------------------------------------
 
 class MusicXMLException(exceptions21.Music21Exception):
-    def __init__(self, message):
+    def __init__(self, message: str):
         super().__init__(message)
         self.measureNumber: str = ''
         self.partName: str = ''
@@ -130,7 +132,6 @@ class MusicXMLWarning(UserWarning):
 # ------------------------------------------------------------------------------
 # helpers
 STYLE_ATTRIBUTES_YES_NO_TO_BOOL = ('hideObjectOnPrint', )
-STYLE_ATTRIBUTES_STR_NONE_TO_NONE = ('enclosure', )
 
 
 def yesNoToBoolean(value):
@@ -153,7 +154,6 @@ def booleanToYesNo(value):
 
     >>> musicxml.xmlObjects.booleanToYesNo(5)
     'yes'
-
     '''
     if value:  # purposely not "is True"
         return 'yes'
@@ -168,11 +168,10 @@ def fractionToPercent(value):
     >>> musicxml.xmlObjects.fractionToPercent(0.25)
     '25'
 
-    Only does whole numbers for now...
+    Only does whole numbers for now:
 
     >>> musicxml.xmlObjects.fractionToPercent(0.251)
     '25'
-
     '''
     return str(int(value * 100))
 
@@ -204,7 +203,6 @@ def isValidXSDID(text):
 
     >>> musicxml.xmlObjects.isValidXSDID(12345)
     False
-
     '''
     if not isinstance(text, str):
         return False

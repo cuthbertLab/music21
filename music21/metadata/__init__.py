@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         metadata.py
 # Purpose:      music21 classes for representing score and work metadata
@@ -7,8 +6,7 @@
 #               Greg Chapman
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010-22 Michael Scott Asato Cuthbert and the music21
-#               Project
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -56,7 +54,7 @@ In the v8 implementation, contributor roles are treated the same as other
 non-contributor metadata.  Music21 includes a list of supported property terms,
 which are pulled from Dublin Core (namespace = 'dcterms'), MARC Relator codes
 (namespace = 'marcrel'), and Humdrum (namespace = 'humdrum').  Each property
-term is assigned a unique name (e.g. 'composer', 'alternativeTitle', etc).
+term is assigned a unique name (e.g. 'composer', 'alternativeTitle', etc.).
 
 Each metadata property can be specified by 'uniqueName' or by 'namespace:name'.
 For example: `md['composer']` and `md['marcrel:CMP']` are equivalent, as are
@@ -129,62 +127,106 @@ whether the text has been translated,
 as well as an encoding scheme, that specifies which standard should be used to parse
 the string.  See metadata/primitives.py for more information.
 '''
+from __future__ import annotations
 
-from collections import namedtuple
-from dataclasses import dataclass
-import os
+__all__ = [
+    'AmbitusShort',
+    'Metadata',
+    'RichMetadata',
+
+    'Contributor',
+    'Copyright',
+    'Creator',
+    'Date',
+    'DateBetween',
+    'DatePrimitive',
+    'DateRelative',
+    'DateSelection',
+    'DateSingle',
+    'Imprint',
+    'Text',
+    'ValueType',
+
+    'PropertyDescription',
+
+    'bundles',
+    'caching',
+    'primitives',
+    'properties',
+]
+
+from collections.abc import Iterable
+import datetime
 import pathlib
 import re
-import copy
-import datetime
-import unittest
 import typing as t
+from typing import overload
 
 from music21 import base
 from music21 import common
+from music21.common.types import DocOrder, OffsetQL
 from music21 import defaults
+from music21 import environment
 from music21 import exceptions21
-from music21.common import deprecated
+from music21 import interval
 
-
-from music21.metadata import properties
-from music21.metadata.properties import PropertyDescription
 from music21.metadata import bundles
 from music21.metadata import caching
 from music21.metadata import primitives
-from music21.metadata.primitives import (Date, DateSingle, DateRelative, DateBetween,
-                                         DateSelection, Text, Contributor, Creator,
-                                         Imprint, Copyright, ValueType)
+from music21.metadata.primitives import (
+    Contributor,
+    Copyright,
+    Creator,
+    Date,
+    DateBetween,
+    DatePrimitive,
+    DateRelative,
+    DateSelection,
+    DateSingle,
+    Imprint,
+    Text,
+    ValueType,
+)
+from music21.metadata import properties
+from music21.metadata.properties import PropertyDescription
 
-from music21.metadata import testMetadata
+
+if t.TYPE_CHECKING:
+    from music21 import key
+    from music21 import meter
+    from music21 import tempo
+
+
 # -----------------------------------------------------------------------------
+environLocal = environment.Environment('metadata')
 
-__all__ = [
-    'Metadata',
-    'RichMetadata',
-    'AmbitusShort',
-]
+class AmbitusShort(t.NamedTuple):
+    '''
+    A namedtuple representing the ambitus (range) using ints and strings
 
-from music21 import environment
-environLocal = environment.Environment(os.path.basename(__file__))
-
-AmbitusShort = namedtuple('AmbitusShort',
-                          ['semitones', 'diatonic', 'pitchLowest', 'pitchHighest'])
+    >>> metadata.AmbitusShort(7, 'P5', 'B3', 'F#4')
+    AmbitusShort(semitones=7, diatonic='P5', pitchLowest='B3', pitchHighest='F#4')
+    '''
+    semitones: int
+    diatonic: str
+    pitchLowest: str
+    pitchHighest: str
 
 # -----------------------------------------------------------------------------
 
 
 class Metadata(base.Music21Object):
     r'''
-    Metadata represent data for a work or fragment, including title, composer,
-    dates, and other relevant information.
+    Metadata objects contain information about a work, including title, composer,
+    dates, and other relevant information. Metadata objects can also cover a fragment
+    of a Score such as individual parts or a range of measures.
 
     Metadata is a :class:`~music21.base.Music21Object` subclass, meaning that it
     can be positioned on a Stream by offset and have a
     :class:`~music21.duration.Duration`.
 
-    In many cases, each Stream will have a single Metadata object at the zero
-    offset position.
+    In many cases, each Stream will have a single Metadata object at the zero-offset
+    position.
 
     To get a simple string, use attribute-style access by unique name.
     Some workIds from music21 v7 have been renamed (e.g. 'date' has been renamed
@@ -237,28 +279,35 @@ class Metadata(base.Music21Object):
 
     # INITIALIZER #
 
-    def __init__(self, *args, **keywords):
-        super().__init__()
-
-        self._contents: t.Dict[str, t.List[ValueType]] = {}
-
-        # TODO: check pickling, etc.
+    def __init__(self, **keywords) -> None:
+        m21BaseKeywords: dict[str, t.Any] = {}
+        myKeywords: dict[str, t.Any] = {}
 
         # We allow the setting of metadata values (attribute-style) via **keywords.
         # Any keywords that are uniqueNames, grandfathered workIds, or grandfathered
         # workId abbreviations can be set this way.
-        for attr in keywords:
+        for attr, value in keywords.items():
             if attr in properties.ALL_LEGAL_ATTRIBUTES:
-                setattr(self, attr, keywords[attr])
+                myKeywords[attr] = value
+            else:
+                m21BaseKeywords[attr] = value
+
+        super().__init__(**m21BaseKeywords)
+        self._contents: dict[str, list[ValueType]] = {}
+
+        for attr, value in myKeywords.items():
+            setattr(self, attr, value)
 
         self['software'] = [defaults.software]
+        # TODO: check pickling, etc.
 
 # -----------------------------------------------------------------------------
 # Public APIs
 
     def add(self,
             name: str,
-            value: t.Union[t.Any, t.Iterable[t.Any]]):
+            value: t.Any|Iterable[t.Any],
+            ) -> None:
         '''
         Adds a single item or multiple items with this name, leaving any existing
         items with this name in place.
@@ -296,12 +345,12 @@ class Metadata(base.Music21Object):
         '''
         self._add(name, value, isCustom=False)
 
-    def getCustom(self, name: str) -> t.Tuple[ValueType, ...]:
+    def getCustom(self, name: str) -> tuple[ValueType, ...]:
         '''
         Gets any custom-named metadata items. The name can be free-form,
         or it can be a custom 'namespace:name'.
 
-        getCustom always returns t.Tuple[Text, ...], which may be empty.
+        getCustom always returns tuple[Text, ...], which may be empty.
 
         >>> md = metadata.Metadata()
         >>> md.setCustom('measure with 2nd ending', 'measure 128')
@@ -323,7 +372,7 @@ class Metadata(base.Music21Object):
         '''
         return self._get(name, isCustom=True)
 
-    def addCustom(self, name: str, value: t.Union[t.Any, t.Iterable[t.Any]]):
+    def addCustom(self, name: str, value: t.Any|Iterable[t.Any]):
         '''
         Adds any custom-named metadata items. The name can be free-form,
         or it can be a custom 'namespace:name'.
@@ -352,7 +401,7 @@ class Metadata(base.Music21Object):
         '''
         self._add(name, value, isCustom=True)
 
-    def setCustom(self, name: str, value: t.Union[t.Any, t.Iterable[t.Any]]):
+    def setCustom(self, name: str, value: t.Any|Iterable[t.Any]):
         '''
         Sets any custom-named metadata items (deleting any existing such items).
         The name can be free-form, or it can be a custom 'namespace:name'.
@@ -384,7 +433,7 @@ class Metadata(base.Music21Object):
 #   A few utility routines for clients calling public APIs
 
     @staticmethod
-    def uniqueNameToNamespaceName(uniqueName: str) -> t.Optional[str]:
+    def uniqueNameToNamespaceName(uniqueName: str) -> str|None:
         '''
         Translates a unique name to the associated standard property's
         namespace name (i.e. the property's name in the form 'namespace:name').
@@ -410,7 +459,7 @@ class Metadata(base.Music21Object):
         return properties.UNIQUE_NAME_TO_NAMESPACE_NAME.get(uniqueName, None)
 
     @staticmethod
-    def namespaceNameToUniqueName(namespaceName: str) -> t.Optional[str]:
+    def namespaceNameToUniqueName(namespaceName: str) -> str|None:
         '''
         Translates a standard property namespace name ('namespace:name') to that
         standard property's uniqueName.
@@ -435,7 +484,7 @@ class Metadata(base.Music21Object):
         return properties.NAMESPACE_NAME_TO_UNIQUE_NAME.get(namespaceName, None)
 
     @staticmethod
-    def isContributorUniqueName(uniqueName: t.Optional[str]) -> bool:
+    def isContributorUniqueName(uniqueName: str|None) -> bool:
         '''
         Determines if a unique name is associated with a standard contributor
         property.  Returns False if no such associated standard contributor
@@ -464,7 +513,7 @@ class Metadata(base.Music21Object):
         '''
         if not uniqueName:
             return False
-        prop: t.Optional[PropertyDescription] = (
+        prop: PropertyDescription|None = (
             properties.UNIQUE_NAME_TO_PROPERTY_DESCRIPTION.get(uniqueName, None)
         )
         if prop is None:
@@ -507,7 +556,7 @@ class Metadata(base.Music21Object):
 #   Public APIs
 
     @property
-    def software(self) -> t.Tuple[str, ...]:
+    def software(self) -> tuple[str, ...]:
         '''
         Returns a tuple of software names/versions.
 
@@ -533,7 +582,7 @@ class Metadata(base.Music21Object):
         return self._getPluralAttribute('software')
 
     @property
-    def contributors(self) -> t.Tuple[Contributor, ...]:
+    def contributors(self) -> tuple[Contributor, ...]:
         '''
         Returns a tuple of all the Contributors found in the metadata.
         Returns an empty tuple if no Contributors exist.
@@ -556,7 +605,7 @@ class Metadata(base.Music21Object):
         Note that `.contributors` cannot be set.  Add them separately via
         specific setters or the `.addContributor()` method.
         '''
-        output: t.List[Contributor] = []
+        output: list[Contributor] = []
         for _, contrib in self.all(
                 skipNonContributors=True,  # we only want the contributors
                 returnPrimitives=True,     # we want Contributor values
@@ -619,8 +668,10 @@ class Metadata(base.Music21Object):
 
     @copyright.setter
     def copyright(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'copyright', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.copyright = value
 
     # SPECIAL METHODS #
     def all(
@@ -630,7 +681,7 @@ class Metadata(base.Music21Object):
             skipNonContributors: bool = False,
             returnPrimitives: bool = False,
             returnSorted: bool = True
-    ) -> t.Tuple[t.Tuple[str, t.Any], ...]:
+    ) -> tuple[tuple[str, t.Any], ...]:
         # noinspection SpellCheckingInspection,PyShadowingNames
         '''
         Returns the values stored in this metadata as a Tuple of (uniqueName, value) pairs.
@@ -641,7 +692,7 @@ class Metadata(base.Music21Object):
         skipNonContributors is True, only contributor metadata will be returned.  If both
         of these are True, the returned Tuple will be empty. If returnPrimitives is False
         (default), values are all converted to str.  If returnPrimitives is True, the values
-        will retain their original ValueType (e.g. Text, Contributor, Copyright, etc).  If
+        will retain their original ValueType (e.g. Text, Contributor, Copyright, etc.).  If
         returnSorted is False, the returned Tuple will not be sorted by uniqueName (the
         default behavior is to sort).
 
@@ -654,8 +705,9 @@ class Metadata(base.Music21Object):
         (('arranger', 'Michael Scott Cuthbert'),
          ('composer', 'Arcangelo Corelli'),
          ('copyright', '© 2014, Creative Commons License (CC-BY)'),
+         ('corpusFilePath', 'corelli/opus3no1/1grave.xml'),
          ('fileFormat', 'musicxml'),
-         ('filePath', '...corpus/corelli/opus3no1/1grave.xml'),
+         ('filePath', '...1grave.xml'),
          ('movementName', 'Sonata da Chiesa, No. I (opus 3, no. 1)'),
          ('software', 'Dolet...'),
          ('software', 'Finale...'),
@@ -665,9 +717,10 @@ class Metadata(base.Music21Object):
         >>> c.metadata.localeOfComposition = 'Rome'
         >>> c.metadata.all(skipContributors=True)
         (('copyright', '© 2014, Creative Commons License (CC-BY)'),
+         ('corpusFilePath', 'corelli/opus3no1/1grave.xml'),
          ('dateCreated', '1689/--/-- or earlier'),
          ('fileFormat', 'musicxml'),
-         ('filePath', '...corpus/corelli/opus3no1/1grave.xml'),
+         ('filePath', '...1grave.xml'),
          ('localeOfComposition', 'Rome'),
          ('movementName', 'Sonata da Chiesa, No. I (opus 3, no. 1)'),
          ('software', 'Dolet...'),
@@ -675,15 +728,12 @@ class Metadata(base.Music21Object):
          ('software', 'music21 v...'))
 
         >>> c.metadata.all(returnPrimitives=True, returnSorted=False)
-        (('software', <music21.metadata.primitives.Text music21 v.8.0.0a9>),
-         ('software', <music21.metadata.primitives.Text Finale 2014 for Mac>),
-         ('software', <music21.metadata.primitives.Text Dolet Light for Finale 2014>),
+        (('software', <music21.metadata.primitives.Text music21 v...>),
+         ('software', <music21.metadata.primitives.Text Finale ...>),
+         ('software', <music21.metadata.primitives.Text Dolet Light...>),
          ('movementName', <...Text Sonata da Chiesa, No. I (opus 3, no. 1)>),
          ('composer', <music21.metadata.primitives.Contributor composer:Arcangelo Corelli>),
-         ('arranger', <music21.metadata.primitives.Contributor arranger:Michael Scott Cuthbert>),
-         ('copyright', <...Copyright © 2014, Creative Commons License (CC-BY)>),
-         ('filePath', <...Text ...corelli/opus3no1/1grave.xml>),
-         ('fileFormat', <music21.metadata.primitives.Text musicxml>),
+         ...
          ('dateCreated', <music21.metadata.primitives.DateRelative 1689/--/-- or earlier>),
          ('localeOfComposition', <music21.metadata.primitives.Text Rome>))
 
@@ -691,9 +741,9 @@ class Metadata(base.Music21Object):
         (('arranger', <music21.metadata.primitives.Contributor arranger:Michael Scott Cuthbert>),
          ('composer', <music21.metadata.primitives.Contributor composer:Arcangelo Corelli>))
         '''
-        allOut: t.List[t.Tuple[str, t.Any]] = []
+        allOut: list[tuple[str, t.Any]] = []
 
-        valueList: t.List[ValueType]
+        valueList: list[ValueType]
         for uniqueName, valueList in self._contents.items():
             isContributor: bool = self._isContributorUniqueName(uniqueName)
             if skipContributors and isContributor:
@@ -800,13 +850,13 @@ class Metadata(base.Music21Object):
 
         if name in properties.ALL_SINGLE_ATTRIBUTE_NAMES:
             if (value is not None
-                    and isinstance(value, t.Iterable)
+                    and isinstance(value, Iterable)
                     and not isinstance(value, str)):
                 raise ValueError(f'md.{name} can only be set to a single value; '
                                  f'set md[{name}] to multiple values instead.')
 
         if name in properties.ALL_PLURAL_ATTRIBUTE_NAMES:
-            if not isinstance(value, t.Iterable) or isinstance(value, str):
+            if not isinstance(value, Iterable) or isinstance(value, str):
                 raise ValueError(
                     f'md.{name} can only be set to an iterable (e.g. a list, tuple, etc).'
                 )
@@ -849,12 +899,33 @@ class Metadata(base.Music21Object):
         # bare attributes (including the ones in base classes).
         super().__setattr__(name, value)
 
-    def __getitem__(self, key: str) -> t.Tuple[ValueType, ...]:
+
+    @overload
+    def __getitem__(self,
+                    key: t.Literal[
+                        'movementName',
+                        'movementNumber',
+                        'title',
+                    ]) -> tuple[Text, ...]:
+        pass
+
+    @overload
+    def __getitem__(self,
+                    key: t.Literal[
+                        'copyright',
+                    ]) -> tuple[Copyright, ...]:
+        pass
+
+    @overload
+    def __getitem__(self, key: str) -> tuple[Text, ...]:
+        pass
+
+    def __getitem__(self, key: str) -> tuple[ValueType, ...]|tuple[Text, ...]:
         '''
         "Dictionary key" access for all standard uniqueNames and
         standard keys of the form 'namespace:name'.
 
-        These always return t.Tuple[ValueType, ...], which may be empty.
+        These always return tuple[ValueType, ...], which may be empty.
 
         If key is not a standard uniqueName or standard 'namespace:name',
         then KeyError is raised.
@@ -896,7 +967,7 @@ class Metadata(base.Music21Object):
 
         return self._get(key, isCustom=False)
 
-    def __setitem__(self, key: str, value: t.Union[t.Any, t.Iterable[t.Any]]):
+    def __setitem__(self, key: str, value: t.Any|Iterable[t.Any]):
         '''
         "Dictionary key" access for all standard uniqueNames and
         standard keys of the form 'namespace:name'.
@@ -914,7 +985,6 @@ class Metadata(base.Music21Object):
         >>> md[3] = ['180 minutes']
         Traceback (most recent call last):
         KeyError: 'metadata key must be str'
-
         '''
         if not isinstance(key, str):
             raise KeyError('metadata key must be str')
@@ -967,7 +1037,7 @@ class Metadata(base.Music21Object):
         uniqueName: str = self._contributorRoleToUniqueName(c.role)
         self._add(uniqueName, c, isCustom=False)
 
-    def getContributorsByRole(self, role: t.Optional[str]) -> t.Tuple[Contributor, ...]:
+    def getContributorsByRole(self, role: str|None) -> tuple[Contributor, ...]:
         r'''
         Return a :class:`~music21.metadata.Contributor` if defined for a
         provided role.
@@ -1003,7 +1073,7 @@ class Metadata(base.Music21Object):
         >>> noRoleTuple[0].name
         'Baron van Swieten'
         '''
-        result: t.List[Contributor] = []  # there may be more than one per role
+        result: list[Contributor] = []  # there may be more than one per role
         for _, contrib in self.all(
                 skipNonContributors=True,  # we only want the contributors
                 returnPrimitives=True,     # we want Contributor values
@@ -1012,7 +1082,12 @@ class Metadata(base.Music21Object):
                 result.append(contrib)
         return tuple(result)
 
-    def search(self, query=None, field=None, **kwargs):
+    def search(
+        self,
+        query: str|t.Pattern|t.Callable[[str], bool]|None = None,
+        field: str|None = None,
+        **keywords
+    ) -> tuple[bool, str|None]:
         r'''
         Search one or all fields with a query, given either as a string or a
         regular expression match.
@@ -1036,7 +1111,7 @@ class Metadata(base.Music21Object):
         ...     )
         (True, 'composer')
 
-        These don't work (Richard didn't have the sense of rhythm to write this...)
+        These don't work (Richard didn't have the sense of rhythm to write this!)
 
         >>> md.search(
         ...     'Wagner',
@@ -1068,9 +1143,7 @@ class Metadata(base.Music21Object):
         >>> md.search('opl(.*)cott')
         (True, 'composer')
 
-
-        New in v.4 -- use a keyword argument to search
-        that field directly:
+        * New in v4: use a keyword argument to search that field directly:
 
         >>> md.search(composer='Joplin')
         (True, 'composer')
@@ -1078,12 +1151,12 @@ class Metadata(base.Music21Object):
         # TODO: Change to a namedtuple and add as a third element
         #    during a successful search, the full value of the retrieved
         #    field (so that 'Joplin' would return 'Joplin, Scott')
-        reQuery = None
+        reQuery: t.Pattern|None = None
         valueFieldPairs = []
-        if query is None and field is None and not kwargs:
+        if query is None and field is None and not keywords:
             return (False, None)
-        elif query is None and field is None and kwargs:
-            field, query = kwargs.popitem()
+        elif query is None and field is None and keywords:
+            field, query = keywords.popitem()
 
         if field is not None:
             field = field.lower()
@@ -1104,32 +1177,31 @@ class Metadata(base.Music21Object):
 
                     # environLocal.printDebug(['comparing fields:', f, field])
                     # look for partial match in all fields
-                    if field.lower() in uniqueName.lower():
+                    if field in uniqueName.lower():
                         valueFieldPairs.append((value, uniqueName))
                         match = True
                         break
 
                     # see if there is an associated grandfathered workId, and if so,
                     # search for that, too.
-                    workId: t.Optional[str] = properties.UNIQUE_NAME_TO_MUSIC21_WORK_ID.get(
+                    workId: str|None = properties.UNIQUE_NAME_TO_MUSIC21_WORK_ID.get(
                         uniqueName, None
                     )
 
-                    if not workId:
+                    if workId is None:
                         # there is no associated grandfathered workId, don't search it
                         continue
 
                     # look for partial match in all fields
-                    if field.lower() in workId.lower():
+                    if field in workId.lower():
                         valueFieldPairs.append((value, workId))
                         match = True
                         break
         else:  # get all fields
             for uniqueName, value in self.all(skipContributors=True):
-                if not self._isStandardUniqueName(uniqueName):
-                    # custom metadata, don't search it
-                    continue
-                valueFieldPairs.append((value, uniqueName))
+                # only search standard metadata
+                if self._isStandardUniqueName(uniqueName):
+                    valueFieldPairs.append((value, uniqueName))
 
         # now get all (or field-matched) contributor names, using contrib.role
         # as field name, so clients can search by custom contributor role.
@@ -1150,21 +1222,25 @@ class Metadata(base.Music21Object):
         # ultimately, can look for regular expressions by checking for
         # .search
         useRegex = False
-        if hasattr(query, 'search'):
+        if isinstance(query, t.Pattern):
             useRegex = True
             reQuery = query  # already compiled
         # look for regex characters
         elif (isinstance(query, str)
               and any(character in query for character in '*.|+?{}')):
-            useRegex = True
-            reQuery = re.compile(query, flags=re.IGNORECASE)
+            try:
+                reQuery = re.compile(query, flags=re.IGNORECASE)
+            except re.error:
+                pass
+            else:
+                useRegex = True
 
-        if useRegex:
+        if useRegex and reQuery is not None:
             for value, innerField in valueFieldPairs:
                 # "re.IGNORECASE" makes case-insensitive search
                 if isinstance(value, str):
-                    match = reQuery.search(value)
-                    if match is not None:
+                    matchReSearch = reQuery.search(value)
+                    if matchReSearch is not None:
                         return True, innerField
         elif callable(query):
             for value, innerField in valueFieldPairs:
@@ -1186,42 +1262,29 @@ class Metadata(base.Music21Object):
         return False, None
 
 
-    # When deprecated setWorkId is removed, this dictionary can be removed as well.
-    workIdAbbreviationDict = {
-        'gaw': 'associatedWork',
-        'gco': 'collectionDesignation',
-        'gtl': 'groupTitle',
-        'oac': 'actNumber',
-        'oco': 'commission',
-        'ocy': 'countryOfComposition',
-        'ode': 'dedication',
-        'omd': 'movementName',
-        'omv': 'movementNumber',
-        'onm': 'number',
-        'opc': 'localeOfComposition',  # origin in abc
-        'opr': 'parentTitle',
-        'ops': 'opusNumber',
-        'osc': 'sceneNumber',
-        'ota': 'alternativeTitle',
-        'otl': 'title',
-        'otp': 'popularTitle',
-        'ovm': 'volume',
-        'txl': 'textLanguage',
-        'txo': 'textOriginalLanguage',
-    }
-
-    @deprecated('v8', 'v9', "use `md.uniqueName = value` or `md['uniqueName'] = [value]`")
-    def setWorkId(self, idStr, value):
-        idStr = idStr.lower()
-        match = False
-        for abbreviation, workId in self.workIdAbbreviationDict.items():
-            if workId.lower() == idStr or abbreviation == idStr:
-                setattr(self, workId, value)
-                match = True
-                break
-        if not match:
-            raise exceptions21.MetadataException(
-                f'no work id available with id: {idStr}')
+    # # No longer used.
+    # workIdAbbreviationDict = {
+    #     'gaw': 'associatedWork',
+    #     'gco': 'collectionDesignation',
+    #     'gtl': 'groupTitle',
+    #     'oac': 'actNumber',
+    #     'oco': 'commission',
+    #     'ocy': 'countryOfComposition',
+    #     'ode': 'dedication',
+    #     'omd': 'movementName',
+    #     'omv': 'movementNumber',
+    #     'onm': 'number',
+    #     'opc': 'localeOfComposition',  # origin in abc
+    #     'opr': 'parentTitle',
+    #     'ops': 'opusNumber',
+    #     'osc': 'sceneNumber',
+    #     'ota': 'alternativeTitle',
+    #     'otl': 'title',
+    #     'otp': 'popularTitle',
+    #     'ovm': 'volume',
+    #     'txl': 'textLanguage',
+    #     'txo': 'textOriginalLanguage',
+    # }
 
     @property
     def alternativeTitle(self):
@@ -1237,8 +1300,10 @@ class Metadata(base.Music21Object):
 
     @alternativeTitle.setter
     def alternativeTitle(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'alternativeTitle', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.alternativeTitle = value
 
     @property
     def composer(self):
@@ -1269,8 +1334,10 @@ class Metadata(base.Music21Object):
 
     @composer.setter
     def composer(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'composer', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.composer = value
 
     @property
     def composers(self):
@@ -1302,22 +1369,11 @@ class Metadata(base.Music21Object):
         return self._getPluralAttribute('composer')
 
     @composers.setter
-    def composers(self, value: t.Iterable[str]) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'composers', value)
-
-    @property
-    def date(self):
+    def composers(self, value: Iterable[str]) -> None:
         '''
-        The `.date` property is deprecated in v8 and will be removed in v10.
-        Use `dateCreated` instead.
+        For type checking only. Does not run.
         '''
-        return self.dateCreated
-
-    @date.setter
-    def date(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'date', value)
+        self.composers = value
 
     @property
     def dateCreated(self):
@@ -1347,11 +1403,13 @@ class Metadata(base.Music21Object):
 
     @dateCreated.setter
     def dateCreated(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'dateCreated', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.dateCreated = value
 
     @property
-    def fileFormat(self) -> t.Optional[str]:
+    def fileFormat(self) -> str|None:
         '''
         Get or set the file format that was parsed.
         '''
@@ -1359,32 +1417,53 @@ class Metadata(base.Music21Object):
 
     @fileFormat.setter
     def fileFormat(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'fileFormat', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.fileFormat = value
 
     @property
-    def filePath(self) -> t.Optional[str]:
+    def filePath(self) -> str|None:
         '''
-        Get or set the file path that was parsed.
+        Get or set the file path that was parsed.  This returns a string, not a Path object
+        that is deliberate for caching.
         '''
         return self._getSingularAttribute('filePath')
 
     @filePath.setter
     def filePath(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'filePath', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.filePath = value
 
     @property
-    def fileNumber(self) -> t.Optional[str]:
+    def corpusFilePath(self) -> str|None:
+        '''
+        Get or set the path within the corpus that was parsed.
+        '''
+        return self._getSingularAttribute('corpusFilePath')
+
+    @corpusFilePath.setter
+    def corpusFilePath(self, value: str) -> None:
+        '''
+        For type checking only. Does not run.
+        '''
+        self.corpusFilePath = value
+
+    @property
+    def fileNumber(self) -> str|None:
         '''
         Get or set the file number that was parsed.
         '''
         return self._getSingularAttribute('fileNumber')
 
     @fileNumber.setter
-    def fileNumber(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'fileNumber', value)
+    def fileNumber(self, value: str|int|None) -> None:
+        '''
+        For type checking only. Does not run.
+        '''
+        self.fileNumber = value
 
     @property
     def localeOfComposition(self):
@@ -1400,8 +1479,10 @@ class Metadata(base.Music21Object):
 
     @localeOfComposition.setter
     def localeOfComposition(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'localeOfComposition', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.localeOfComposition = value
 
     @property
     def librettist(self):
@@ -1421,8 +1502,10 @@ class Metadata(base.Music21Object):
 
     @librettist.setter
     def librettist(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'librettist', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.librettist = value
 
     @property
     def librettists(self):
@@ -1439,9 +1522,11 @@ class Metadata(base.Music21Object):
         return self._getPluralAttribute('librettist')
 
     @librettists.setter
-    def librettists(self, value: t.Iterable[str]) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'librettists', value)
+    def librettists(self, value: Iterable[str]) -> None:
+        '''
+        For type checking only. Does not run.
+        '''
+        self.librettists = value
 
     @property
     def lyricist(self):
@@ -1464,8 +1549,10 @@ class Metadata(base.Music21Object):
 
     @lyricist.setter
     def lyricist(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'lyricist', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.lyricist = value
 
     @property
     def lyricists(self):
@@ -1482,9 +1569,11 @@ class Metadata(base.Music21Object):
         return self._getPluralAttribute('lyricist')
 
     @lyricists.setter
-    def lyricists(self, value: t.Iterable[str]) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'lyricists', value)
+    def lyricists(self, value: Iterable[str]) -> None:
+        '''
+        For type checking only. Does not run.
+        '''
+        self.lyricists = value
 
     @property
     def movementName(self):
@@ -1504,11 +1593,13 @@ class Metadata(base.Music21Object):
 
     @movementName.setter
     def movementName(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'movementName', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.movementName = value
 
     @property
-    def movementNumber(self) -> t.Optional[str]:
+    def movementNumber(self) -> str|None:
         r'''
         Get or set the movement number as a string (or None)
 
@@ -1525,11 +1616,13 @@ class Metadata(base.Music21Object):
 
     @movementNumber.setter
     def movementNumber(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'movementNumber', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.movementNumber = value
 
     @property
-    def number(self) -> t.Optional[str]:
+    def number(self) -> str|None:
         r'''
         Get or set the number of the work within a collection of pieces,
         as a string. (for instance, the number within a collection of ABC files)
@@ -1553,11 +1646,13 @@ class Metadata(base.Music21Object):
 
     @number.setter
     def number(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'number', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.number = value
 
     @property
-    def opusNumber(self) -> t.Optional[str]:
+    def opusNumber(self) -> str|None:
         r'''
         Get or set the opus number.
 
@@ -1581,8 +1676,10 @@ class Metadata(base.Music21Object):
 
     @opusNumber.setter
     def opusNumber(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'opusNumber', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.opusNumber = value
 
     @property
     def title(self):
@@ -1601,11 +1698,13 @@ class Metadata(base.Music21Object):
 
     @title.setter
     def title(self, value: str) -> None:
-        '''For type checking only. Does not run.'''
-        setattr(self, 'title', value)
+        '''
+        For type checking only. Does not run.
+        '''
+        self.title = value
 
     @property
-    def bestTitle(self):
+    def bestTitle(self) -> str|None:
         r'''
         Get the title of the work, or the next-matched title string
         available from a related parameter fields.
@@ -1635,11 +1734,8 @@ class Metadata(base.Music21Object):
 
         >>> md.bestTitle = 'Bonaparte'
         Traceback (most recent call last):
-        AttributeError: can't set...
+        AttributeError: property 'bestTitle' of 'Metadata' object has no setter
         '''
-        # When 3.10 is minimum version, change to:
-        # AttributeError: can't set attribute 'bestTitle'
-
         searchId = (
             'title',
             'popularTitle',
@@ -1647,7 +1743,7 @@ class Metadata(base.Music21Object):
             'movementName',
         )
         for uniqueName in searchId:
-            titleSummary: t.Optional[str] = self._getStringValueByNamespaceName(
+            titleSummary: str|None = self._getStringValueByNamespaceName(
                 properties.UNIQUE_NAME_TO_NAMESPACE_NAME[uniqueName]
             )
             if titleSummary:
@@ -1658,7 +1754,7 @@ class Metadata(base.Music21Object):
 # -----------------------------------------------------------------------------
 # Internal support routines (many of them static).
 
-    def _getStringValueByNamespaceName(self, namespaceName: str) -> t.Optional[str]:
+    def _getStringValueByNamespaceName(self, namespaceName: str) -> str|None:
         '''
         Gets a single str value (a summary if necessary) for a supported
         'namespace:name'.
@@ -1691,7 +1787,7 @@ class Metadata(base.Music21Object):
         if namespaceName not in properties.ALL_NAMESPACE_NAMES:
             return None
 
-        values: t.Tuple[ValueType, ...] = self._get(namespaceName, isCustom=False)
+        values: tuple[ValueType, ...] = self._get(namespaceName, isCustom=False)
         if not values:
             return None
 
@@ -1700,7 +1796,7 @@ class Metadata(base.Music21Object):
                 return str(values[0])
             if len(values) == 2:
                 return str(values[0]) + ' and ' + str(values[1])
-            return str(values[0]) + f' and {len(values)-1} others'
+            return str(values[0]) + f' and {len(values) - 1} others'
 
         if self._namespaceNameNeedsArticleNormalization(namespaceName):
             output: str = ''
@@ -1713,7 +1809,7 @@ class Metadata(base.Music21Object):
 
         return ', '.join(str(value) for value in values)
 
-    def _getStringValuesByNamespaceName(self, namespaceName: str) -> t.Tuple[str, ...]:
+    def _getStringValuesByNamespaceName(self, namespaceName: str) -> tuple[str, ...]:
         '''
         Gets a tuple of str values for a supported 'namespace:name'.
 
@@ -1745,12 +1841,12 @@ class Metadata(base.Music21Object):
         if namespaceName not in properties.ALL_NAMESPACE_NAMES:
             return tuple()
 
-        values: t.Tuple[ValueType, ...] = self._get(namespaceName, isCustom=False)
+        values: tuple[ValueType, ...] = self._get(namespaceName, isCustom=False)
         if not values:
             return tuple()
 
         if self._namespaceNameNeedsArticleNormalization(namespaceName):
-            output: t.List[str] = []
+            output: list[str] = []
             for value in values:
                 assert isinstance(value, Text)
                 output.append(value.getNormalizedArticle())
@@ -1758,7 +1854,7 @@ class Metadata(base.Music21Object):
 
         return tuple(str(value) for value in values)
 
-    def _getPluralAttribute(self, attributeName: str) -> t.Tuple[str, ...]:
+    def _getPluralAttribute(self, attributeName: str) -> tuple[str, ...]:
         '''
         This does what __getattr__ would do if we supported plural attributeNames
         (but it takes singular attributeNames, of course).  It returns a tuple
@@ -1812,7 +1908,7 @@ class Metadata(base.Music21Object):
 
         raise AttributeError(f'invalid attributeName: {attributeName}')
 
-    def _getSingularAttribute(self, attributeName: str) -> t.Optional[str]:
+    def _getSingularAttribute(self, attributeName: str) -> str|None:
         '''
         This returns a single string (perhaps a summary) for supported uniqueNames,
         grandfathered workIds, and grandfathered workId abbrevations.
@@ -1842,7 +1938,7 @@ class Metadata(base.Music21Object):
 
         >>> md._getSingularAttribute('humdrum:ODE')
         Traceback (most recent call last):
-        AttributeError: object has no attribute: humdrum:ODE
+        AttributeError: 'Metadata' object has no attribute: 'humdrum:ODE'
         '''
         if attributeName in properties.UNIQUE_NAME_TO_NAMESPACE_NAME:
             return self._getStringValueByNamespaceName(
@@ -1861,7 +1957,9 @@ class Metadata(base.Music21Object):
                 properties.MUSIC21_ABBREVIATION_TO_NAMESPACE_NAME[attributeName]
             )
 
-        raise AttributeError(f'object has no attribute: {attributeName}')
+        raise AttributeError(
+            f'{self.__class__.__name__!r} object has no attribute: {attributeName!r}'
+        )
 
     def _isStandardUniqueName(self, uniqueName: str) -> bool:
         '''
@@ -1895,15 +1993,8 @@ class Metadata(base.Music21Object):
 
         >>> md._isStandardUniqueName('ambitus')
         False
-
         '''
-        prop: t.Optional[PropertyDescription] = (
-            properties.UNIQUE_NAME_TO_PROPERTY_DESCRIPTION.get(uniqueName, None)
-        )
-        if prop is None:
-            return False
-
-        return True
+        return uniqueName in properties.UNIQUE_NAME_TO_PROPERTY_DESCRIPTION
 
     @staticmethod
     def _isStandardNamespaceName(namespaceName: str) -> bool:
@@ -1939,7 +2030,7 @@ class Metadata(base.Music21Object):
         >>> metadata.Metadata._isStandardNamespaceName('average duration')
         False
         '''
-        prop: t.Optional[PropertyDescription] = (
+        prop: PropertyDescription|None = (
             properties.NAMESPACE_NAME_TO_PROPERTY_DESCRIPTION.get(namespaceName, None)
         )
         if prop is None:
@@ -1978,8 +2069,8 @@ class Metadata(base.Music21Object):
         >>> metadata.Metadata._isContributorUniqueName('average duration')
         False
         '''
-        prop: t.Optional[PropertyDescription] = (
-            properties.UNIQUE_NAME_TO_PROPERTY_DESCRIPTION.get(uniqueName, None)
+        prop: PropertyDescription|None = (
+            properties.UNIQUE_NAME_TO_PROPERTY_DESCRIPTION.get(uniqueName)
         )
         if prop is None:
             return False
@@ -2028,8 +2119,8 @@ class Metadata(base.Music21Object):
         >>> metadata.Metadata._isContributorNamespaceName('average duration')
         False
         '''
-        prop: t.Optional[PropertyDescription] = (
-            properties.NAMESPACE_NAME_TO_PROPERTY_DESCRIPTION.get(namespaceName, None)
+        prop: PropertyDescription|None = (
+            properties.NAMESPACE_NAME_TO_PROPERTY_DESCRIPTION.get(namespaceName)
         )
         if prop is None:
             return False
@@ -2066,8 +2157,8 @@ class Metadata(base.Music21Object):
         >>> metadata.Metadata._namespaceNameNeedsArticleNormalization('average duration')
         False
         '''
-        prop: t.Optional[PropertyDescription] = (
-            properties.NAMESPACE_NAME_TO_PROPERTY_DESCRIPTION.get(namespaceName, None)
+        prop: PropertyDescription|None = (
+            properties.NAMESPACE_NAME_TO_PROPERTY_DESCRIPTION.get(namespaceName)
         )
         if prop is None:
             return False
@@ -2075,7 +2166,7 @@ class Metadata(base.Music21Object):
         return prop.needsArticleNormalization
 
     @staticmethod
-    def _contributorRoleToUniqueName(role: t.Optional[str]) -> str:
+    def _contributorRoleToUniqueName(role: str|None) -> str:
         '''
         Translates a contributor role to a standard uniqueName that
         should be used to store that contributor.  For standard contributor
@@ -2106,8 +2197,8 @@ class Metadata(base.Music21Object):
         if role is None:
             return 'otherContributor'
 
-        prop: t.Optional[PropertyDescription] = (
-            properties.UNIQUE_NAME_TO_PROPERTY_DESCRIPTION.get(role, None)
+        prop: PropertyDescription|None = (
+            properties.UNIQUE_NAME_TO_PROPERTY_DESCRIPTION.get(role)
         )
 
         if prop is None:
@@ -2120,7 +2211,7 @@ class Metadata(base.Music21Object):
 
         return role
 
-    def _get(self, name: str, isCustom: bool) -> t.Tuple[ValueType, ...]:
+    def _get(self, name: str, isCustom: bool) -> tuple[ValueType, ...]:
         '''
         Returns all the items stored in metadata with this name.
         The returned value is always a Tuple. If there are no items, an empty
@@ -2141,7 +2232,7 @@ class Metadata(base.Music21Object):
                     ' Call addCustom/setCustom/getCustom for custom names.')
             name = uniqueName
 
-        valueList: t.Optional[t.List[ValueType]] = self._contents.get(name, None)
+        valueList: list[ValueType]|None = self._contents.get(name)
 
         if not valueList:
             # return empty tuple
@@ -2150,7 +2241,7 @@ class Metadata(base.Music21Object):
         # return a tuple containing contents of list
         return tuple(valueList)
 
-    def _add(self, name: str, value: t.Union[t.Any, t.Iterable[t.Any]], isCustom: bool):
+    def _add(self, name: str, value: t.Any|Iterable[t.Any], isCustom: bool):
         '''
         Adds a single item or multiple items with this name, leaving any existing
         items with this name in place.
@@ -2170,18 +2261,18 @@ class Metadata(base.Music21Object):
                     ' Call addCustom/setCustom/getCustom for custom names.')
             name = uniqueName
 
-        if not isinstance(value, t.Iterable):
+        if not isinstance(value, Iterable):
             value = [value]
 
         if isinstance(value, str):
             # special case: str is iterable, but we don't want to iterate over it.
             value = [value]
 
-        convertedValues: t.List[ValueType] = []
+        convertedValues: list[ValueType] = []
         for v in value:
-            convertedValues.append(self._convertValue(name, v))
+            convertedValues.append(self.convertValue(name, v))
 
-        prevValues: t.Optional[t.List[ValueType]] = self._contents.get(name, None)
+        prevValues: list[ValueType]|None = self._contents.get(name, None)
         if not prevValues:  # None or []
             # set the convertedValues list in there
             # it's always a list, even if there's only one value
@@ -2190,7 +2281,8 @@ class Metadata(base.Music21Object):
             # add the convertedValues list to the existing list
             self._contents[name] = prevValues + convertedValues
 
-    def _set(self, name: str, value: t.Union[t.Any, t.Iterable[t.Any]], isCustom: bool):
+    # noinspection GrazieInspection
+    def _set(self, name: str, value: t.Any|Iterable[t.Any], isCustom: bool):
         '''
         Sets a single item or multiple items with this name, replacing any
         existing items with this name.  If isCustom is False, the name must
@@ -2240,50 +2332,76 @@ class Metadata(base.Music21Object):
             self._add(name, value, isCustom)
 
     @staticmethod
-    def _convertValue(uniqueName: str, value: t.Any) -> ValueType:
+    def convertValue(uniqueName: str, value: t.Any) -> ValueType:
         '''
-        Converts a value to the appropriate valueType (looked up in STDPROPERTIES by
-        uniqueName).
+        Converts a value (string, date, etc.) to the appropriate ValueType
+        (defined by uniqueName and metadata.proporties.UNIQUE_NAME_TO_VALUE_TYPE).
 
-        Converts certain named values to Text
+        Converts certain named values to Text:
 
-        >>> metadata.Metadata._convertValue('title', 3.4)
-        <music21.metadata.primitives.Text 3.4>
-        >>> metadata.Metadata._convertValue('title', '3.4')
-        <music21.metadata.primitives.Text 3.4>
-        >>> metadata.Metadata._convertValue('title', metadata.Text('3.4'))
-        <music21.metadata.primitives.Text 3.4>
+        >>> metadata.Metadata.convertValue('title', 'Density 21.5')
+        <music21.metadata.primitives.Text Density 21.5>
 
-        Converts certain named values to Copyright
+        Non-string values can often be converted automatically
 
-        >>> metadata.Metadata._convertValue('copyright', 'copyright str')
-        <music21.metadata.primitives.Copyright copyright str>
-        >>> metadata.Metadata._convertValue('copyright', metadata.Text('copyright text'))
-        <music21.metadata.primitives.Copyright copyright text>
-        >>> metadata.Metadata._convertValue('copyright', metadata.Copyright('copyright'))
-        <music21.metadata.primitives.Copyright copyright>
+        >>> metadata.Metadata.convertValue('title', 21.5)
+        <music21.metadata.primitives.Text 21.5>
 
-        Converts certain named values to Contributor
+        If it is already the appropriate type, no change is made
 
-        >>> metadata.Metadata._convertValue('composer', 'composer str')
-        <music21.metadata.primitives.Contributor composer:composer str>
-        >>> metadata.Metadata._convertValue('composer', metadata.Text('composer text'))
-        <music21.metadata.primitives.Contributor composer:composer text>
-        >>> metadata.Metadata._convertValue('composer',
-        ...     metadata.Contributor(role='random', name='Joe'))
-        <music21.metadata.primitives.Contributor random:Joe>
+        >>> md_text = metadata.Text('The Desert Music')
+        >>> metadata.Metadata.convertValue('title', md_text)
+        <music21.metadata.primitives.Text The Desert Music>
+        >>> metadata.Metadata.convertValue('title', md_text) is md_text
+        True
 
-        Converts certain named values to DateSingle
+        Converts copyright named values to Copyright:
 
-        >>> metadata.Metadata._convertValue('dateCreated', '1938')
+        >>> metadata.Metadata.convertValue('copyright', 'copyright-as-string')
+        <music21.metadata.primitives.Copyright copyright-as-string>
+        >>> metadata.Metadata.convertValue('copyright', metadata.Text('copyright-as-text'))
+        <music21.metadata.primitives.Copyright copyright-as-text>
+        >>> metadata.Metadata.convertValue('copyright', metadata.Copyright('2025 Ariadne Press'))
+        <music21.metadata.primitives.Copyright 2025 Ariadne Press>
+
+        Converts composer or other named values to Contributors:
+
+        >>> metadata.Metadata.convertValue('composer', 'Kayleigh Rose Amstutz')
+        <music21.metadata.primitives.Contributor composer:Kayleigh Rose Amstutz>
+        >>> metadata.Metadata.convertValue('librettist', metadata.Text('Da Ponte'))
+        <music21.metadata.primitives.Contributor librettist:Da Ponte>
+
+        Unusual roles need to be passed with "otherContributor" and role already defined.
+        (Essentially, make your own)
+
+        >>> metadata.Metadata.convertValue('otherContributor',
+        ...     metadata.Contributor(role='conceptual-artist', name='Robert Wilson'))
+        <music21.metadata.primitives.Contributor conceptual-artist:Robert Wilson>
+
+        Converts certain named values to DateSingle:
+
+        >>> metadata.Metadata.convertValue('dateCreated', '1938')
         <music21.metadata.primitives.DateSingle 1938/--/-->
-        >>> metadata.Metadata._convertValue('dateCreated', metadata.Text('1938'))
-        <music21.metadata.primitives.DateSingle 1938/--/-->
-        >>> metadata.Metadata._convertValue('dateCreated',
-        ...     metadata.DateBetween(['1938','1939']))
+        >>> metadata.Metadata.convertValue('dateCreated', metadata.Text('1938/02'))
+        <music21.metadata.primitives.DateSingle 1938/02/-->
+
+        Datetime objects, like this one for the Rite of Spring riot, also get converted.
+
+        >>> from datetime import datetime
+        >>> dt = datetime(1913, 5, 29)
+        >>> metadata.Metadata.convertValue('dateCreated', dt)
+        <music21.metadata.primitives.DateSingle 1913/05/29>
+
+        For DateBetween objects one must pass their own already created primitive
+        (so no need to use this)
+
+        >>> metadata.Metadata.convertValue('dateCreated',
+        ...     metadata.DateBetween(['1938', '1939']))
         <music21.metadata.primitives.DateBetween 1938/--/-- to 1939/--/-->
+
+        * Added in v10 -- newly exposed as a public function (was private)
         '''
-        valueType: t.Optional[t.Type[ValueType]] = properties.UNIQUE_NAME_TO_VALUE_TYPE.get(
+        valueType: type[ValueType]|None = properties.UNIQUE_NAME_TO_VALUE_TYPE.get(
             uniqueName, None
         )
         originalValue: t.Any = value
@@ -2311,22 +2429,24 @@ class Metadata(base.Music21Object):
             raise exceptions21.MetadataException(
                 f'invalid type for Copyright: {type(value).__name__}')
 
-        if valueType is DateSingle:
+        if valueType is DatePrimitive:
+            # note -- this may return something other than DateSingle depending
+            #    on the context.
             if isinstance(value, Text):
                 value = str(value)
-            if isinstance(value, (str, datetime.datetime, Date)):
+
+            if isinstance(value, DatePrimitive):
                 # If you want other DateSingle-derived types (DateRelative,
                 # DateBetween, or DateSelection), you have to create those
                 # yourself before adding/setting them.
+                return value
 
-                # noinspection PyBroadException
-                # pylint: disable=bare-except
+            if isinstance(value, (str, datetime.datetime, Date)):
                 try:
                     return DateSingle(value)
-                except:
-                    # Couldn't convert; just return unconverted value
-                    return originalValue
-                # pylint: enable=bare-except
+                except ValueError:
+                    # Couldn't convert; just return a generic text.
+                    return Text(str(originalValue))
 
             raise exceptions21.MetadataException(
                 f'invalid type for DateSingle: {type(value).__name__}')
@@ -2342,14 +2462,11 @@ class Metadata(base.Music21Object):
                 f'invalid type for Contributor: {type(value).__name__}')
 
         if valueType is int:
-            # noinspection PyBroadException
-            # pylint: disable=bare-except
             try:
                 return int(value)
-            except:
+            except ValueError as e:
                 raise exceptions21.MetadataException(
-                    f'invalid type for int: {type(value).__name__}')
-            # pylint: enable=bare-except
+                    f'invalid type for int: {type(value).__name__}') from e
 
         raise exceptions21.MetadataException('internal error: invalid valueType')
 
@@ -2376,8 +2493,13 @@ class RichMetadata(Metadata):
 
     >>> richMetadata.additionalRichMetadataAttributes
     ('ambitus', 'keySignatureFirst', 'keySignatures', 'noteCount', 'numberOfParts',
-     'pitchHighest', 'pitchLowest', 'quarterLength', 'sourcePath', 'tempoFirst',
+     'pitchHighest', 'pitchLowest', 'scoreQuarterLength', 'sourcePath', 'tempoFirst',
      'tempos', 'timeSignatureFirst', 'timeSignatures')
+
+    * Changed in v10: renamed `quarterLength` to `scoreQuarterLength`.
+       Because RichMetadata is a Music21Object, `quarterLength` is a property that must
+       return the length of the RichMetadata object itself and should not have been
+       ovewritten
     '''
 
     # CLASS VARIABLES #
@@ -2391,7 +2513,7 @@ class RichMetadata(Metadata):
         'numberOfParts',
         'pitchHighest',
         'pitchLowest',
-        'quarterLength',
+        'scoreQuarterLength',
         'sourcePath',
         'tempoFirst',
         'tempos',
@@ -2401,23 +2523,23 @@ class RichMetadata(Metadata):
 
     # INITIALIZER #
 
-    def __init__(self, *args, **keywords):
-        super().__init__(*args, **keywords)
-        self.ambitus = None
-        self.keySignatureFirst = None
-        self.keySignatures = []
-        self.noteCount = None
+    def __init__(self, **keywords) -> None:
+        super().__init__(**keywords)
+        self.ambitus: AmbitusShort|None = None
+        self.keySignatureFirst: key.KeySignature|None = None
+        self.keySignatures: list[key.KeySignature] = []
+        self.noteCount: int|None = None
         self.numberOfParts = None
-        self.pitchHighest = None
-        self.pitchLowest = None
-        self.quarterLength = None
+        self.pitchHighest: str|None = None
+        self.pitchLowest: str|None = None
+        self.scoreQuarterLength: OffsetQL = 0.0
         self.sourcePath = ''
-        self.tempoFirst = None
-        self.tempos = []
-        self.timeSignatureFirst = None
-        self.timeSignatures = []
+        self.tempoFirst: tempo.TempoIndication|None = None
+        self.tempos: list[tempo.TempoIndication] = []
+        self.timeSignatureFirst: meter.TimeSignature|None = None
+        self.timeSignatures: list[meter.TimeSignature] = []
 
-    def _getPluralAttribute(self, attributeName) -> t.Tuple[str, ...]:
+    def _getPluralAttribute(self, attributeName) -> tuple[str, ...]:
         # we have to implement this to add the RichMetadata attributes, since
         # Metadata.search calls it.
         if attributeName in self.additionalRichMetadataAttributes:
@@ -2445,7 +2567,6 @@ class RichMetadata(Metadata):
         >>> richMetadata.merge(md)
         >>> richMetadata.title
         'Concerto in F'
-
         '''
         # specifically name attributes to copy, as do not want to get all
         # Metadata is a m21 object
@@ -2468,20 +2589,28 @@ class RichMetadata(Metadata):
                 except AttributeError:
                     pass
 
-    def getSourcePath(self, streamObj):
+    def getSourcePath(self, streamObj) -> str:
         '''
-        Get a string of the path after the corpus for the piece...useful for
-        searching on corpus items without proper composer data...
+        Get a string of the path after the corpus for the piece.  Useful for
+        searching on corpus items without proper composer data.
 
         >>> rmd = metadata.RichMetadata()
         >>> b = corpus.parse('bwv66.6')
         >>> rmd.getSourcePath(b)
         'bach/bwv66.6.mxl'
         '''
-        if not streamObj.metadata or not streamObj.metadata.filePath:
+        if not streamObj.metadata:
             return ''
 
-        streamFp = streamObj.metadata.filePath
+        md = streamObj.metadata
+
+        if md.corpusFilePath:
+            return md.corpusFilePath
+
+        streamFp = md.filePath
+        if not streamFp:
+            return ''
+
         if not isinstance(streamFp, pathlib.Path):
             streamFp = pathlib.Path(streamFp)
 
@@ -2550,26 +2679,8 @@ class RichMetadata(Metadata):
         if self.tempos:
             self.tempoFirst = self.tempos[0]
 
-        # for element in flat:
-        #    pitches = ()
-        #    if isinstance(element, note.Note):
-        #        pitches = (element.pitch,)
-        #    elif isinstance(element, chord.Chord):
-        #        pitches = element.pitches
-        #    for pitch in pitches:
-        #        if self.pitchHighest is None:
-        #            self.pitchHighest = pitch
-        #        if self.pitchLowest is None:
-        #            self.pitchLowest = pitch
-        #        if pitch.ps < self.pitchLowest.ps:
-        #            self.pitchLowest = pitch
-        #        elif self.pitchHighest.ps < pitch.ps:
-        #            self.pitchHighest = pitch
-        # self.pitchLowest = str(self.pitchLowest)
-        # self.pitchHighest = str(self.pitchHighest)
-
         self.noteCount = len(flat.notesAndRests)
-        self.quarterLength = flat.highestTime
+        self.scoreQuarterLength = flat.highestTime
 
         # commenting out temporarily due to memory error
         # with corpus/beethoven/opus132.xml
@@ -2589,6 +2700,9 @@ class RichMetadata(Metadata):
             self.pitchLowest = analysisObject.minPitchObj.nameWithOctave
             self.pitchHighest = analysisObject.maxPitchObj.nameWithOctave
         ambitusInterval = analysisObject.getSolution(streamObj)
+        if ambitusInterval is None:
+            ambitusInterval = interval.Interval('P1')
+
         self.ambitus = AmbitusShort(semitones=ambitusInterval.semitones,
                                     diatonic=ambitusInterval.diatonic.simpleName,
                                     pitchLowest=self.pitchLowest,
@@ -2602,7 +2716,7 @@ class RichMetadata(Metadata):
             skipNonContributors: bool = False,
             returnPrimitives: bool = False,
             returnSorted: bool = True
-    ) -> t.Tuple[t.Tuple[str, t.Any], ...]:
+    ) -> tuple[tuple[str, t.Any], ...]:
         '''
         Returns all values stored in this RichMetadata as a Tuple of Tuples.
         Each individual Metadata Tuple is (uniqueName, value) and each additional
@@ -2617,22 +2731,10 @@ class RichMetadata(Metadata):
             AmbitusShort(semitones=48, diatonic='P1', pitchLowest='C2', pitchHighest='C6')),
          ('arranger', 'Michael Scott Cuthbert'),
          ('composer', 'Arcangelo Corelli'),
-         ('copyright', '© 2014, Creative Commons License (CC-BY)'),
-         ('fileFormat', 'musicxml'),
-         ('filePath', '...corpus/corelli/opus3no1/1grave.xml'),
-         ('keySignatureFirst', -1),
-         ('keySignatures', [-1]),
-         ('movementName', 'Sonata da Chiesa, No. I (opus 3, no. 1)'),
-         ('noteCount', 259),
-         ('numberOfParts', 3),
-         ('pitchHighest', 'C6'),
-         ('pitchLowest', 'C2'),
-         ('quarterLength', 76.0),
-         ('software', 'Dolet Light for Finale 2014'),
-         ('software', 'Finale 2014 for Mac'),
-         ('software', 'music21 v.8.0.0a9'),
+         ...
          ('sourcePath', 'corelli/opus3no1/1grave.xml'),
-         ('tempoFirst', None), ('tempos', []),
+         ('tempoFirst', '<music21.tempo.MetronomeMark Quarter=60 (playback only)>'),
+         ('tempos', ['<music21.tempo.MetronomeMark Quarter=60 (playback only)>']),
          ('timeSignatureFirst', '4/4'),
          ('timeSignatures', ['4/4']))
 
@@ -2642,6 +2744,7 @@ class RichMetadata(Metadata):
         (('ambitus',
             AmbitusShort(semitones=48, diatonic='P1', pitchLowest='C2', pitchHighest='C6')),
          ('copyright', '© 2014, Creative Commons License (CC-BY)'),
+         ('corpusFilePath', 'corelli/opus3no1/1grave.xml'),
          ('dateCreated', '1689/--/-- or earlier'),
          ('fileFormat', 'musicxml'),
          ...
@@ -2652,37 +2755,19 @@ class RichMetadata(Metadata):
          ('timeSignatures', ['4/4']))
 
         >>> rmd.all(returnPrimitives=True, returnSorted=False)
-        (('software', <music21.metadata.primitives.Text music21 v.8.0.0a9>),
+        (('software', <music21.metadata.primitives.Text music21 ...>),
          ('software', <music21.metadata.primitives.Text Finale 2014 for Mac>),
          ('software', <music21.metadata.primitives.Text Dolet Light for Finale 2014>),
          ('movementName', <...Text Sonata da Chiesa, No. I (opus 3, no. 1)>),
          ('composer', <music21.metadata.primitives.Contributor composer:Arcangelo Corelli>),
-         ('arranger', <music21.metadata.primitives.Contributor arranger:Michael Scott Cuthbert>),
-         ('copyright', <...Copyright © 2014, Creative Commons License (CC-BY)>),
-         ('filePath', <...Text ...corelli/opus3no1/1grave.xml>),
-         ('fileFormat', <music21.metadata.primitives.Text musicxml>),
-         ('dateCreated', <music21.metadata.primitives.DateRelative 1689/--/-- or earlier>),
-         ('localeOfComposition', <music21.metadata.primitives.Text Rome>),
-         ('ambitus',
-          AmbitusShort(semitones=48, diatonic='P1', pitchLowest='C2', pitchHighest='C6')),
-         ('keySignatureFirst', -1),
-         ('keySignatures', [-1]),
-         ('noteCount', 259),
-         ('numberOfParts', 3),
-         ('pitchHighest', 'C6'),
-         ('pitchLowest', 'C2'),
-         ('quarterLength', 76.0),
-         ('sourcePath', 'corelli/opus3no1/1grave.xml'),
-         ('tempoFirst', None),
-         ('tempos', []),
-         ('timeSignatureFirst', '4/4'),
+         ...
          ('timeSignatures', ['4/4']))
 
         >>> rmd.all(skipNonContributors=True, returnPrimitives=True, returnSorted=True)
         (('arranger', <music21.metadata.primitives.Contributor arranger:Michael Scott Cuthbert>),
          ('composer', <music21.metadata.primitives.Contributor composer:Arcangelo Corelli>))
         '''
-        allOut: t.List[t.Tuple[str, t.Any]] = list(super().all(
+        allOut: list[tuple[str, t.Any]] = list(super().all(
             skipContributors=skipContributors,
             skipNonContributors=skipNonContributors,
             returnPrimitives=returnPrimitives,
@@ -2740,19 +2825,15 @@ class RichMetadata(Metadata):
             return True
         return False
 
-# -----------------------------------------------------------------------------
-
-class Test(unittest.TestCase):
-    pass
-
 
 # -----------------------------------------------------------------------------
-_DOC_ORDER: t.List[type] = []
+# tests are in test/metadata
+_DOC_ORDER: DocOrder = [Metadata, RichMetadata, AmbitusShort]
 
 
 if __name__ == '__main__':
     import music21
-    music21.mainTest(Test)
+    music21.mainTest()
 
 
 # -----------------------------------------------------------------------------

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         bar.py
 # Purpose:      music21 classes for representing bars, repeats, and related
@@ -6,22 +5,21 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2012, 2020 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2012, 2020 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Object models of barlines, including repeat barlines.
 '''
+from __future__ import annotations
+
 import unittest
-import typing as t
 
 from music21 import base
+from music21 import environment
 from music21 import exceptions21
-
 from music21 import expressions
 from music21 import repeat
-
-from music21 import environment
 
 environLocal = environment.Environment('bar')
 
@@ -55,7 +53,7 @@ def typeToMusicXMLBarStyle(value):
     '''
     Convert a music21 barline name into the musicxml name --
     essentially just changes the names of 'double' and 'final'
-    to 'light-light' and 'light-heavy'
+    to 'light-light' and 'light-heavy'.
 
     Does not do error checking to make sure it's a valid name,
     since setting the style on a Barline object already does that.
@@ -74,7 +72,7 @@ def standardizeBarType(value):
     '''
     Standardizes bar type names.
 
-    converts all names to lower case, None to 'regular',
+    Converts all names to lower case, None to 'regular',
     and 'light-light' to 'double' and 'light-heavy' to 'final',
     raises an error for unknown styles.
     '''
@@ -94,10 +92,10 @@ def standardizeBarType(value):
 
 # ------------------------------------------------------------------------------
 class Barline(base.Music21Object):
-    '''A representation of a barline.
+    '''
+    A representation of a barline.
     Barlines are conventionally assigned to Measure objects
     using the leftBarline and rightBarline attributes.
-
 
     >>> bl = bar.Barline('double')
     >>> bl
@@ -129,12 +127,15 @@ class Barline(base.Music21Object):
 
     classSortOrder = -5
 
+    equalityAttributes = ('type', 'pause', 'location')
+
     def __init__(self,
                  type=None,  # pylint: disable=redefined-builtin
-                 location=None):
-        super().__init__()
+                 location=None,
+                 **keywords):
+        super().__init__(**keywords)
 
-        self._type = None  # same as style...
+        self._type = None  # same as style
         # this will raise an exception on error from property
         self.type = type
 
@@ -149,14 +150,9 @@ class Barline(base.Music21Object):
         return f'type={self.type}'
 
 
-    def _getType(self):
-        return self._type
-
-    def _setType(self, value):
-        self._type = standardizeBarType(value)
-
-    type = property(_getType, _setType,
-        doc='''
+    @property
+    def type(self):
+        '''
         Get and set the Barline type property.
 
         >>> b = bar.Barline()
@@ -170,11 +166,16 @@ class Barline(base.Music21Object):
         >>> b.type = 'light-light'
         >>> b.type
         'double'
-        ''')
+        '''
+        return self._type
+
+    @type.setter
+    def type(self, value):
+        self._type = standardizeBarType(value)
 
     def musicXMLBarStyle(self):
         '''
-        returns the musicxml style for the bar.  most are the same as
+        Returns the musicxml style for the bar.  Most are the same as
         `.type` but "double" and "final" are different.
 
         >>> b = bar.Barline('tick')
@@ -189,7 +190,7 @@ class Barline(base.Music21Object):
         >>> b.musicXMLBarStyle()
         'light-heavy'
 
-        Changed in v.5.7 -- was a property before.
+        * Changed in v5.7: was a property before.
         '''
         return typeToMusicXMLBarStyle(self.type)
 
@@ -214,7 +215,6 @@ class Repeat(repeat.RepeatMark, Barline):
     The `direction` parameter can be one of `start` or `end`.
     An `end` followed by a `start`
     should be encoded as two `bar.Repeat` signs.
-
 
     >>> rep = bar.Repeat(direction='end', times=3)
     >>> rep
@@ -243,7 +243,7 @@ class Repeat(repeat.RepeatMark, Barline):
 
     The method :meth:`~music21.stream.Part.expandRepeats` on a
     :class:`~music21.stream.Part` object expands the repeats, but
-    does not update measure numbers
+    does not update measure numbers.
 
     >>> q = p.expandRepeats()
     >>> q.show('text')
@@ -265,16 +265,16 @@ class Repeat(repeat.RepeatMark, Barline):
         {4.0} <music21.bar.Barline type=double>
     '''
     # _repeatDots = None  # not sure what this is for; inherited from old modules
-    def __init__(self, direction='start', times=None):
+    def __init__(self, direction: str = 'start', times: int|None = None, **keywords):
         repeat.RepeatMark.__init__(self)
         if direction == 'start':
             barType = 'heavy-light'
         else:
             barType = 'final'
-        Barline.__init__(self, type=barType)
+        Barline.__init__(self, type=barType, **keywords)
 
-        self._direction: t.Optional[str] = None  # either start or end
-        self._times: t.Optional[int] = None  # if an end, how many repeats
+        self._direction: str|None = None  # either start or end
+        self._times: int|None = None  # if an end, how many repeats
 
         # start is forward, end is backward in musicxml
         self.direction = direction  # start, end
@@ -310,7 +310,7 @@ class Repeat(repeat.RepeatMark, Barline):
             raise BarException(f'cannot set repeat direction to: {value}')
 
     @property
-    def times(self) -> t.Optional[int]:
+    def times(self) -> int|None:
         '''
         Get or set the "times" property of this barline. This
         defines how many times the repeat happens. A standard repeat
@@ -334,7 +334,7 @@ class Repeat(repeat.RepeatMark, Barline):
         return self._times
 
     @times.setter
-    def times(self, value: int):
+    def times(self, value: int|None) -> None:
         if value is None:
             self._times = None
         else:
@@ -376,6 +376,9 @@ class Repeat(repeat.RepeatMark, Barline):
 
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
+    def testCopyAndDeepcopy(self):
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def testSortOrder(self):
         from music21 import stream

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         stream/tests.py
 # Purpose:      Tests for streams
@@ -6,13 +5,16 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2022 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2024 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
+
 import copy
 import os
 import random
 import unittest
+import warnings
 
 import music21
 from music21.note import GeneralNote
@@ -26,6 +28,7 @@ from music21.stream.base import Part
 from music21.stream.base import Opus
 
 from music21 import bar
+from music21.base import Music21Object
 from music21 import beam
 from music21 import chord
 from music21 import clef
@@ -36,6 +39,7 @@ from music21 import defaults
 from music21 import duration
 from music21 import dynamics
 from music21 import environment
+from music21.exceptions21 import Music21DeprecationWarning
 from music21 import expressions
 from music21 import instrument
 from music21 import interval
@@ -51,6 +55,8 @@ from music21 import tempo
 from music21 import text
 from music21 import tie
 from music21 import variant
+
+from music21.base import Music21Exception, _SplitTuple
 
 from music21.musicxml import m21ToXml
 
@@ -133,7 +139,8 @@ class TestExternal(unittest.TestCase):
             score1.show('lily.png')
 
     def testMXOutput(self):
-        '''A simple test of adding notes to measures in a stream.
+        '''
+        A simple test of adding notes to measures in a stream.
         '''
         c = Stream()
         for dummy in range(4):
@@ -146,7 +153,8 @@ class TestExternal(unittest.TestCase):
             c.show()
 
     def testMxMeasures(self):
-        '''A test of the automatic partitioning of notes in a measure and the creation of ties.
+        '''
+        A test of the automatic partitioning of notes in a measure and the creation of ties.
         '''
 
         n = note.Note()
@@ -164,8 +172,8 @@ class TestExternal(unittest.TestCase):
             a.show()
 
     def testMultipartStreams(self):
-        '''Test the creation of multipart streams by simply having streams within streams.
-
+        '''
+        Test the creation of multipart streams by simply having streams within streams.
         '''
         q = Stream()
         r = Stream()
@@ -265,7 +273,8 @@ class TestExternal(unittest.TestCase):
             s.show()
 
     def testBeamsStream(self):
-        '''A test of beams applied to different time signatures.
+        '''
+        A test of beams applied to different time signatures.
         '''
         q = Stream()
         r = Stream()
@@ -312,7 +321,7 @@ class Test(unittest.TestCase):
     def testIsFlat(self):
         a = Stream()
         for dummy in range(5):
-            a.insert(0, music21.Music21Object())
+            a.insert(0, Music21Object())
         self.assertTrue(a.isFlat)
         a[2] = note.Note('C#')
         self.assertTrue(a.isFlat)
@@ -321,7 +330,7 @@ class Test(unittest.TestCase):
 
     def testAppendFails(self):
         a = Stream()
-        others = [music21.Music21Object(), 'hello']
+        others = [Music21Object(), 'hello']
         with self.assertRaises(StreamException) as context:
             a.append(others)
         self.assertIn("'hello'", str(context.exception))
@@ -372,12 +381,31 @@ class Test(unittest.TestCase):
         sf1 = s1.flatten()
         sf1.id = 'flat s1'
 
-#        for site in n4.sites.get():
-#            print(site.id,)
-#            print(n4.sites.getOffsetBySite(site))
+        # for site in n4.sites.get():
+        #     print(site.id,)
+        #     print(n4.sites.getOffsetBySite(site))
 
         self.assertEqual(len(sf1), 4)
         assert sf1[1] is n2
+
+    def testFlattenDocTest(self):
+        '''
+        This test used to be in OMIT_FROM_DOCS in the flatten() doctest
+        '''
+        r = Stream()
+        for j in range(5):
+            q = Stream()
+            for i in range(5):
+                p = Stream()
+                p.repeatInsert(Music21Object(), [0, 1, 2, 3, 4])
+                q.insert(i * 10, p)
+            r.insert(j * 100, q)
+
+        self.assertEqual(len(r), 5)
+        self.assertEqual(len(r.flatten()), 125)
+
+        flattened = r.flatten()
+        self.assertAlmostEqual(flattened[124].offset, 444.0)
 
     def testActiveSiteCopiedStreams(self):
         srcStream = Stream()
@@ -388,12 +416,10 @@ class Test(unittest.TestCase):
         midStream = Stream()
         for x in range(2):
             srcNew = copy.deepcopy(srcStream)
-#             for n in srcNew:
-#                 offset = n.getOffsetBySite(srcStream)
+            # for n in srcNew:
+            #     offset = n.getOffsetBySite(srcStream)
 
             # gt = srcNew[0].getOffsetBySite(srcStream)
-
-            # for n in srcNew: pass
 
             srcNew.offset = x * 10
             midStream.insert(srcNew)
@@ -445,7 +471,7 @@ class Test(unittest.TestCase):
         self.assertEqual(len(srcStream.recurse()), 6)
         self.assertEqual(srcStream.flatten()[1].offset, 1.0)
 
-#        self.assertEqual(len(srcStream.getOverlaps()), 0)
+        # self.assertEqual(len(srcStream.getOverlaps()), 0)
 
         midStream = Stream()
         for x in range(4):
@@ -456,7 +482,7 @@ class Test(unittest.TestCase):
         self.assertEqual(len(midStream), 4)
         # environLocal.printDebug(['pre flat of mid stream'])
         self.assertEqual(len(midStream.flatten()), 24)
-#        self.assertEqual(len(midStream.getOverlaps()), 0)
+        # self.assertEqual(len(midStream.getOverlaps()), 0)
         mfs = midStream.flatten()
         self.assertEqual(mfs[7].getOffsetBySite(mfs), 11.0)
 
@@ -502,8 +528,8 @@ class Test(unittest.TestCase):
         offsets = [a.offset for a in fs_fs]  # safer is a.getOffsetBySite(fs_fs)
         offsetsBrief = offsets[:20]
         self.assertEqual(offsetsBrief,
-                          [0, 2, 4, 5, 6, 7, 9, 10,
-                           11, 12, 13, 14, 15, 15, 16, 17, 17, 18, 19, 19])
+                         [0, 2, 4, 5, 6, 7, 9, 10,
+                          11, 12, 13, 14, 15, 15, 16, 17, 17, 18, 19, 19])
 
     def testOverlapsA(self):
         a = Stream()
@@ -573,23 +599,26 @@ class Test(unittest.TestCase):
     def testStreamDurationRecalculated(self):
         from fractions import Fraction
 
-        a = Stream()
+        s = Stream()
         n = note.Note(quarterLength=1.0)
-        a.append(n)
-        self.assertEqual(a.duration.quarterLength, 1.0)
+        s.append(n)
+        self.assertEqual(s.duration.quarterLength, 1.0)
 
         tup = duration.Tuplet()
         n.duration.tuplets = (tup,)
-        self.assertEqual(a.duration.quarterLength, Fraction(2, 3))
+        self.assertEqual(n.duration.quarterLength, Fraction(2, 3))
+        self.assertEqual(s.duration.quarterLength, Fraction(2, 3))
 
         # Also (regression) test clearing the cache
         # https://github.com/cuthbertLab/music21/issues/957
         n.duration.tuplets = (tup, tup)
-        a.coreElementsChanged()
-        self.assertEqual(a.duration.quarterLength, Fraction(4, 9))
+        self.assertEqual(s.duration.quarterLength, Fraction(4, 9))
+        s.coreElementsChanged()
+        self.assertEqual(s.duration.quarterLength, Fraction(4, 9))
 
     def testMeasureStream(self):
-        '''An approach to setting TimeSignature measures in offsets and durations
+        '''
+        An approach to setting TimeSignature measures in offsets and durations
         '''
         a = meter.TimeSignature('3/4')
         b = meter.TimeSignature('5/4')
@@ -703,7 +732,8 @@ class Test(unittest.TestCase):
         self.assertEqual(r.activeSite, s)
 
     def testActiveSitesMultiple(self):
-        '''Test an object having multiple activeSites.
+        '''
+        Test an object having multiple activeSites.
         '''
         a = Stream()
         b = Stream()
@@ -779,7 +809,8 @@ class Test(unittest.TestCase):
         unused_mx = GEX.parse(s).decode('utf-8')
 
     def testMeasureAndTieCreation(self):
-        '''A test of the automatic partitioning of notes in a measure and the creation of ties.
+        '''
+        A test of the automatic partitioning of notes in a measure and the creation of ties.
         '''
 
         n = note.Note()
@@ -796,7 +827,8 @@ class Test(unittest.TestCase):
         unused_mx = GEX.parse(a).decode('utf-8')
 
     def testStreamCopy(self):
-        '''Test copying a stream
+        '''
+        Test copying a stream
         '''
         # import pdb; pdb.set_trace()
         # search activeSite from a measure within
@@ -828,7 +860,8 @@ class Test(unittest.TestCase):
             post.insert(aElement.offset, bElement)
 
     def testIteration(self):
-        '''This test was designed to illustrate a past problem with stream
+        '''
+        This test was designed to illustrate a past problem with stream
         Iterations.
         '''
         q = Stream()
@@ -892,20 +925,19 @@ class Test(unittest.TestCase):
         self.assertEqual(offsets, [0.0, 10.0, 3.0, 20.0, 40.0])
 
     def testElements(self):
-        '''Test basic Elements wrapping non music21 objects
         '''
-        # needed to do fully-qualified isinstance name checking music21 vs base
-
+        Test basic Elements wrapping non music21 objects
+        '''
         a = Stream()
-        a.insert(50, music21.Music21Object())
+        a.insert(50, Music21Object())
         self.assertEqual(len(a), 1)
 
         # there are two locations, default and the one just added
         self.assertEqual(len(a[0].sites), 2)
         # this works
-#        self.assertEqual(a[0].sites.getOffsetByIndex(-1), 50.0)
+        # self.assertEqual(a[0].sites.getOffsetByIndex(-1), 50.0)
 
-#        self.assertEqual(a[0].sites.getSiteByIndex(-1), a)
+        # self.assertEqual(a[0].sites.getSiteByIndex(-1), a)
         self.assertEqual(a[0].getOffsetBySite(a), 50.0)
         self.assertEqual(a[0].offset, 50.0)
 
@@ -937,17 +969,17 @@ class Test(unittest.TestCase):
 
         r1 = note.Rest()
         s2 = Stream()
-        s2.insert([0.0, n1,
-                   1.0, r1,
-                   2.0, n2])
+        s2.insert([(0.0, n1),
+                   (1.0, r1),
+                   (2.0, n2)])
         l3 = s2.findConsecutiveNotes()
         self.assertIsNone(l3[1])
         l4 = s2.findConsecutiveNotes(skipRests=True)
         self.assertEqual(len(l4), 2)
         s3 = Stream()
-        s3.insert([0.0, n1,
-                   1.0, r1,
-                   10.0, n2])
+        s3.insert([(0.0, n1),
+                   (1.0, r1),
+                   (10.0, n2)])
         l5 = s3.findConsecutiveNotes(skipRests=False)
         self.assertEqual(len(l5), 3)  # not 4 because two Nones allowed in a row!
         l6 = s3.findConsecutiveNotes(skipRests=True, skipGaps=True)
@@ -956,9 +988,9 @@ class Test(unittest.TestCase):
         n1.quarterLength = 10
         n3 = note.Note('B-')
         s4 = Stream()
-        s4.insert([0.0, n1,
-                   1.0, n2,
-                   10.0, n3])
+        s4.insert([(0.0, n1),
+                   (1.0, n2),
+                   (10.0, n3)])
         l7 = s4.findConsecutiveNotes()
         self.assertEqual(len(l7), 2)  # n2 is hidden because it is in an overlap
         l8 = s4.findConsecutiveNotes(getOverlaps=True)
@@ -973,10 +1005,10 @@ class Test(unittest.TestCase):
         n2.quarterLength = 1
 
         s5 = Stream()
-        s5.insert([0.0, n1,
-                   1.0, n2,
-                   2.0, n3,
-                   3.0, n4])
+        s5.insert([(0.0, n1),
+                   (1.0, n2),
+                   (2.0, n3),
+                   (3.0, n4)])
         l10 = s5.findConsecutiveNotes()
         self.assertEqual(len(l10), 4)
         l11 = s5.findConsecutiveNotes(skipUnisons=True)
@@ -986,9 +1018,9 @@ class Test(unittest.TestCase):
 
         n5 = note.Note('c4')
         s6 = Stream()
-        s6.insert([0.0, n1,  # C3
-                   1.0, n5,  # C4
-                   2.0, n2])  # Chord C4, E4, G4
+        s6.insert([(0.0, n1),  # C3
+                   (1.0, n5),  # C4
+                   (2.0, n2)])  # Chord C4, E4, G4
         l12 = s6.findConsecutiveNotes(noNone=True)
         self.assertEqual(len(l12), 3)
         l13 = s6.findConsecutiveNotes(noNone=True, skipUnisons=True)
@@ -1015,7 +1047,8 @@ class Test(unittest.TestCase):
 
         consec = m.findConsecutiveNotes()
 
-        self.assertEqual([repr(x) for x in consec],
+        self.assertEqual(
+            [repr(x) for x in consec],
             ['<music21.note.Note C>',
              '<music21.note.Note C#>',
              '<music21.note.Note D>',
@@ -1058,6 +1091,64 @@ class Test(unittest.TestCase):
 
         self.assertEqual([repr(x) for x in consec3], expected2 + ['None'] + expected2)
 
+    def testFindConsecutiveNotesChordUnisons(self):
+        '''
+        A repeated Chord, with its pitches in any order, is skipped as a
+        unison; a rest after it still gives a None.
+        '''
+        ch1 = chord.Chord('C4 E4 G4')
+        ch2 = chord.Chord('C4 E4 G4')
+        ch3 = chord.Chord('C4 E4 A4')
+        s = Stream([ch1, ch2, ch3])
+        self.assertEqual(s.findConsecutiveNotes(), [ch1, ch2, ch3])
+        self.assertEqual(s.findConsecutiveNotes(skipUnisons=True), [ch1, ch3])
+
+        chords = [chord.Chord('C4 E4 G4'), chord.Chord('C4 E4 G4'), chord.Chord('C4 E4 A4')]
+        s2 = Stream()
+        s2.append([chords[0], chords[1], note.Rest(), chords[2]])
+        self.assertEqual(s2.findConsecutiveNotes(skipUnisons=True),
+                         [chords[0], None, chords[2]])
+
+        ch4 = chord.Chord('C4 E4 G4')
+        s3 = Stream()
+        s3.append([ch4, chord.Chord('G4 C4 E4')])
+        self.assertEqual(s3.findConsecutiveNotes(skipUnisons=True), [ch4])
+
+    def testFindConsecutiveNotesSkippedUnisonKeepsContinuity(self):
+        '''
+        A skipped unison lasts until its own end, so the next note follows
+        without a None, while a rest or a gap after it still gives a None.
+        '''
+        s = Stream()
+        s.append([note.Note('C4'), note.Note('C4'), note.Note('D4')])
+        consec = s.findConsecutiveNotes(skipUnisons=True)
+        self.assertEqual([repr(x) for x in consec],
+                         ['<music21.note.Note C>', '<music21.note.Note D>'])
+
+        s2 = Stream()
+        s2.append([note.Note('C4'), note.Note('C4'), note.Rest(), note.Note('D4')])
+        consec2 = s2.findConsecutiveNotes(skipUnisons=True)
+        self.assertEqual([repr(x) for x in consec2],
+                         ['<music21.note.Note C>', 'None', '<music21.note.Note D>'])
+
+        s3 = Stream()
+        s3.append([note.Note('C4'), note.Note('C5'), note.Note('D4')])
+        consec3 = s3.findConsecutiveNotes(skipUnisons=True, skipOctaves=True)
+        self.assertEqual([x.nameWithOctave for x in consec3], ['C4', 'D4'])
+
+        s4 = Stream()
+        s4.insert(0, note.Note('C4'))
+        s4.insert(1, note.Note('C4'))
+        s4.insert(3, note.Note('D4'))
+        consec4 = s4.findConsecutiveNotes(skipUnisons=True)
+        self.assertEqual([repr(x) for x in consec4],
+                         ['<music21.note.Note C>', 'None', '<music21.note.Note D>'])
+
+        s5 = Stream()
+        s5.append([note.Note('C4'), note.Note('C4'), note.Note('E4')])
+        intervals = s5.melodicIntervals(skipUnisons=True)
+        self.assertEqual([i.name for i in intervals], ['M3'])
+
     def testMelodicIntervals(self):
         c4 = note.Note('C4')
         d5 = note.Note('D5')
@@ -1089,6 +1180,20 @@ class Test(unittest.TestCase):
         s1 = converter.parse("tinynotation: 3/4 c4 d' r b b'", makeNotation=False)
         intS1 = s1.melodicIntervals()
         self.assertEqual(len(intS1), 2)
+
+    def testMelodicIntervalsInMeasures(self):
+        m1 = Measure([note.Note('C4', type='half'), note.Note('D4', type='half')])
+        m2 = Measure([note.Note('F4', type='half'), note.Note('G4', type='half')])
+        p = Part()
+        p.append([m1, m2])
+        intervals = p.melodicIntervals()
+        self.assertEqual([i.offset for i in intervals], [2.0, 4.0, 6.0])
+        self.assertEqual([i.quarterLength for i in intervals], [0.0, 0.0, 0.0])
+
+        s = converter.parse('tinynotation: 4/4 c2 r2 f1 g1')
+        withGap = s.melodicIntervals(skipRests=True)
+        self.assertEqual([(i.name, i.offset, i.quarterLength) for i in withGap],
+                         [('P4', 2.0, 2.0), ('M2', 8.0, 0.0)])
 
     def testStripTiesBuiltA(self):
         s1 = Stream()
@@ -1325,7 +1430,8 @@ class Test(unittest.TestCase):
         self.assertEqual(p.streamStatus.beams, False)
         p = p.splitAtDurations(recurse=True)[0]
         p.makeBeams(inPlace=True)
-        self.assertEqual([repr(el.beams) for el in p[note.Note]],
+        self.assertEqual(
+            [repr(el.beams) for el in p[note.Note]],
             ['<music21.beam.Beams>',
              '<music21.beam.Beams <music21.beam.Beam 1/start>>',
              '<music21.beam.Beams <music21.beam.Beam 1/stop>>',
@@ -1365,8 +1471,157 @@ class Test(unittest.TestCase):
         self.assertEqual(l1, 3)
         self.assertEqual(l2, 3)
 
+    def testGetElementsByOffsetFloatAtFraction(self):
+        '''
+        A float offset is found where the fraction it stands for is,
+        whether or not an end is given.
+        '''
+        from fractions import Fraction
+        s = Stream()
+        n = note.Note()
+        s.insert(Fraction(5, 6), n)
+        at = 1/3 + 0.5  # slightly below 5/6
+        self.assertEqual(list(s.getElementsByOffset(at)), [n])
+        self.assertEqual(list(s.getElementsByOffset(at, at)), [n])
+
+        # extendTies looks where each note ends, so it ties across
+        # a note that starts on a triplet
+        s = Stream()
+        s.insert(0, note.Note('C4', quarterLength=Fraction(1, 3)))
+        first = note.Note('D4', quarterLength=0.5)
+        second = note.Note('D4', quarterLength=Fraction(1, 6))
+        s.insert(Fraction(1, 3), first)
+        s.insert(Fraction(5, 6), second)
+        s.extendTies()
+        self.assertEqual(first.tie.type, 'start')
+        self.assertEqual(second.tie.type, 'stop')
+
+    def testBeatAndMeasureFromOffsetPartialAfterNewMeter(self):
+        '''
+        The second half of a measure split in two counts its beats on in
+        the time signature the first half opens with.
+        '''
+        p = Part()
+        m1 = Measure(number=1)
+        m1.append(meter.TimeSignature('4/4'))
+        m1.append(note.Note(type='whole'))
+        m2 = Measure(number=2)
+        m2.append(meter.TimeSignature('6/8'))
+        m2.append(note.Note(quarterLength=1.5))
+        m3 = Measure(number=2)
+        m3.numberSuffix = 'X1'
+        m3.append(note.Note(quarterLength=1.5))
+        p.append([m1, m2, m3])
+        beat, measure = p.beatAndMeasureFromOffset(5.5)
+        self.assertEqual(beat, 2.0)
+        self.assertIs(measure, m2)
+
+    def testBeatAndMeasureFromOffsetPartialAfterMeterChangeAtSplit(self):
+        '''
+        Where the meter changes at the split, the first half counts its
+        beats in the old meter and the second half in the new one.
+        '''
+        p = Part()
+        m1 = Measure(number=1)
+        m1.append(meter.TimeSignature('4/4'))
+        m1.append(note.Note(type='whole'))
+        m2 = Measure(number=2)
+        m2.append(note.Note(type='half'))
+        m2.insert(2, meter.TimeSignature('12/16'))
+        m3 = Measure(number=2)
+        m3.numberSuffix = 'X1'
+        m3.append(note.Note(quarterLength=0.75))
+        m3.append(note.Note(quarterLength=0.75))
+        p.append([m1, m2, m3])
+        self.assertEqual([p.beatAndMeasureFromOffset(offset)[0] for offset in (5, 6, 6.75)],
+                         [2.0, 3.0, 4.0])
+        self.assertIs(p.beatAndMeasureFromOffset(6.75)[1], m2)
+
+    def testSplitMeasureKeepsRightBarline(self):
+        '''
+        The second half of a split measure ends with the measure's right
+        barline.
+        '''
+        m = Measure([meter.TimeSignature('4/4'), note.Note(type='whole')])
+        m.rightBarline = bar.Barline('final')
+        left, right = m.splitAtQuarterLength(1.0)
+        self.assertIsNone(left.rightBarline)
+        self.assertIsNone(right.leftBarline)
+        self.assertEqual(right.rightBarline.type, 'final')
+
+    def testSplitMeasureKeepsItsSettings(self):
+        '''
+        The second half of a split measure gets the clef, key and meter in
+        force where it is split, its own measure's included.
+        '''
+        p = Part()
+        m1 = Measure(number=1)
+        m1.append([clef.BassClef(), key.KeySignature(2), meter.TimeSignature('3/4')])
+        m1.append(note.Note(quarterLength=3))
+        m2 = Measure(number=2)
+        m2.append(note.Note(quarterLength=3))
+        p.append([m1, m2])
+
+        unused_left, right = m1.splitAtQuarterLength(1.0)
+        self.assertIsInstance(right.clef, clef.BassClef)
+        self.assertEqual(right.keySignature.sharps, 2)
+        self.assertEqual(right.timeSignature.ratioString, '3/4')
+
+        unused_left, right = m2.splitAtQuarterLength(1.0)
+        self.assertIsInstance(right.clef, clef.BassClef)
+        self.assertEqual(right.keySignature.sharps, 2)
+        self.assertEqual(right.timeSignature.ratioString, '3/4')
+
+    def testSliceByGreatestDivisorGraceAndEmpty(self):
+        '''
+        A grace note takes no time to divide, and a measure with no notes
+        of its own has nothing to slice.
+        '''
+        m = Measure()
+        m.append(note.Note('C4').getGrace())
+        m.append(note.Note('D4', quarterLength=1.5))
+        m.append(note.Note('E4', quarterLength=0.5))
+        m.sliceByGreatestDivisor(inPlace=True)
+        self.assertEqual([n.quarterLength for n in m.notes], [0.0, 0.5, 0.5, 0.5, 0.5])
+
+        empty = Measure()
+        empty.sliceByGreatestDivisor(inPlace=True)
+        self.assertEqual(len(empty), 0)
+
+        voiced = Measure()
+        voiced.insert(0, Voice([note.Note(quarterLength=2)]))
+        voiced.sliceByGreatestDivisor(inPlace=True)
+        self.assertEqual(len(voiced.voices[0].notes), 1)
+
+        sc = Score()
+        for unused in range(2):
+            p = Part()
+            p.append([Measure([note.Note(type='whole')]), Measure()])
+            sc.insert(0, p)
+        sc.sliceByGreatestDivisor(inPlace=True)
+        self.assertEqual(len(sc.parts[0].getElementsByClass(Measure)[0].notes), 1)
+
+    def testSliceAtOffsetsInVoices(self):
+        '''
+        A note cut in a voice leaves its later pieces in the voice.
+
+        AI-assisted (Claude).
+        '''
+        m = Measure()
+        upper = Voice([note.Note('C5', type='half'), note.Note('D5', type='half')])
+        lower = Voice([note.Note('C3', type='whole')])
+        m.insert(0, upper)
+        m.insert(0, lower)
+        m.sliceAtOffsets([1.0], inPlace=True)
+        self.assertEqual(len(m.notes), 0)
+        self.assertEqual([(n.offset, n.quarterLength) for n in upper.notes],
+                         [(0.0, 1.0), (1.0, 1.0), (2.0, 2.0)])
+        self.assertEqual([(n.offset, n.quarterLength) for n in lower.notes],
+                         [(0.0, 1.0), (1.0, 3.0)])
+
     def testStripTiesScore(self):
-        '''Test stripTies using the Score method
+        '''
+        Test stripTies using the Score method
         '''
         from music21.musicxml import testPrimitive
 
@@ -1456,6 +1711,19 @@ class Test(unittest.TestCase):
         self.assertEqual(chordsOut[2].pitches, ch3.pitches)
         self.assertEqual(chordsOut[3].pitches, ch4.pitches)
         self.assertEqual(chordsOut[4].pitches, ch5.pitches)
+
+    def testStripTiesChordsAccidentals(self):
+        '''
+        Make sure chords are matched even if some have 'natural' accidentals and some
+        have None accidentals.
+        '''
+        sch = corpus.parse('schoenberg/opus19', 2)
+        self.assertEqual(len(sch.stripTies().flatten().notes), 46)
+        measure = sch.stripTies().parts[0].getElementsByClass('Measure')[6]
+        self.assertEqual(len(measure.notes), 3)
+        self.assertEqual(measure.notes[0].offset, 0.5)
+        self.assertEqual(measure.notes[1].offset, 2.5)
+        self.assertEqual(measure.notes[2].offset, 3.0)
 
     def testStripTiesComplexTies(self):
         '''
@@ -1548,6 +1816,29 @@ class Test(unittest.TestCase):
             '(<music21.chord.Chord F#4 B4>, '
             + '<music21.chord.Chord G4 C5>, <music21.chord.Chord C4 F4>)'
         )  # previously was 1 element
+
+    def testStripTiesIgnoresUnrealizedChordSymbol(self):
+        from music21 import harmony
+
+        n0 = note.Note('C')
+        n0.tie = tie.Tie('start')
+        n1 = note.Note('C')
+        n1.tie = tie.Tie('stop')
+
+        # Create ChordSymbol having one pitch only
+        cs0 = harmony.ChordSymbol()
+        cs0.bass('C', allow_add=True)
+        s = Stream()
+        s.insert(0.0, n0)
+        s.insert(1.0, cs0)
+        s.insert(1.0, n1)
+        s.makeNotation(inPlace=True)
+        stripped = s.stripTies(matchByPitch=True)
+
+        self.assertEqual(len(stripped[note.Note]), 1)
+        self.assertEqual(stripped[note.Note].first().quarterLength, 2)
+        self.assertEqual(len(stripped[harmony.ChordSymbol]), 1)
+        self.assertEqual(stripped[harmony.ChordSymbol].first().quarterLength, 0)
 
     def testTwoStreamMethods(self):
         from music21.note import Note
@@ -1679,7 +1970,7 @@ class Test(unittest.TestCase):
         a = corpus.parse('bach/bwv324.xml')
         # get notes from one measure
 
-        mOffsetMap = a.parts[0].flatten().measureOffsetMap(note.Note)
+        mOffsetMap = a.parts[0].flatten().measureOffsetMap([note.Note])
         self.assertEqual(sorted(list(mOffsetMap.keys())),
                          [0.0, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 34.0, 38.0])
 
@@ -1693,22 +1984,21 @@ class Test(unittest.TestCase):
 
         m1 = a.parts[0].getElementsByClass(Measure)[1]
         # m1.show('text')
-        mOffsetMap = m1.measureOffsetMap(note.Note)
+        mOffsetMap = m1.measureOffsetMap([note.Note])
         # offset here is that of measure that originally contained this note
         # environLocal.printDebug(['m1', m1, 'mOffsetMap', mOffsetMap])
         self.assertEqual(sorted(list(mOffsetMap.keys())), [4.0])
 
         m2 = a.parts[0].getElementsByClass(Measure)[2]
-        mOffsetMap = m2.measureOffsetMap(note.Note)
+        mOffsetMap = m2.measureOffsetMap([note.Note])
         # offset here is that of measure that originally contained this note
         self.assertEqual(sorted(list(mOffsetMap.keys())), [8.0])
 
-        mOffsetMap = a.flatten().measureOffsetMap('Note')
+        mOffsetMap = a.flatten().measureOffsetMap(['Note'])
         self.assertEqual(sorted(mOffsetMap.keys()),
                          [0.0, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 34.0, 38.0])
 
     def testMeasureOffsetMapPostTie(self):
-
         a = corpus.parse('bach/bwv4.8')
         # alto line syncopated/tied notes across bars
         # a.show()
@@ -1740,12 +2030,13 @@ class Test(unittest.TestCase):
         self.assertEqual(mNo, 4)
 
         # can we get an offset Measure map by looking for measures
-        post = altoPostTie.measureOffsetMap(Measure)
+        post = altoPostTie.measureOffsetMap([Measure])
         # yes, retainContainers defaults to True
         self.assertEqual(list(post.keys()), correctMeasureOffsetMap)
 
     def testMusicXMLGenerationViaPropertyA(self):
-        '''Test output tests above just by calling the musicxml attribute
+        '''
+        Test output tests above just by calling the musicxml attribute
         '''
         a = ['c', 'g#', 'd-', 'f#', 'e', 'f'] * 4
 
@@ -1786,7 +2077,8 @@ class Test(unittest.TestCase):
         unused_mx = GEX.parse(p).decode('utf-8')
 
     def testMusicXMLGenerationViaPropertyB(self):
-        '''Test output tests above just by calling the musicxml attribute
+        '''
+        Test output tests above just by calling the musicxml attribute
         '''
         n = note.Note()
         n.quarterLength = 3
@@ -1803,7 +2095,8 @@ class Test(unittest.TestCase):
         unused_mx = GEX.parse(a).decode('utf-8')
 
     def testMusicXMLGenerationViaPropertyC(self):
-        '''Test output tests above just by calling the musicxml attribute
+        '''
+        Test output tests above just by calling the musicxml attribute
         '''
 
         a = ['c', 'g#', 'd-', 'f#', 'e', 'f'] * 4
@@ -1826,7 +2119,8 @@ class Test(unittest.TestCase):
         unused_mx = GEX.parse(p).decode('utf-8')
 
     def testContextNestedA(self):
-        '''Testing getting clefs from higher-level streams
+        '''
+        Testing getting clefs from higher-level streams
         '''
         s1 = Stream()
         s2 = Stream()
@@ -1884,7 +2178,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(post), 1)
 
     def testContextNestedB(self):
-        '''Testing getting clefs from higher-level streams
+        '''
+        Testing getting clefs from higher-level streams
         '''
         sInner = Stream()
         sInner.id = 'innerStream'
@@ -1906,25 +2201,23 @@ class Test(unittest.TestCase):
         sInnerFlat = sInner.flatten()
         sInnerFlat.id = 'sInnerFlat'
 
-#         # but it has sOuter has a context
-#         self.assertIn(sOuter, sInnerFlat.sites)
-#         # environLocal.printDebug(['sites.get() of sInnerFlat', sInnerFlat.sites.get()])
-#         # environLocal.printDebug(['sites.siteDict of sInnerFlat', sInnerFlat.sites.siteDict])
-#
-#
-#         self.assertIn(sOuter, sInnerFlat.sites)
-#
-#         # this returns the proper dictionary entry
-#         # environLocal.printDebug(
-#         #    ['sInnerFlat.sites.siteDict[id(sInner)', sInnerFlat.sites.siteDict[id(sOuter)]])
-#         # we can extract out the same reference
-#         unused_sOuterOut = sInnerFlat.sites.getById(id(sOuter))
+        # # but it has sOuter has a context
+        # self.assertIn(sOuter, sInnerFlat.sites)
+        # # environLocal.printDebug(['sites.get() of sInnerFlat', sInnerFlat.sites.get()])
+        # # environLocal.printDebug(['sites.siteDict of sInnerFlat', sInnerFlat.sites.siteDict])
+        # self.assertIn(sOuter, sInnerFlat.sites)
+
+        # # this returns the proper dictionary entry
+        # # environLocal.printDebug(
+        # #    ['sInnerFlat.sites.siteDict[id(sInner)', sInnerFlat.sites.siteDict[id(sOuter)]])
+        # # we can extract out the same reference
+        # unused_sOuterOut = sInnerFlat.sites.getById(id(sOuter))
 
         # this works
         post = sInnerFlat.getContextByClass(clef.Clef)
         self.assertIsInstance(post, clef.AltoClef)
 
-        # 2014 April -- tree version -- not needed...
+        # 2014 April -- tree version -- not needed
         # this will only work if the callerFirst is manually set to sInnerFlat
         # otherwise, this interprets the DefinedContext object as the first
         # caller
@@ -1932,7 +2225,8 @@ class Test(unittest.TestCase):
         # self.assertIsInstance(post, clef.AltoClef)
 
     def testContextNestedC(self):
-        '''Testing getting clefs from higher-level streams
+        '''
+        Testing getting clefs from higher-level streams
         '''
         from music21.common.enums import ElementSearch
 
@@ -2055,7 +2349,7 @@ class Test(unittest.TestCase):
 
         self.assertIsInstance(s1Measures[0].clef, clef.AltoClef)
         # this used to be False, then True, and the tiniest change to makeMeasures made it False
-        # again.  I think it's better as "False" now...
+        # again.  I think it's better as "False" now
         # self.assertIsInstance(s1Measures[0].clef, clef.TrebleClef)
 
         s2Measures = s2.makeMeasures()
@@ -2149,17 +2443,18 @@ class Test(unittest.TestCase):
         # m2.show()
 
         match = str(list(s.flatten().notesAndRests))
-        self.assertEqual(match, '[<music21.note.Rest half>, <music21.note.Note C>, '
-                                  + '<music21.note.Rest quarter>, <music21.note.Rest quarter>, '
-                                  + '<music21.note.Note C>, <music21.note.Rest half>]')
+        self.assertEqual(match,
+                         '[<music21.note.Rest half>, <music21.note.Note C>, '
+                         + '<music21.note.Rest quarter>, <music21.note.Rest quarter>, '
+                         + '<music21.note.Note C>, <music21.note.Rest half>]')
         match = str([(n, n.duration) for n in s.flatten().notesAndRests])
         self.assertEqual(match,
                          '[(<music21.note.Rest half>, <music21.duration.Duration 2.0>), '
-                          + '(<music21.note.Note C>, <music21.duration.Duration 1.0>), '
-                          + '(<music21.note.Rest quarter>, <music21.duration.Duration 1.0>), '
-                          + '(<music21.note.Rest quarter>, <music21.duration.Duration 1.0>), '
-                          + '(<music21.note.Note C>, <music21.duration.Duration 1.0>), '
-                          + '(<music21.note.Rest half>, <music21.duration.Duration 2.0>)]')
+                         + '(<music21.note.Note C>, <music21.duration.Duration 1.0>), '
+                         + '(<music21.note.Rest quarter>, <music21.duration.Duration 1.0>), '
+                         + '(<music21.note.Rest quarter>, <music21.duration.Duration 1.0>), '
+                         + '(<music21.note.Note C>, <music21.duration.Duration 1.0>), '
+                         + '(<music21.note.Rest half>, <music21.duration.Duration 2.0>)]')
 
         GEX = m21ToXml.GeneralObjectExporter()
         unused_mx = GEX.parse(s).decode('utf-8')
@@ -2283,7 +2578,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(sPartitioned.getElementsByClass(Measure)), 1)
 
     def testMakeMeasuresWithBarlines(self):
-        '''Test makeMeasures with optional barline parameters.
+        '''
+        Test makeMeasures with optional barline parameters.
         '''
         s = Stream()
         s.repeatAppend(note.Note(quarterLength=0.5), 20)
@@ -2332,7 +2628,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(s['Expression']), 1)
 
     def testRemove(self):
-        '''Test removing components from a Stream.
+        '''
+        Test removing components from a Stream.
         '''
         s = Stream()
         n1 = note.Note('g')
@@ -2373,7 +2670,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(s.notes), 0)
 
     def testReplace(self):
-        '''Test replacing components from a Stream.
+        '''
+        Test replacing components from a Stream.
         '''
         s = Stream()
         n1 = note.Note('g')
@@ -2504,7 +2802,8 @@ class Test(unittest.TestCase):
         unused_s3Measures = s3.makeMeasures()
 
     def testBestTimeSignature(self):
-        '''Get a time signature based on components in a measure.
+        '''
+        Get a time signature based on components in a measure.
         '''
         m = Measure()
         for ql in [2, 3, 2]:
@@ -2534,7 +2833,8 @@ class Test(unittest.TestCase):
         self.assertEqual(ts.denominator, 16)
 
     def testGetKeySignatures(self):
-        '''Searching contexts for key signatures
+        '''
+        Searching contexts for key signatures
         '''
         s = Stream()
         ks1 = key.KeySignature(1)
@@ -2576,7 +2876,8 @@ class Test(unittest.TestCase):
         self.assertIs(post, ks1)
 
     def testGetKeySignaturesThreeMeasures(self):
-        '''Searching contexts for key signatures
+        '''
+        Searching contexts for key signatures
         '''
 
         ks1 = key.KeySignature(1)
@@ -2617,7 +2918,8 @@ class Test(unittest.TestCase):
         self.assertIs(post, ks1)
 
     def testMakeAccidentalsA(self):
-        '''Test accidental display setting
+        '''
+        Test accidental display setting
         '''
         s = Stream()
         n1 = note.Note('a#')
@@ -2661,7 +2963,7 @@ class Test(unittest.TestCase):
         c = m34.getElementsByClass(chord.Chord)
         # assuming not showing accidental b/c of key
         self.assertEqual(str(c[1].pitches), '(<music21.pitch.Pitch B-4>, '
-                            + '<music21.pitch.Pitch D5>, <music21.pitch.Pitch F5>)')
+                         + '<music21.pitch.Pitch D5>, <music21.pitch.Pitch F5>)')
         # because of key
         self.assertEqual(str(c[1].pitches[0].accidental.displayStatus), 'False')
 
@@ -2671,7 +2973,7 @@ class Test(unittest.TestCase):
         # has correct pitches but natural not showing on C
         self.assertEqual(str(c[0].pitches),
                          '(<music21.pitch.Pitch C5>, <music21.pitch.Pitch E5>, '
-                            + '<music21.pitch.Pitch G5>)')
+                         + '<music21.pitch.Pitch G5>)')
         self.assertEqual(str(c[0].pitches[0].accidental), 'None')
 
     def testMakeAccidentalsC(self):
@@ -2708,8 +3010,8 @@ class Test(unittest.TestCase):
 
         p = Part()
         p.insert(0, meter.TimeSignature('2/4'))
-        tuplet1 = note.Note('E-4', quarterLength=1 / 3)
-        tuplet2 = note.Note('F#4', quarterLength=2 / 3)
+        tuplet1 = note.Note('E-4', quarterLength=1/3)
+        tuplet2 = note.Note('F#4', quarterLength=2/3)
         p.repeatAppend(tuplet1, 10)
         p.repeatAppend(tuplet2, 7)
         ex = p.makeNotation()
@@ -2786,13 +3088,12 @@ class Test(unittest.TestCase):
         allNotes = bm.flatten().notes
         #      0C#  1B-~  | 2B-  3C#~  4C#    6B-     7C#    8B-~   9B-~   10B-
         ds = [True, True, False, True, False, True, False, False, False, False]
-        for i in range(len(allNotes)):
-            self.assertEqual(allNotes[i].pitch.accidental.displayStatus,
-                             ds[i],
-                             '%s failed, %s != %s' %
-                                (i, allNotes[i].pitch.accidental.displayStatus, ds[i]))
+        for i, (dsi, thisNote) in enumerate(zip(ds, allNotes)):
+            self.assertEqual(thisNote.pitch.accidental.displayStatus,
+                             dsi,
+                             f'{i} failed, {thisNote.pitch.accidental.displayStatus} != {dsi}')
 
-        # add another B-flat just after the tied one...
+        # add another B-flat just after the tied one
         bm = converter.parse(
             "tinynotation: 4/4 c#'2 b-2~ b-8 b-8 c#'8~ c#'8 b-8 c#'8 b-8~ b-8~ b-8",
             makeNotation=False)
@@ -2800,11 +3101,10 @@ class Test(unittest.TestCase):
         allNotes = bm.flatten().notes
         #      0C#  1B-~  | 2B-   3B-  4C#~  5C#    6B-     7C#    8B-~   9B-~  | 10B-
         ds = [True, True, False, True, True, False, False, False, False, False, False]
-        for i in range(len(allNotes)):
-            self.assertEqual(allNotes[i].pitch.accidental.displayStatus,
-                             ds[i],
-                             '%s failed, %s != %s' %
-                                (i, allNotes[i].pitch.accidental.displayStatus, ds[i]))
+        for i, (dsi, thisNote) in enumerate(zip(ds, allNotes)):
+            self.assertEqual(thisNote.pitch.accidental.displayStatus,
+                             dsi,
+                             f'{i} failed, {thisNote.pitch.accidental.displayStatus} != {dsi}')
 
     def testMakeAccidentalsRespectsDisplayType(self):
         n = note.Note('D#')
@@ -2831,9 +3131,9 @@ class Test(unittest.TestCase):
 
         # Repeat the test without octaves and reset state
         low, high = augmented_octave.pitches
-        low.octave = None
+        low.octaveIsImplicit = True
         low.accidental = None
-        high.octave = None
+        high.octaveIsImplicit = True
         high.accidental.displayStatus = None
 
         s2.makeAccidentals(inPlace=True)
@@ -3183,7 +3483,8 @@ class Test(unittest.TestCase):
                     )
 
     def testScaleDurationsBasic(self):
-        '''Scale some durations, independent of offsets.
+        '''
+        Scale some durations, independent of offsets.
         '''
 
         def procCompare(s, scalar, match):
@@ -3259,7 +3560,8 @@ class Test(unittest.TestCase):
                     [1.5, 4.5, 6, 9, 0.75, 0.75, 1.5])
 
     def testAugmentOrDiminishHighestTimes(self):
-        '''Need to make sure that highest offset and time are properly updated
+        '''
+        Need to make sure that highest offset and time are properly updated
         '''
         src = corpus.parse('bach/bwv324.xml')
         # get some measures of the soprano; just get the notes
@@ -3286,7 +3588,8 @@ class Test(unittest.TestCase):
         self.assertEqual(ex.highestTime, 84.0)
 
     def testAugmentOrDiminishCorpus(self):
-        '''Extract phrases from the corpus and use for testing
+        '''
+        Extract phrases from the corpus and use for testing
         '''
         # first method: iterating through notes
         src = corpus.parse('bach/bwv324.xml')
@@ -3332,13 +3635,13 @@ class Test(unittest.TestCase):
         self.assertEqual(m.barDurationProportion(), Fraction(1, 3), 4)
         self.assertEqual(m.barDuration.quarterLength, 3, 4)
 
-# temporarily commented out
-#         m.shiftElementsAsAnacrusis()
-#         self.assertTrue(m in m.notesAndRests[0].sites)
-#         self.assertEqual(m.notesAndRests[0].offset, 2.0)
-#         # now the duration is full
-#         self.assertAlmostEqual(m.barDurationProportion(), 1.0, 4)
-#         self.assertAlmostEqual(m.highestOffset, 2.0, 4)
+        # temporarily commented out
+        # m.shiftElementsAsAnacrusis()
+        # self.assertTrue(m in m.notesAndRests[0].sites)
+        # self.assertEqual(m.notesAndRests[0].offset, 2.0)
+        # # now the duration is full
+        # self.assertAlmostEqual(m.barDurationProportion(), 1.0, 4)
+        # self.assertAlmostEqual(m.highestOffset, 2.0, 4)
 
         m = Measure()
         m.timeSignature = meter.TimeSignature('5/4')
@@ -3352,11 +3655,66 @@ class Test(unittest.TestCase):
         self.assertEqual(m.barDurationProportion(), Fraction(2, 5), 4)
         self.assertEqual(m.barDuration.quarterLength, 5.0)
 
-#         m.shiftElementsAsAnacrusis()
-#         self.assertEqual(m.notesAndRests[0].offset, 3.0)
-#         self.assertEqual(n1.offset, 3.0)
-#         self.assertEqual(n2.offset, 3.5)
-#         self.assertAlmostEqual(m.barDurationProportion(), 1.0, 4)
+        # m.shiftElementsAsAnacrusis()
+        # self.assertEqual(m.notesAndRests[0].offset, 3.0)
+        # self.assertEqual(n1.offset, 3.0)
+        # self.assertEqual(n2.offset, 3.5)
+        # self.assertAlmostEqual(m.barDurationProportion(), 1.0, 4)
+
+    def testInsertListOfTuples(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        s = Stream()
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            s.insert([(1.0, n1), (2.0, n2)])
+        self.assertEqual([(el.offset, el) for el in s], [(1.0, n1), (2.0, n2)])
+        self.assertIs(n1.activeSite, s)
+
+        other = Stream()
+        other.insert([(5.0, n1)], setActiveSite=False)
+        self.assertEqual(n1.getOffsetBySite(other), 5.0)
+        self.assertIs(n1.activeSite, s)
+
+    def testInsertEmptyList(self):
+        s = Stream()
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            s.insert([])
+        self.assertEqual(len(s), 0)
+
+    def testInsertFlatListDeprecated(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        s = Stream()
+        with self.assertWarnsRegex(Music21DeprecationWarning, 'v12') as cm:
+            s.insert([1.0, n1, 2.0, n2])
+        self.assertEqual(cm.filename, __file__)
+        self.assertEqual(n1.getOffsetBySite(s), 1.0)
+        self.assertEqual(n2.getOffsetBySite(s), 2.0)
+
+    def testInsertAndShiftListOfTuples(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        shifted = note.Note('C')
+        s = Stream()
+        s.insert(1.0, shifted)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            s.insertAndShift([(1.0, n1), (2.0, n2)])
+            s.insertAndShift([])
+        self.assertEqual([(el.offset, el) for el in s],
+                         [(1.0, n1), (2.0, n2), (3.0, shifted)])
+
+    def testInsertAndShiftFlatListDeprecated(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        s = Stream()
+        with self.assertWarnsRegex(Music21DeprecationWarning, 'insertAndShift.*v12') as cm:
+            s.insertAndShift([1.0, n1, 2.0, n2])
+        self.assertEqual(cm.filename, __file__)
+        self.assertEqual(len(cm.warnings), 1)
+        self.assertEqual([(el.offset, el) for el in s], [(1.0, n1), (2.0, n2)])
 
     def testInsertAndShiftBasic(self):
         offsets = [0, 2, 4, 6, 8, 10, 12]
@@ -3483,15 +3841,14 @@ class Test(unittest.TestCase):
             itemList = []
             o = insertOffset
             while o < insertOffset + qL:
-                itemList.append(o)
-                itemList.append(copy.deepcopy(nAlter))
+                itemList.append((o, copy.deepcopy(nAlter)))
                 o += 0.25
             # environLocal.printDebug(['itemList', itemList])
 
             sProc.insertAndShift(itemList)
             self.assertEqual(sProc.highestOffset, newHighOffset)
             self.assertEqual(sProc.highestTime, newHighTime)
-            self.assertEqual(len(sProc), len(s) + len(itemList) / 2)
+            self.assertEqual(len(sProc), len(s) + len(itemList))
 
     def testMetadataOnStream(self):
 
@@ -3552,7 +3909,9 @@ class Test(unittest.TestCase):
         self.assertEqual(m2.rightBarline, b4)  # this is on elements
 
     def testMeasureLayout(self):
-        '''test both system layout and measure width'''
+        '''
+        test both system layout and measure width
+        '''
 
         # Note: Measure.layoutWidth is not currently read by musicxml
         s = Stream()
@@ -3705,7 +4064,7 @@ class Test(unittest.TestCase):
         n = note.Note('g#3')
         n.quarterLength = 0.5
         s.repeatAppend(n, 6)
-        # post = s.midiTracks  # get a lost
+        # post = s.midiTracks  # a list
         post = midiTranslate.streamHierarchyToMidiTracks(s)
 
         self.assertEqual(len(post[1].events), 30)
@@ -3717,18 +4076,18 @@ class Test(unittest.TestCase):
             (0, MetaEvents.SEQUENCE_TRACK_NAME, None),
             (0, ChannelVoiceMessages.PITCH_BEND, None),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (512, ChannelVoiceMessages.NOTE_OFF, 56),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (512, ChannelVoiceMessages.NOTE_OFF, 56),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (512, ChannelVoiceMessages.NOTE_OFF, 56),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (512, ChannelVoiceMessages.NOTE_OFF, 56),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (512, ChannelVoiceMessages.NOTE_OFF, 56),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (512, ChannelVoiceMessages.NOTE_OFF, 56),
-            (1024, MetaEvents.END_OF_TRACK, None),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 56),
+            (10080, MetaEvents.END_OF_TRACK, None),
         ]
 
         procCompare(mf, match)
@@ -3743,12 +4102,12 @@ class Test(unittest.TestCase):
             (0, MetaEvents.SEQUENCE_TRACK_NAME, None),
             (0, ChannelVoiceMessages.PITCH_BEND, None),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (1536, ChannelVoiceMessages.NOTE_OFF, 56),
+            (15120, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (1536, ChannelVoiceMessages.NOTE_OFF, 56),
+            (15120, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (1536, ChannelVoiceMessages.NOTE_OFF, 56),
-            (1024, MetaEvents.END_OF_TRACK, None),
+            (15120, ChannelVoiceMessages.NOTE_OFF, 56),
+            (10080, MetaEvents.END_OF_TRACK, None),
         ]
         procCompare(mf, match)
 
@@ -3771,16 +4130,16 @@ class Test(unittest.TestCase):
             (0, MetaEvents.SEQUENCE_TRACK_NAME, None),
             (0, ChannelVoiceMessages.PITCH_BEND, None),
             (0, ChannelVoiceMessages.NOTE_ON, 36),
-            (256, ChannelVoiceMessages.NOTE_OFF, 36),
+            (2520, ChannelVoiceMessages.NOTE_OFF, 36),
             (0, ChannelVoiceMessages.NOTE_ON, 49),
-            (512, ChannelVoiceMessages.NOTE_OFF, 49),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 49),
             (0, ChannelVoiceMessages.NOTE_ON, 56),
-            (1536, ChannelVoiceMessages.NOTE_OFF, 56),
+            (15120, ChannelVoiceMessages.NOTE_OFF, 56),
             (0, ChannelVoiceMessages.NOTE_ON, 46),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 46),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 46),
             (0, ChannelVoiceMessages.NOTE_ON, 69),
-            (2048, ChannelVoiceMessages.NOTE_OFF, 69),
-            (1024, MetaEvents.END_OF_TRACK, None),
+            (20160, ChannelVoiceMessages.NOTE_OFF, 69),
+            (10080, MetaEvents.END_OF_TRACK, None),
         ]
         procCompare(mf, match)
 
@@ -3809,14 +4168,14 @@ class Test(unittest.TestCase):
             (0, MetaEvents.SEQUENCE_TRACK_NAME, None),
             (0, ChannelVoiceMessages.PITCH_BEND, None),
             (0, ChannelVoiceMessages.NOTE_ON, 36),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 36),
-            (512, ChannelVoiceMessages.NOTE_ON, 49),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 49),
-            (512, ChannelVoiceMessages.NOTE_ON, 46),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 46),
-            (512, ChannelVoiceMessages.NOTE_ON, 69),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 69),
-            (1024, MetaEvents.END_OF_TRACK, None),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 36),
+            (5040, ChannelVoiceMessages.NOTE_ON, 49),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 49),
+            (5040, ChannelVoiceMessages.NOTE_ON, 46),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 46),
+            (5040, ChannelVoiceMessages.NOTE_ON, 69),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 69),
+            (10080, MetaEvents.END_OF_TRACK, None),
         ]
         procCompare(mf, match)
 
@@ -3844,14 +4203,14 @@ class Test(unittest.TestCase):
             (0, MetaEvents.SEQUENCE_TRACK_NAME, None),
             (0, ChannelVoiceMessages.PITCH_BEND, None),
             (0, ChannelVoiceMessages.NOTE_ON, 36),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 36),
-            (256, ChannelVoiceMessages.NOTE_ON, 49),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 49),
-            (1536, ChannelVoiceMessages.NOTE_ON, 46),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 46),
-            (2048, ChannelVoiceMessages.NOTE_ON, 69),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 69),
-            (1024, MetaEvents.END_OF_TRACK, None),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 36),
+            (2520, ChannelVoiceMessages.NOTE_ON, 49),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 49),
+            (15120, ChannelVoiceMessages.NOTE_ON, 46),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 46),
+            (20160, ChannelVoiceMessages.NOTE_ON, 69),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 69),
+            (10080, MetaEvents.END_OF_TRACK, None),
         ]
         procCompare(mf, match)
 
@@ -3884,16 +4243,16 @@ class Test(unittest.TestCase):
             (0, MetaEvents.SEQUENCE_TRACK_NAME, None),
             (0, ChannelVoiceMessages.PITCH_BEND, None),
             (0, ChannelVoiceMessages.NOTE_ON, 36),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 36),
-            (2048, ChannelVoiceMessages.NOTE_ON, 49),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 49),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 36),
+            (20160, ChannelVoiceMessages.NOTE_ON, 49),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 49),
             (0, ChannelVoiceMessages.NOTE_ON, 49),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 49),
-            (2048, ChannelVoiceMessages.NOTE_ON, 46),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 46),
-            (2048, ChannelVoiceMessages.NOTE_ON, 69),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 69),
-            (1024, MetaEvents.END_OF_TRACK, None),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 49),
+            (20160, ChannelVoiceMessages.NOTE_ON, 46),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 46),
+            (20160, ChannelVoiceMessages.NOTE_ON, 69),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 69),
+            (10080, MetaEvents.END_OF_TRACK, None),
         ]
         procCompare(mf, match)
 
@@ -3926,32 +4285,32 @@ class Test(unittest.TestCase):
             (0, MetaEvents.SEQUENCE_TRACK_NAME, None),
             (0, ChannelVoiceMessages.PITCH_BEND, None),
             (0, ChannelVoiceMessages.NOTE_ON, 36),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 36),
-            (1024, ChannelVoiceMessages.NOTE_ON, 53),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 36),
+            (10080, ChannelVoiceMessages.NOTE_ON, 53),
             (0, ChannelVoiceMessages.NOTE_ON, 68),
             (0, ChannelVoiceMessages.NOTE_ON, 72),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 53),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 53),
             (0, ChannelVoiceMessages.NOTE_OFF, 68),
             (0, ChannelVoiceMessages.NOTE_OFF, 72),
-            (512, ChannelVoiceMessages.NOTE_ON, 46),
-            (1024, ChannelVoiceMessages.NOTE_OFF, 46),
-            (2048, ChannelVoiceMessages.NOTE_ON, 38),
+            (5040, ChannelVoiceMessages.NOTE_ON, 46),
+            (10080, ChannelVoiceMessages.NOTE_OFF, 46),
+            (20160, ChannelVoiceMessages.NOTE_ON, 38),
             (0, ChannelVoiceMessages.NOTE_ON, 69),
-            (512, ChannelVoiceMessages.NOTE_OFF, 38),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 38),
             (0, ChannelVoiceMessages.NOTE_OFF, 69),
             (0, ChannelVoiceMessages.NOTE_ON, 37),
             (0, ChannelVoiceMessages.NOTE_ON, 58),
             (0, ChannelVoiceMessages.NOTE_ON, 92),
-            (512, ChannelVoiceMessages.NOTE_OFF, 37),
+            (5040, ChannelVoiceMessages.NOTE_OFF, 37),
             (0, ChannelVoiceMessages.NOTE_OFF, 58),
             (0, ChannelVoiceMessages.NOTE_OFF, 92),
-            (1024, ChannelVoiceMessages.NOTE_ON, 54),
+            (10080, ChannelVoiceMessages.NOTE_ON, 54),
             (0, ChannelVoiceMessages.NOTE_ON, 69),
             (0, ChannelVoiceMessages.NOTE_ON, 73),
-            (4096, ChannelVoiceMessages.NOTE_OFF, 54),
+            (40320, ChannelVoiceMessages.NOTE_OFF, 54),
             (0, ChannelVoiceMessages.NOTE_OFF, 69),
             (0, ChannelVoiceMessages.NOTE_OFF, 73),
-            (1024, MetaEvents.END_OF_TRACK, None),
+            (10080, MetaEvents.END_OF_TRACK, None),
         ]
         procCompare(mf, match)
 
@@ -3973,10 +4332,12 @@ class Test(unittest.TestCase):
 
         def procCompare(srcOffset, srcDur, dstOffset, dstDur, divList):
             s = Stream()
-            for i in range(len(srcDur)):
+            for nOffset, nDuration in zip(srcOffset, srcDur):
                 n = note.Note()
-                n.quarterLength = srcDur[i]
-                s.insert(srcOffset[i], n)
+                n.quarterLength = nDuration
+                s.insert(nOffset, n)
+            # Must be sorted for quantizing to work optimally.
+            s.sort()
 
             s.quantize(divList, processOffsets=True, processDurations=True, inPlace=True)
 
@@ -4021,6 +4382,18 @@ class Test(unittest.TestCase):
 
                     [8, 6])  # snap to 0.125 and 0.1666666
 
+        # User-reported example: contains overlap and tiny gaps
+        # Parsing with fewer gaps in v.9, as long as stream is sorted
+        # https://github.com/cuthbertLab/music21/issues/1536
+        procCompare([2.016, 2.026, 2.333, 2.646, 3.0, 3.323, 3.651],
+                    [0.123, 0.656, 0.104, 0.094, 0.146, 0.099, 0.141],
+
+                    [2, 2, F('7/3'), F('8/3'), 3.0, F('10/3'), F('11/3')],
+                    [F('1/3'), F('2/3'), F('1/3'), F('1/3'),
+                     F('1/3'), F('1/3'), 0.25],
+
+                    [4, 3])
+
     def testQuantizeMinimumDuration(self):
         '''
         Notes (not rests!) of nonzero duration should retain a nonzero
@@ -4046,24 +4419,18 @@ class Test(unittest.TestCase):
         s = corpus.parse('bach/bwv66.6')
 
         sub = [s.parts[0], s.parts[1], s.measures(4, 5),
-                s.parts[2].measures(4, 5)]
+               s.parts[2].measures(4, 5)]
 
         matchAmbitus = [interval.Interval(12),
                         interval.Interval(15),
                         interval.Interval(26),
                         interval.Interval(10)]
 
-        for i in range(len(sub)):
-            sTest = sub[i]
-            post = sTest.analyze('ambitus')
-            self.assertEqual(str(post), str(matchAmbitus[i]))
-
         # match values for different analysis strings
         for idStr in ['range', 'ambitus', 'span']:
-            for i in range(len(sub)):
-                sTest = sub[i]
+            for sTest, matchAmbitusTest in zip(sub, matchAmbitus):
                 post = sTest.analyze(idStr)
-                self.assertEqual(str(post), str(matchAmbitus[i]))
+                self.assertEqual(str(post), str(matchAmbitusTest))
 
         # only match first two values
         matchKrumhansl = [(pitch.Pitch('F#'), 'minor'),
@@ -4071,36 +4438,28 @@ class Test(unittest.TestCase):
                           (pitch.Pitch('E'), 'major'),
                           (pitch.Pitch('E'), 'major')]
 
-        for i in range(len(sub)):
-            sTest = sub[i]
-            post = sTest.analyze('KrumhanslSchmuckler')
-            # returns three values; match 2
-            self.assertEqual(post.tonic.name, matchKrumhansl[i][0].name)
-            self.assertEqual(post.mode, matchKrumhansl[i][1])
-
         # match values under different strings provided to analyze
-        for idStr in ['krumhansl']:
-            for i in range(len(sub)):
-                sTest = sub[i]
+        for idStr in ['KrumhanslSchmuckler', 'krumhansl']:
+            for sTest, sMatch in zip(sub, matchKrumhansl):
                 post = sTest.analyze(idStr)
                 # returns three values; match 2
-                self.assertEqual(post.tonic.name, matchKrumhansl[i][0].name)
-                self.assertEqual(post.mode, matchKrumhansl[i][1])
+                self.assertEqual(post.tonic.name, sMatch[0].name)
+                self.assertEqual(post.mode, sMatch[1])
 
         matchArden = [(pitch.Pitch('F#'), 'minor'),
-                          (pitch.Pitch('C#'), 'minor'),
-                          (pitch.Pitch('F#'), 'minor'),
-                          (pitch.Pitch('E'), 'major')]
+                      (pitch.Pitch('C#'), 'minor'),
+                      (pitch.Pitch('F#'), 'minor'),
+                      (pitch.Pitch('E'), 'major')]
         for idStr in ['arden']:
-            for i in range(len(sub)):
-                sTest = sub[i]
+            for sTest, sMatch in zip(sub, matchArden):
                 post = sTest.analyze(idStr)
                 # returns three values; match 2
-                self.assertEqual(post.tonic.name, matchArden[i][0].name)
-                self.assertEqual(post.mode, matchArden[i][1])
+                self.assertEqual(post.tonic.name, sMatch[0].name)
+                self.assertEqual(post.mode, sMatch[1])
 
     def testMakeTupletBracketsA(self):
-        '''Creating brackets
+        '''
+        Creating brackets
         '''
         from music21.stream import makeNotation
 
@@ -4125,7 +4484,7 @@ class Test(unittest.TestCase):
         # case of incomplete, single tuplet ending the Stream
         # remove bracket
         s = Stream()
-        qlList = [1, 2, 0.5, 1 / 6]
+        qlList = [1, 2, 0.5, 1/6]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4136,7 +4495,8 @@ class Test(unittest.TestCase):
         # s.show()
 
     def testMakeTupletBracketsB(self):
-        '''Creating brackets
+        '''
+        Creating brackets
         '''
         from music21.stream import makeNotation
 
@@ -4159,7 +4519,7 @@ class Test(unittest.TestCase):
             return post
 
         s = Stream()
-        qlList = [1, 1 / 3, 1 / 3, 1 / 3, 1, 1]
+        qlList = [1, 1/3, 1/3, 1/3, 1, 1]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4169,7 +4529,7 @@ class Test(unittest.TestCase):
         # s.show()
 
         s = Stream()
-        qlList = [1, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1, 1]
+        qlList = [1, 1/6, 1/6, 1/6, 1/6, 1/6, 1/6, 1, 1]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4183,7 +4543,7 @@ class Test(unittest.TestCase):
 
         # case of tuplet ending the Stream
         s = Stream()
-        qlList = [1, 2, 0.5, 1 / 6, 1 / 6, 1 / 6, ]
+        qlList = [1, 2, 0.5, 1/6, 1/6, 1/6, ]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4194,7 +4554,7 @@ class Test(unittest.TestCase):
 
         # case of incomplete, single tuplets in the middle of a Stream
         s = Stream()
-        qlList = [1, 1 / 3, 1, 1 / 3, 1, 1 / 3]
+        qlList = [1, 1/3, 1, 1/3, 1, 1/3]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4207,7 +4567,7 @@ class Test(unittest.TestCase):
 
         # diverse groups that sum to a whole
         s = Stream()
-        qlList = [1, 1 / 3, 2 / 3, 2 / 3, 1 / 6, 1 / 6, 1]
+        qlList = [1, 1/3, 2/3, 2/3, 1/6, 1/6, 1]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4218,7 +4578,7 @@ class Test(unittest.TestCase):
 
         # diverse groups that sum to a whole
         s = Stream()
-        qlList = [1, 1 / 3, 2 / 3, 1, 1 / 6, 1 / 3, 1 / 3, 1 / 6]
+        qlList = [1, 1/3, 2/3, 1, 1/6, 1/3, 1/3, 1/6]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4232,7 +4592,7 @@ class Test(unittest.TestCase):
 
         # quintuplets
         s = Stream()
-        qlList = [1, 1 / 5, 1 / 5, 1 / 10, 1 / 10, 1 / 5, 1 / 5, 2.]
+        qlList = [1, 1/5, 1/5, 1/10, 1/10, 1/5, 1/5, 2.0]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4243,7 +4603,8 @@ class Test(unittest.TestCase):
         # s.show()
 
     def testMakeNotationA(self):
-        '''This is a test of many make procedures
+        '''
+        This is a test of many make procedures
         '''
         def collectTupletType(s_inner):
             post = []
@@ -4276,11 +4637,7 @@ class Test(unittest.TestCase):
         # # s.show()
 
         s = Stream()
-        qlList = [1 / 3, ]
-        for ql in qlList:
-            n = note.Note()
-            n.quarterLength = ql
-            s.append(n)
+        s.append(note.Note(quarterLength=1/3))
         postMake = s.makeNotation()
         self.assertEqual(collectTupletType(postMake.flatten().notes), ['startStop'])
         self.assertEqual(collectTupletBracket(postMake.flatten().notes), [False])
@@ -4288,7 +4645,8 @@ class Test(unittest.TestCase):
         # s.show()
 
     def testMakeNotationB(self):
-        '''Testing voices making routines within make notation
+        '''
+        Testing voices making routines within make notation
         '''
         from music21.instrument import Xylophone
         s = Stream()
@@ -4315,7 +4673,8 @@ class Test(unittest.TestCase):
         self.assertIsInstance(sPost.getInstruments(recurse=True)[0], Xylophone)
 
     def testMakeNotationC(self):
-        '''Test creating diverse, overlapping durations and notes
+        '''
+        Test creating diverse, overlapping durations and notes
         '''
         s = Stream()
         for dur in [0.5, 1.5, 3]:
@@ -4332,7 +4691,8 @@ class Test(unittest.TestCase):
         self.assertIsNotNone(sPost.flatten().notes[-1].tie)
 
     def testMakeNotationScoreA(self):
-        '''Test makeNotation on Score objects
+        '''
+        Test makeNotation on Score objects
         '''
         s = Score()
         p1 = Stream()
@@ -4358,7 +4718,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(post.flatten().getElementsByClass(clef.Clef)), 2)
 
     def testMakeNotationScoreB(self):
-        '''Test makeNotation on Score objects
+        '''
+        Test makeNotation on Score objects
         '''
         s = Score()
         p1 = Stream()
@@ -4386,7 +4747,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(post.flatten().getElementsByClass(clef.Clef)), 2)
 
     def testMakeNotationScoreC(self):
-        '''Test makeNotation on Score objects
+        '''
+        Test makeNotation on Score objects
         '''
         s = Score()
         p1 = Stream()
@@ -4512,14 +4874,11 @@ class Test(unittest.TestCase):
                           ('E#', True), ('E#', False), ('F#', False), ('F#', False)]
                          )
 
-        # transposing should reset all transposed accidentals
         mStream.flatten().transpose('p5', inPlace=True)
 
         # mStream.show()
 
-        # after transposition all accidentals are reset
-        # note: last d# is not showing in Finale, but this seems to be a
-        # finale error, as the musicxml is the same in all D# cases
+        self.maxDiff = None
         self.assertEqual(collectAccidentalDisplayStatus(mStream),
                          ['x', ('G#', None), ('G#', None), 'x', 'x', 'x', 'x',
                           ('B#', None), ('B#', None), ('C#', None), ('F#', None), ('G#', None),
@@ -4681,9 +5040,8 @@ class Test(unittest.TestCase):
         for durCol in [[1, 1, 1], [0.5, 2, 3], [0.25, 0.25, 0.5], [6, 6, 8]]:
             s = Stream()
             o = 0
-            for i in range(len(pitchCol)):
-                ql = durCol[i]
-                for pStr in pitchCol[i]:
+            for ql, pitches in zip(durCol, pitchCol):
+                for pStr in pitches:
                     n = note.Note(pStr)
                     n.quarterLength = ql
                     s.insert(o, n)
@@ -4697,10 +5055,10 @@ class Test(unittest.TestCase):
             for sEval in [s, sMod]:
                 self.assertEqual(len(sEval.getElementsByClass(chord.Chord)), 3)
                 # make sure we have all the original pitches
-                for i in range(len(pitchCol)):
+                for i, pitchEl in enumerate(pitchCol):
                     match = [p.nameWithOctave for p in
                              sEval.getElementsByClass(chord.Chord)[i].pitches]
-                    self.assertEqual(match, list(pitchCol[i]))
+                    self.assertEqual(match, list(pitchEl))
         # print('post chordify')
         # s.show('t')
         # sMod.show('t')
@@ -4783,11 +5141,11 @@ class Test(unittest.TestCase):
         sMod = s1.chordify(removeRedundantPitches=True)
         self.assertEqual([p.nameWithOctave
                           for p in sMod.getElementsByClass(chord.Chord)[0].pitches],
-                          ['C2', 'G2'])
+                         ['C2', 'G2'])
 
         self.assertEqual([p.nameWithOctave
                           for p in sMod.getElementsByClass(chord.Chord)[1].pitches],
-                          ['E4', 'F#4'])
+                         ['E4', 'F#4'])
 
         # without redundant pitch gathering
         sMod = s1.chordify(removeRedundantPitches=False)
@@ -4824,9 +5182,7 @@ class Test(unittest.TestCase):
                    ])
 
         s = Score()
-        s.insert([0, p1])
-        s.insert([0, p2])
-        s.insert([0, p3])
+        s.insert([(0, p1), (0, p2), (0, p3)])
 
         post = s.flatten().chordify()
         # post.show('t')
@@ -4836,9 +5192,7 @@ class Test(unittest.TestCase):
 
     def testGetElementAtOrBeforeBarline(self):
         '''
-        problems with getting elements at or before
-
-        when triplets are involved...
+        problems with getting elements at or before when triplets were involved.
         '''
         bugtestFile = common.getSourceFilePath() / 'stream' / 'tripletOffsetBugtest.xml'
         s = converter.parse(bugtestFile)
@@ -4847,7 +5201,8 @@ class Test(unittest.TestCase):
         self.assertEqual(m.number, 2)
 
     def testElementsHighestTimeA(self):
-        '''Test adding elements at the highest time position
+        '''
+        Test adding elements at the highest time position
         '''
         n1 = note.Note()
         n1.quarterLength = 30
@@ -4965,7 +5320,7 @@ class Test(unittest.TestCase):
         with self.assertRaises(StreamException):
             s.storeAtEnd(n)
 
-        # also test that lists work...
+        # also test that lists work
         b = bar.Barline()
         s.storeAtEnd([b])
 
@@ -4981,8 +5336,55 @@ class Test(unittest.TestCase):
         with self.assertRaises(StreamException):
             s.storeAtEnd(b2)
 
+    def testIsAtEnd(self):
+        '''
+        https://github.com/cuthbertLab/music21/issues/1069
+
+        AI-assisted.
+        '''
+        s = Stream()
+        n = note.Note('C')
+        s.append(n)
+        b = bar.Barline()
+        s.storeAtEnd(b)
+        self.assertTrue(s.isAtEnd(b))
+        self.assertFalse(s.isAtEnd(n))
+
+        m = Measure()
+        nM = note.Note('D')
+        m.append(nM)
+        rb = bar.Barline('final')
+        m.storeAtEnd(rb)
+        self.assertTrue(m.isAtEnd(rb))
+        self.assertFalse(m.isAtEnd(nM))
+
+        outsider = note.Note('E')
+        with self.assertRaises(sites.SitesException):
+            s.isAtEnd(outsider)
+
+    def testQuantizeKeepsElementsStoredAtEnd(self):
+        '''
+        quantize() iterates .elements and skips elements stored at the end, so a
+        barline keeps its AT_END position instead of being given a real offset.
+
+        AI-assisted.
+        '''
+        s = Stream()
+        n = note.Note()
+        n.quarterLength = 0.26
+        s.repeatInsert(n, [0.1, 0.49, 0.9])
+        b = bar.Barline()
+        s.storeAtEnd(b)
+
+        q = s.quantize(processOffsets=True, processDurations=True, inPlace=False)
+
+        quantizedBarline = q._endElements[0]
+        self.assertTrue(q.isAtEnd(quantizedBarline))
+        self.assertEqual([q.elementOffset(e) for e in q._elements], [0.0, 0.5, 1.0])
+
     def testElementsHighestTimeB(self):
-        '''Test adding elements at the highest time position
+        '''
+        Test adding elements at the highest time position
         '''
         n1 = note.Note()
         n1.quarterLength = 30
@@ -5082,9 +5484,9 @@ class Test(unittest.TestCase):
 
         # cannot map 0.3333 into 0.5, so this raises an exception
         self.assertRaises(StreamException,
-                          lambda: s.sliceByQuarterLengths(1 / 3, inPlace=False))
+                          lambda: s.sliceByQuarterLengths(1/3, inPlace=False))
 
-        post = s.sliceByQuarterLengths(1 / 6, inPlace=False)
+        post = s.sliceByQuarterLengths(1/6, inPlace=False)
         self.assertEqual([n.tie.type for n in post.notesAndRests],
                          ['start', 'continue', 'continue', 'continue', 'continue', 'stop',
                           'start', 'continue', 'continue', 'continue', 'continue', 'continue',
@@ -5239,7 +5641,7 @@ class Test(unittest.TestCase):
         n1 = note.Note()
         n1.quarterLength = 2
         n2 = note.Note()
-        n2.quarterLength = 1 / 3
+        n2.quarterLength = 1/3
         n3 = note.Note()
         n3.quarterLength = 0.5
         n4 = note.Note()
@@ -5258,8 +5660,7 @@ class Test(unittest.TestCase):
 
     def testSliceByGreatestDivisorImported(self):
 
-        sSrc = corpus.parse('bwv66.6')
-        s = copy.deepcopy(sSrc)
+        s = corpus.parse('bwv66.6')
         for p in s.parts:
             p.sliceByGreatestDivisor(inPlace=True, addTies=True)
             # p.makeBeams(inPlace=True)
@@ -5272,8 +5673,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(s.parts[2].flatten().notesAndRests), 61)
         self.assertEqual(len(s.parts[3].flatten().notesAndRests), 53)
 
-        s = copy.deepcopy(sSrc)
-        s.sliceByGreatestDivisor(inPlace=True, addTies=True)
+        # s = corpus.parse('bwv66.6')
+        # s.sliceByGreatestDivisor(inPlace=True, addTies=True)
         # s.flatten().chordify().show()
         # s.show()
 
@@ -5325,7 +5726,7 @@ class Test(unittest.TestCase):
 
         post = sSrc.parts[0].flatten().sliceAtOffsets([0.25, 1.25, 3.25])
         self.assertEqual([e.offset for e in post],
-                         [0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 1.0, 1.25, 2.0, 3.0, 3.25, 4.0,
+                         [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 1.0, 1.25, 2.0, 3.0, 3.25, 4.0,
                           5.0, 6.0, 7.0, 8.0, 9.0, 9.0, 9.5, 10.0, 11.0, 12.0, 13.0, 14.0,
                           15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 21.0, 22.0, 23.0, 24.0,
                           25.0, 26.0, 27.0, 29.0, 31.0, 32.0, 33.0, 34.0, 34.5, 35.0, 36.0])
@@ -5401,8 +5802,8 @@ class Test(unittest.TestCase):
                           21.0, 21.5, 22.0, 22.5, 23.0, 23.5, 24.0, 24.5, 25.0, 25.5,
                           26.0, 26.5, 27.0, 30.0, 33.0, 34.5, 35.5, 36.0, 37.5, 38.0,
                           39.0, 40.0, 40.5, 41.0, 42.0, 43.5, 45.0, 45.5, 46.0, 46.5,
-                           47.0, 47.5, 48.0, 49.5, 51.0, 51.5, 52.0, 52.5, 53.0, 53.5,
-                           54.0, 54.5, 55.0, 55.5, 56.0, 56.5, 57.0, 58.5, 59.5])
+                          47.0, 47.5, 48.0, 49.5, 51.0, 51.5, 52.0, 52.5, 53.0, 53.5,
+                          54.0, 54.5, 55.0, 55.5, 56.0, 56.5, 57.0, 58.5, 59.5])
         self.assertEqual(len(post[chord.Chord]), 71)
         # Careful! one version of the caching is screwing up m. 20 which definitely should
         # not have rests in it -- was creating 69 notes, not 71.
@@ -5880,52 +6281,107 @@ class Test(unittest.TestCase):
 
         # s1.show()
 
-#         s0 = corpus.parse('hwv56', '1-05')
-#         # can use index values
-#         s2 = s0.partsToVoices(([0, 1], [2, 4], 3), permitOneVoicePerPart=True)
-#         self.assertEqual(len(s2.parts), 3)
-#         self.assertEqual(len(s2.parts[0].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(len(s2.parts[1].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(len(s2.parts[2].getElementsByClass(
-#             'Measure')[0].voices), 1)
-#
-#         s2 = s0.partsToVoices((['Violino I', 'Violino II'], ['Viola', 'Bassi'], ['Basso']),
-#                permitOneVoicePerPart=True)
-#         self.assertEqual(len(s2.parts), 3)
-#         self.assertEqual(len(s2.parts[0].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(len(s2.parts[1].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(len(s2.parts[2].getElementsByClass(
-#             'Measure')[0].voices), 1)
-#
-#
-#         # this will keep the voice part unaltered
-#         s2 = s0.partsToVoices((['Violino I', 'Violino II'], ['Viola', 'Bassi'], 'Basso'),
-#                permitOneVoicePerPart=False)
-#         self.assertEqual(len(s2.parts), 3)
-#         self.assertEqual(len(s2.parts[0].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(len(s2.parts[1].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(s2.parts[2].getElementsByClass(
-#             'Measure')[0].hasVoices(), False)
-#
-#
-#         # mm 16-19 are a good examples
-#         s1 = corpus.parse('hwv56', '1-05').measures(16, 19)
-#         s2 = s1.partsToVoices((['Violino I', 'Violino II'], ['Viola', 'Bassi'], 'Basso'))
-#         # s.show()
-#
-#         self.assertEqual(len(s2.parts), 3)
-#         self.assertEqual(len(s2.parts[0].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(len(s2.parts[1].getElementsByClass(
-#             'Measure')[0].voices), 2)
-#         self.assertEqual(s2.parts[2].getElementsByClass(
-#             'Measure')[0].hasVoices(), False)
+        # s0 = corpus.parse('hwv56', '1-05')
+        # # can use index values
+        # s2 = s0.partsToVoices(([0, 1], [2, 4], 3), permitOneVoicePerPart=True)
+        # self.assertEqual(len(s2.parts), 3)
+        # self.assertEqual(len(s2.parts[0].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(len(s2.parts[1].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(len(s2.parts[2].getElementsByClass(
+        #     'Measure')[0].voices), 1)
+
+        # s2 = s0.partsToVoices((['Violino I', 'Violino II'], ['Viola', 'Bassi'], ['Basso']),
+        #        permitOneVoicePerPart=True)
+        # self.assertEqual(len(s2.parts), 3)
+        # self.assertEqual(len(s2.parts[0].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(len(s2.parts[1].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(len(s2.parts[2].getElementsByClass(
+        #     'Measure')[0].voices), 1)
+        # # this will keep the voice part unaltered
+        # s2 = s0.partsToVoices((['Violino I', 'Violino II'], ['Viola', 'Bassi'], 'Basso'),
+        #        permitOneVoicePerPart=False)
+        # self.assertEqual(len(s2.parts), 3)
+        # self.assertEqual(len(s2.parts[0].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(len(s2.parts[1].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(s2.parts[2].getElementsByClass(
+        #     'Measure')[0].hasVoices(), False)
+
+        # # mm 16-19 are a good examples
+        # s1 = corpus.parse('hwv56', '1-05').measures(16, 19)
+        # s2 = s1.partsToVoices((['Violino I', 'Violino II'], ['Viola', 'Bassi'], 'Basso'))
+        # # s.show()
+
+        # self.assertEqual(len(s2.parts), 3)
+        # self.assertEqual(len(s2.parts[0].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(len(s2.parts[1].getElementsByClass(
+        #     'Measure')[0].voices), 2)
+        # self.assertEqual(s2.parts[2].getElementsByClass(
+        #     'Measure')[0].hasVoices(), False)
+
+    def testPartsToVoicesSpanner(self):
+        # NOTE: this test spanners merged from two parts into one part
+        clef1 = clef.TrebleClef()
+        clef2 = clef.TrebleClef()
+        ts1 = meter.TimeSignature('12/8')
+        ts2 = meter.TimeSignature('12/8')
+
+        m1 = Measure()
+        m2 = Measure()
+        n1 = note.Note('C#5', type='eighth')
+        n2 = note.Note('D5', type='eighth')
+        n3 = note.Note('A5', type='eighth')
+        n4 = note.Note('B-5', type='eighth')
+        n5 = note.Note('D5', type='eighth')
+        n6 = note.Note('C#5', type='eighth')
+        n7 = note.Note('C6', type='eighth')
+        n8 = note.Note('B-5', type='eighth')
+
+        m1.append((
+            clef1, ts1, note.Rest(type='eighth'), n1, n2,
+            note.Rest(type='eighth'), n3, n4,
+            spanner.Slur(n3, n4),
+            chord.Chord(['E4', 'G4']), note.Rest(type='eighth'),
+            chord.Chord(['G4', 'C#5']), note.Rest(type='eighth'),
+        ))
+        m1.rightBarline = bar.Barline('regular')
+        m2.append((
+            clef2, ts2, chord.Chord(['D4', 'F4']), note.Rest(type='eighth'),
+            chord.Chord(['F4', 'A4']), note.Rest(type='eighth'),
+            note.Rest(type='eighth'), n5, n6,
+            note.Rest(type='eighth'), n7, n8,
+        ))
+        m2.rightBarline = bar.Barline('regular')
+
+        p1 = Part()
+        p1.append(m1)
+        p1.append(spanner.Slur(n1, n2))
+        p2 = Part()
+        p2.append(spanner.Slur(n5, n6))
+        p2.append(spanner.Slur(n7, n8))
+        p2.append(m2)
+        s = Score()
+        s.insert(0, p1)
+        s.insert(0, p2)
+
+        s_ = s.partsToVoices(2, permitOneVoicePerPart=True)
+        self.assertEqual(len(s_), 1)
+        self.assertEqual(len(s_[0].getElementsByClass('Slur')), 3)
+        self.assertEqual(len(s_[0]['Slur']), 4)
+        self.assertEqual(len(s_[0]), 4)  # 1 measure + 3 slurs
+        self.assertIsInstance(s_[0][0], Measure)
+        self.assertEqual(s_[0][0][0], clef1)
+        self.assertEqual(s_[0][0][1], ts1)
+        self.assertEqual(len(s_[0][0].voices), 2)  # 2 voices
+        self.assertEqual(len(s_[0][0][2]['Slur']), 1)  # 1 slur inside the first voice
+        self.assertEqual(s_[0][0][2]['Slur'][0][0], n3)
+        self.assertEqual(s_[0][0][2]['Slur'][0][1], n4)
 
     def testVoicesToPartsA(self):
 
@@ -6158,7 +6614,7 @@ class Test(unittest.TestCase):
         self.assertEqual([n.offset for n in first_m_notesAndRests],
                          [0.0, 1.0, 3.0])
         self.assertEqual([n.quarterLength
-                            for n in first_m_notesAndRests],
+                          for n in first_m_notesAndRests],
                          [1.0, 2.0, 2.0])
         self.assertEqual([n.beatStr for n in first_m_notesAndRests],
                          ['1', '2', '4'])
@@ -6257,7 +6713,7 @@ class Test(unittest.TestCase):
 
         m4 = p1.measure(4)
         self.assertIs(m4.flatten().notesAndRests.stream().derivation.rootDerivation, m4,
-                        list(m4.flatten().notesAndRests.stream().derivation.chain()))
+                      list(m4.flatten().notesAndRests.stream().derivation.chain()))
 
         # part is the root derivation of a measures() call
         mRange = p1.measures(4, 6)
@@ -6301,7 +6757,7 @@ class Test(unittest.TestCase):
         s1.repeatAppend(note.Note(), 10)
         s1Flat = s1.flatten()
         self.assertIs(s1Flat.derivation.origin, s1)
-        self.assertEqual(s1Flat.derivation.method, 'flat')
+        self.assertEqual(s1Flat.derivation.method, 'flatten')
 
         s1Elements = s1Flat.getElementsByClass(note.Note).stream()
         self.assertEqual(s1Elements.derivation.method, 'getElementsByClass')
@@ -6405,7 +6861,7 @@ class Test(unittest.TestCase):
         rElements = list(s.recurse(includeSelf=True))  # NOTE: list(s.recurse())
         # removes self, while [x for x in s.recurse()] does not.
         self.assertTrue(s in rElements)
-        self.assertEqual(len(rElements), 240)
+        self.assertEqual(len(rElements), 244)
 
         # rElements = list(s.recurse(streamsOnly=True))
         # self.assertEqual(len(rElements), 45)
@@ -6529,7 +6985,7 @@ class Test(unittest.TestCase):
     def testMakeNotationByMeasuresA(self):
         m = Measure()
         m.repeatAppend(note.Note('c#', quarterLength=0.5), 4)
-        m.repeatAppend(note.Note('c', quarterLength=1 / 3), 6)
+        m.repeatAppend(note.Note('c', quarterLength=1/3), 6)
         # calls makeAccidentals, makeBeams, makeTuplets
         m.makeNotation(inPlace=True)
 
@@ -6551,7 +7007,7 @@ class Test(unittest.TestCase):
     def testMakeNotationByMeasuresB(self):
         m = Measure()
         m.repeatAppend(note.Note('c#', quarterLength=0.5), 4)
-        m.repeatAppend(note.Note('c', quarterLength=1 / 3), 6)
+        m.repeatAppend(note.Note('c', quarterLength=1/3), 6)
         GEX = m21ToXml.GeneralObjectExporter()
         raw = GEX.parse(m).decode('utf-8')
         self.assertGreater(raw.find('<beam number="1">begin</beam>'), 0, raw)
@@ -6635,12 +7091,12 @@ class Test(unittest.TestCase):
         sSrc = corpus.parse('bach/bwv13.6.xml')
         sPart = sSrc.getElementById('Alto')
         ts = meter.TimeSignature('6/8')
-#         for n in sPart.flatten().notesAndRests:
-#             bs = n.beatStr
+        # for n in sPart.flatten().notesAndRests:
+        #     bs = n.beatStr
         # environLocal.printDebug(['calling makeMeasures'])
         sPartFlat = sPart.flatten()
         unused_notesAndRests = sPartFlat.notesAndRests
-        # test cache...
+        # test cache
         sMeasures = sPart.flatten().notesAndRests.stream().makeMeasures(ts)
         target = []
         for n in sMeasures.flatten().notesAndRests:
@@ -6946,7 +7402,7 @@ class Test(unittest.TestCase):
         s = corpus.parse('bwv66.6')
         sFlat = s.flatten()
         # we have not tempo
-        self.assertEqual(len(sFlat.getElementsByClass(tempo.TempoIndication)), 0)
+        self.assertEqual(len(sFlat.getElementsByClass(tempo.TempoIndication)), 4)
         sFlat.insert(0, tempo.MetronomeMark('adagio'))
         self.assertAlmostEqual(sFlat.seconds, 38.57142857)
 
@@ -6986,16 +7442,16 @@ class Test(unittest.TestCase):
         self.assertEqual([m.seconds for m in s.getElementsByClass(Measure)], [6.0, 10.0, 4.0])
 
     # TODO: New piece with Metronome Mark Boundaries
-#     def testMetronomeMarkBoundaries(self):
-# #         s = corpus.parse('hwv56/movement2-09.md')
-#         mmBoundaries = s.metronomeMarkBoundaries()
-#         self.assertEqual(str(mmBoundaries),
-#                '[(0.0, 20.0, <music21.tempo.MetronomeMark Largo e piano Quarter=46>)]')
+    # def testMetronomeMarkBoundaries(self):
+    #     s = corpus.parse('hwv56/movement2-09.md')
+    #     mmBoundaries = s.metronomeMarkBoundaries()
+    #     self.assertEqual(str(mmBoundaries),
+    #            '[(0.0, 20.0, <music21.tempo.MetronomeMark Largo e piano Quarter=46>)]')
 
     def testAccumulatedTimeA(self):
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=60)])
+        s.insert(0, tempo.MetronomeMark(number=60))
         mmBoundaries = s.metronomeMarkBoundaries()
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 1), 1.0)
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 2), 2.0)
@@ -7004,8 +7460,8 @@ class Test(unittest.TestCase):
         # changing in the middle of boundary
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=60),
-                  4, tempo.MetronomeMark(number=120)])
+        s.insert([(0, tempo.MetronomeMark(number=60)),
+                  (4, tempo.MetronomeMark(number=120))])
         mmBoundaries = s.metronomeMarkBoundaries()
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 4), 4.0)
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 4, 8), 2.0)
@@ -7015,9 +7471,9 @@ class Test(unittest.TestCase):
         # changing in the middle of boundary
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=60),
-                  4, tempo.MetronomeMark(number=120),
-                  6, tempo.MetronomeMark(number=240)])
+        s.insert([(0, tempo.MetronomeMark(number=60)),
+                  (4, tempo.MetronomeMark(number=120)),
+                  (6, tempo.MetronomeMark(number=240))])
         mmBoundaries = s.metronomeMarkBoundaries()
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 4), 4.0)
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 4, 6), 1.0)
@@ -7027,9 +7483,9 @@ class Test(unittest.TestCase):
     def testSecondsMapA(self):
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=90),
-                  4, tempo.MetronomeMark(number=120),
-                  6, tempo.MetronomeMark(number=240)])
+        s.insert([(0, tempo.MetronomeMark(number=90)),
+                  (4, tempo.MetronomeMark(number=120)),
+                  (6, tempo.MetronomeMark(number=240))])
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 4.0, <music21.tempo.MetronomeMark maestoso Quarter=90>), '
                          + '(4.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
@@ -7038,8 +7494,8 @@ class Test(unittest.TestCase):
         # not starting
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([4, tempo.MetronomeMark(number=120),
-                  6, tempo.MetronomeMark(number=240)])
+        s.insert([(4, tempo.MetronomeMark(number=120)),
+                  (6, tempo.MetronomeMark(number=240))])
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 4.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
                          + '(4.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
@@ -7054,7 +7510,7 @@ class Test(unittest.TestCase):
         # Change mid-stream
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([6, tempo.MetronomeMark(number=240)])
+        s.insert(6, tempo.MetronomeMark(number=240))
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
                          + '(6.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]')
@@ -7062,7 +7518,7 @@ class Test(unittest.TestCase):
         # one at the start of the stream
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=240)])
+        s.insert(0, tempo.MetronomeMark(number=240))
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]')
 
@@ -7070,10 +7526,10 @@ class Test(unittest.TestCase):
         # one start stream
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([0, tempo.MetronomeMark(number=60)])
+        s.insert(0, tempo.MetronomeMark(number=60))
 
         sMap = s._getSecondsMap()
-        sMapStr = '['  # construct string from dict in fixed order...
+        sMapStr = '['  # construct string from dict in fixed order
         for ob in sMap:
             sMapStr += ("{'durationSeconds': " + str(ob['durationSeconds'])
                         + ", 'voiceIndex': " + str(ob['voiceIndex'])
@@ -7097,10 +7553,10 @@ class Test(unittest.TestCase):
 
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([0, tempo.MetronomeMark(number=15)])
+        s.insert(0, tempo.MetronomeMark(number=15))
 
         sMap = s._getSecondsMap()
-        sMapStr = '['  # construct string from dict in fixed order...
+        sMapStr = '['  # construct string from dict in fixed order
         for ob in sMap:
             sMapStr += ("{'durationSeconds': " + str(ob['durationSeconds'])
                         + ", 'voiceIndex': " + str(ob['voiceIndex'])
@@ -7124,11 +7580,11 @@ class Test(unittest.TestCase):
 
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([0, tempo.MetronomeMark(number=15),
-                  1, tempo.MetronomeMark(number=60)])
+        s.insert([(0, tempo.MetronomeMark(number=15)),
+                  (1, tempo.MetronomeMark(number=60))])
 
         sMap = s._getSecondsMap()
-        sMapStr = '['  # construct string from dict in fixed order...
+        sMapStr = '['  # construct string from dict in fixed order  # TODO: use OrderedDict.
         for ob in sMap:
             sMapStr += ("{'durationSeconds': " + str(ob['durationSeconds'])
                         + ", 'voiceIndex': " + str(ob['voiceIndex'])
@@ -7155,11 +7611,11 @@ class Test(unittest.TestCase):
 
         s = Stream()
         s.append(note.Note(quarterLength=2.0))
-        s.insert([0, tempo.MetronomeMark(number=15),
-                  1, tempo.MetronomeMark(number=60)])
+        s.insert([(0, tempo.MetronomeMark(number=15)),
+                  (1, tempo.MetronomeMark(number=60))])
 
         sMap = s._getSecondsMap()
-        sMapStr = '['  # construct string from dict in fixed order...
+        sMapStr = '['  # construct string from dict in fixed order  # TODO: use OrderedDict.
         for ob in sMap:
             sMapStr += ("{'durationSeconds': " + str(ob['durationSeconds'])
                         + ", 'voiceIndex': " + str(ob['voiceIndex'])
@@ -7355,18 +7811,38 @@ class Test(unittest.TestCase):
         self.assertEqual(str(s.parts[1].getElementsByClass(instrument.Instrument)[0].transposition),
                          '<music21.interval.Interval M-6>')
 
+        # Set each part's first note's natural to be visible, to test that it will remain so
+        # after transposition
+        for p in s.parts:
+            firstPitch = p.pitches[0]
+            self.assertIsNone(firstPitch.accidental)
+            firstPitch.accidental = 0
+            firstPitch.accidental.displayStatus = True
+
         self.assertEqual([str(p) for p in s.parts[0].pitches],
                          ['D4', 'E4', 'F#4', 'G4', 'A4', 'B4', 'C#5', 'D5'])
+        self.assertEqual([None if p.accidental is None else p.accidental.displayStatus
+                          for p in s.parts[0].pitches],
+                         [True, None, False, None, None, None, False, None])
         self.assertEqual([str(p) for p in s.parts[1].pitches],
                          ['A4', 'B4', 'C#5', 'D5', 'E5', 'F#5', 'G#5', 'A5'])
+        self.assertEqual([None if p.accidental is None else p.accidental.displayStatus
+                          for p in s.parts[1].pitches],
+                         [True, None, False, None, None, False, False, None])
 
         self.assertEqual(s.atSoundingPitch, 'unknown')
-        s.toSoundingPitch(inPlace=True)
+        s.toSoundingPitch(inPlace=True, preserveAccidentalDisplay=True)
 
         self.assertEqual([str(p) for p in s.parts[0].pitches],
                          ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5'])
+        self.assertEqual([None if p.accidental is None else p.accidental.displayStatus
+                          for p in s.parts[0].pitches],
+                         [True, None, None, None, None, None, None, None])
         self.assertEqual([str(p) for p in s.parts[1].pitches],
                          ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5'])
+        self.assertEqual([None if p.accidental is None else p.accidental.displayStatus
+                          for p in s.parts[1].pitches],
+                         [True, None, None, None, None, None, None, None])
 
     def testTransposeByPitchC(self):
         p = converter.parse('tinyNotation: c1 d1')
@@ -7406,9 +7882,9 @@ class Test(unittest.TestCase):
                            '<music21.tie.Tie start>'
                            ],
                           '<music21.tie.Tie continue>',
-                           ['None',
-                            '<music21.tie.Tie stop>'
-                            ]
+                          ['None',
+                           '<music21.tie.Tie stop>'
+                           ]
                           ])
 
     def testExtendTiesB(self):
@@ -7575,6 +8051,14 @@ class Test(unittest.TestCase):
         qj.getElementsByClass(Measure)[1].insert(0, key.KeySignature(5))
         unused_qj2 = qj.invertDiatonic(note.Note('F4'), inPlace=False)
 
+    def testInvertDiatonicBelowOctaveZero(self):
+        s = Stream()
+        s.append(note.Note('E4'))
+        inverted = s.invertDiatonic(note.Note('C2'))
+        invertedPitch = inverted[note.Note].first().pitch
+        self.assertEqual(invertedPitch.step, 'A')
+        self.assertEqual(invertedPitch.octave, -1)
+
     def testMeasuresA(self):
         s = corpus.parse('bwv66.6')
         ex = s.parts[0].measures(3, 6)
@@ -7676,6 +8160,28 @@ class Test(unittest.TestCase):
         self.assertIn(m2b, mm5)
         self.assertIn(m3, mm5)
 
+    def testMeasuresKeepsSourceOrder(self):
+        '''
+        Collecting a time signature for an excerpt keeps it before the notes
+        of its own measure, as in Humdrum files, where priority is the line number.
+        '''
+        p = Part()
+        for i in range(1, 4):
+            m = Measure(number=i)
+            m.priority = 10 * i
+            n = note.Note(type='whole')
+            n.priority = 10 * i + 2
+            m.insert(0, n)
+            p.append(m)
+        m1 = p.getElementsByClass(Measure).first()
+        ts = meter.TimeSignature('4/4')
+        ts.priority = 11
+        m1.insert(0, ts)
+        for number in (2, 3):
+            excerpt = p.measures(number, number)
+            self.assertIs(excerpt.first(), ts)
+            self.assertIs(m1.first(), ts)
+
     def testChordifyF(self):
         # testing chordify handling of triplets
         from music21.musicxml import testPrimitive
@@ -7686,9 +8192,10 @@ class Test(unittest.TestCase):
         self.maxDiff = None
         self.assertMultiLineEqual(
             s.parts[0].getElementsByClass(Measure)[0]._reprText(addEndTimes=True,
-                                                                  useMixedNumerals=True),
+                                                                useMixedNumerals=True),
             '''{0 - 0} <music21.layout.SystemLayout>
 {0 - 0} <music21.clef.TrebleClef>
+{0 - 0} <music21.tempo.MetronomeMark Quarter=120 (playback only)>
 {0 - 0} <music21.key.Key of B- major>
 {0 - 0} <music21.meter.TimeSignature 4/4>
 {0 - 2/3} <music21.note.Note B->
@@ -7698,6 +8205,7 @@ class Test(unittest.TestCase):
         self.assertMultiLineEqual(
             s.parts[1].getElementsByClass(Measure)[0]._reprText(addEndTimes=True),
             '''{0.0 - 0.0} <music21.clef.BassClef>
+{0.0 - 0.0} <music21.tempo.MetronomeMark Quarter=120 (playback only)>
 {0.0 - 0.0} <music21.key.Key of B- major>
 {0.0 - 0.0} <music21.meter.TimeSignature 4/4>
 {0.0 - 4.0} <music21.note.Note B->''')
@@ -7706,6 +8214,7 @@ class Test(unittest.TestCase):
         self.assertMultiLineEqual(m1._reprText(addEndTimes=True, useMixedNumerals=True),
                                   '''{0 - 0} <music21.layout.SystemLayout>
 {0 - 0} <music21.clef.TrebleClef>
+{0 - 0} <music21.tempo.MetronomeMark Quarter=120 (playback only)>
 {0 - 0} <music21.key.Key of B- major>
 {0 - 0} <music21.meter.TimeSignature 4/4>
 {0 - 2/3} <music21.chord.Chord B-2 B-4>
@@ -7725,7 +8234,7 @@ class Test(unittest.TestCase):
         # chords.show()
         GEX = m21ToXml.GeneralObjectExporter()
         raw = GEX.parse(m1).decode('utf-8')
-        # there should only be 2 tuplet indications in the produced chords: start and stop...
+        # there should only be 2 tuplet indications in the produced chords: start and stop
         self.assertEqual(raw.count('<tuplet '), 2, raw)
         # pitch grouping in measure index 1 was not allocated properly
         # for c in chords.getElementsByClass(chord.Chord):
@@ -7734,7 +8243,7 @@ class Test(unittest.TestCase):
     def testChordifyG(self):
         # testing a problem in triplets in makeChords
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 3), 6)
+        s.repeatAppend(note.Note('G4', quarterLength=1/3), 6)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -7743,7 +8252,7 @@ class Test(unittest.TestCase):
 
         # try with small divisions
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 6), 12)
+        s.repeatAppend(note.Note('G4', quarterLength=1/6), 12)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -7751,7 +8260,7 @@ class Test(unittest.TestCase):
             self.assertEqual(len(c), 2)
 
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 12), 24)
+        s.repeatAppend(note.Note('G4', quarterLength=1/12), 24)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -7759,7 +8268,7 @@ class Test(unittest.TestCase):
             self.assertEqual(len(c), 2)
 
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 24), 48)
+        s.repeatAppend(note.Note('G4', quarterLength=1/24), 48)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -7798,23 +8307,23 @@ class Test(unittest.TestCase):
             return ss
 
         s = getS()
-        l, r = s.splitAtQuarterLength(2, retainOrigin=True)
-        # if retain origin is true, l is the original
-        self.assertIs(l, s)
-        self.assertEqual(l.highestTime, 2)
-        self.assertEqual(len(l.notes), 2)
-        self.assertEqual(r.highestTime, 2)
-        self.assertEqual(len(r.notes), 2)
+        left, right = s.splitAtQuarterLength(2, retainOrigin=True)
+        # if retain origin is true, left is the original
+        self.assertIs(left, s)
+        self.assertEqual(left.highestTime, 2)
+        self.assertEqual(len(left.notes), 2)
+        self.assertEqual(right.highestTime, 2)
+        self.assertEqual(len(right.notes), 2)
 
         sPost = Stream()
-        sPost.append(l)
-        sPost.append(r)
+        sPost.append(left)
+        sPost.append(right)
 
         s = getS()
         l2, r2 = s.splitAtQuarterLength(2, retainOrigin=False)
         self.assertIsNot(l2, s)
-        self.assertEqual(l2.highestTime, l.highestTime)
-        self.assertEqual(len(l2), len(l))
+        self.assertEqual(l2.highestTime, left.highestTime)
+        self.assertEqual(len(l2), len(left))
         self.assertEqual(len(r2.notes), 2)
 
         s = getS()
@@ -7832,7 +8341,8 @@ class Test(unittest.TestCase):
 
 
     def testSplitAtQuarterLengthB(self):
-        '''Test if recursive calls work over voices in a Measure
+        '''
+        Test if recursive calls work over voices in a Measure
         '''
         m1 = Measure()
         v1 = Voice()
@@ -7855,7 +8365,8 @@ class Test(unittest.TestCase):
         # sPost.show()
 
     def testSplitAtQuarterLengthC(self):
-        '''Test splitting a Score
+        '''
+        Test splitting a Score
         '''
         s = corpus.parse('bwv66.6')
         sLeft, sRight = s.splitAtQuarterLength(6)
@@ -7877,8 +8388,41 @@ class Test(unittest.TestCase):
         # sLeft.show()
         # sRight.show()
 
+    def testSplitByQuarterLengths(self):
+        '''
+        Was not returning splitTuples before
+        '''
+        m = Measure([
+            note.Note(quarterLength=8.0)
+        ])
+
+        with self.assertRaisesRegex(Music21Exception,
+                                    'cannot split by quarter length list whose sum is not equal'):
+            m.splitByQuarterLengths([1.0, 2.0])
+
+        parts = m.splitByQuarterLengths([1.0, 2.0, 5.0])
+        self.assertIsInstance(parts, _SplitTuple)
+        self.assertEqual(len(parts), 3)
+        self.assertIsInstance(parts[0], Measure)
+        self.assertEqual(parts[0].quarterLength, 1.0)
+        self.assertEqual(len(parts[0]), 1)
+        self.assertEqual(parts[0][0].quarterLength, 1.0)
+
+        self.assertEqual(parts[1].quarterLength, 2.0)
+        self.assertEqual(len(parts[1]), 1)
+        self.assertEqual(parts[1][0].quarterLength, 2.0)
+
+        self.assertEqual(parts[2].quarterLength, 5.0)
+        self.assertEqual(len(parts[2]), 1)
+        self.assertEqual(parts[2][0].quarterLength, 5.0)
+        self.assertEqual(parts[2][0].duration.type, 'complex')
+
+
+
     def testGracesInStream(self):
-        '''testing grace notes'''
+        '''
+        testing grace notes
+        '''
         s = Measure()
         s.append(note.Note('G3'))
         self.assertEqual(s.highestTime, 1.0)
@@ -7964,7 +8508,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(s[variant.Variant]), 2)
 
     def testActivateVariantsA(self):
-        '''This tests a single-measure variant
+        '''
+        This tests a single-measure variant
         '''
         s = Stream()
         s.repeatAppend(note.Note('d2'), 12)
@@ -7995,7 +8540,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(s[variant.Variant]), 1)
 
     def testActivateVariantsB(self):
-        '''This tests two variants with different groups, each a single measure
+        '''
+        This tests two variants with different groups, each a single measure
         '''
         s = Stream()
         s.repeatAppend(note.Note('d2'), 12)
@@ -8044,7 +8590,8 @@ class Test(unittest.TestCase):
         self.assertEqual(str(match), "[['default'], ['default']]")
 
     def testActivateVariantsC(self):
-        '''This tests a two-measure variant
+        '''
+        This tests a two-measure variant
         '''
         s = Stream()
         s.repeatAppend(note.Note('d2'), 12)
@@ -8079,7 +8626,8 @@ class Test(unittest.TestCase):
         self.assertEqual(len(s[variant.Variant]), 1)
 
     def testActivateVariantsD(self):
-        '''This tests a note-level variant
+        '''
+        This tests a note-level variant
         '''
         s = Stream()
         s.repeatAppend(note.Note('d2'), 12)
@@ -8114,7 +8662,8 @@ class Test(unittest.TestCase):
         # variant part will not be matched
 
     def testActivateVariantsE(self):
-        '''This tests a note-level variant with miss-matched rhythms
+        '''
+        This tests a note-level variant with miss-matched rhythms
         '''
         s = Stream()
         s.repeatAppend(note.Note('d2'), 12)
@@ -8183,7 +8732,9 @@ class Test(unittest.TestCase):
         # s.show()
 
     def testActivateVariantsBySpanB(self):
-        '''test replacing 2 measures by a longer single measure'''
+        '''
+        test replacing 2 measures by a longer single measure
+        '''
         s = Stream()
         s.repeatAppend(note.Note('d2'), 16)
         s.makeMeasures(inPlace=True)
@@ -8223,10 +8774,29 @@ class Test(unittest.TestCase):
     def testTemplateAll(self):
         b = corpus.parse('bwv66.6')
         bass = b.parts[3]
-        bassEmpty = bass.template(fillWithRests=False, removeClasses=True)
+        bassEmpty = bass.template(fillWithRests=False, removeAll=True)
         for x in bassEmpty:
             if isinstance(x, Measure):
                 self.assertEqual(len(x), 0)
+            else:
+                self.fail('remove all was supposed to remove all!')
+
+        bassEmpty2 = bass.template(fillWithRests=True,
+                                   removeAll=True,
+                                   exemptFromRemove={meter.TimeSignature})
+        foundTimeSignature = False
+        foundRest = False
+        for x in bassEmpty2.flatten(retainContainers=True):
+            self.assertIsInstance(x, (Measure, note.Rest, meter.TimeSignature))
+            if isinstance(x, meter.TimeSignature):
+                foundTimeSignature = True
+            elif isinstance(x, note.Rest):
+                foundRest = True
+
+        self.assertTrue(foundTimeSignature, 'No TimeSignature was found even though exempted')
+        self.assertTrue(foundRest, 'No Rest found even though fillWithRest=True')
+
+
 
     def testSetElements(self):
         s = Stream()
@@ -8306,11 +8876,15 @@ class Test(unittest.TestCase):
 
     @staticmethod
     def get_beams_from_stream(srcList):
-        '''Helper function to return beam list for all notes and rests in the stream.'''
+        '''
+        Helper function to return beam list for all notes and rests in the stream.
+        '''
         return [n.beams for n in srcList if isinstance(n, GeneralNote)]
 
     def test_makeBeams__all_quarters(self):
-        '''Test that for a measure full of quarters, there are no beams'''
+        '''
+        Test that for a measure full of quarters, there are no beams
+        '''
         m = Measure()
         m.timeSignature = meter.TimeSignature('4/4')
         m.repeatAppend(note.Note(quarterLength=1), 4)
@@ -8321,7 +8895,9 @@ class Test(unittest.TestCase):
         self.assertEqual([beam.Beams(), beam.Beams(), beam.Beams(), beam.Beams()], beams)
 
     def test_makeBeams__all_eighths(self):
-        '''Test a full measure full of eighth is grouped by beams into couples'''
+        '''
+        Test a full measure full of eighth is grouped by beams into couples
+        '''
         m = Measure()
         m.timeSignature = meter.TimeSignature('4/4')
         m.repeatAppend(note.Note(quarterLength=0.5), 8)
@@ -8350,7 +8926,9 @@ class Test(unittest.TestCase):
         self.assertEqual(second_note_beams, beams[7])
 
     def test_makeBeams__eighth_rests_and_eighth(self):
-        '''Test a full measure of 8th rest followed by 8th note'''
+        '''
+        Test a full measure of 8th rest followed by 8th note
+        '''
         m = Measure()
         m.timeSignature = meter.TimeSignature('4/4')
         for i in range(4):
@@ -8400,7 +8978,9 @@ class Test(unittest.TestCase):
         self.assertEqual(third_note_beams, beams[5])
 
     def test_makeBeams__1_e_n_a(self):
-        '''Test that 4 16th notes have proper beams across them all.'''
+        '''
+        Test that 4 16th notes have proper beams across them all.
+        '''
         m = Measure()
         m.timeSignature = meter.TimeSignature('1/4')
         m.repeatAppend(note.Note(quarterLength=0.25), 4)
@@ -8486,8 +9066,8 @@ class Test(unittest.TestCase):
         m.append(note.Note(type='eighth'))
         m.append(note.Note(type='eighth'))
 
-        m.makeBeams(inPlace=True)
-        beams = self.get_beams_from_stream(m)
+        m2 = m.makeBeams()
+        beams = self.get_beams_from_stream(m2)
 
         no_beam = beam.Beams()
         start_beam = beam.Beams()
@@ -8499,9 +9079,8 @@ class Test(unittest.TestCase):
 
         m.paddingRight = 0.5
         m.append(note.Note(type='eighth'))
-
-        m.makeBeams(inPlace=True)
-        beams = self.get_beams_from_stream(m)
+        m3 = m.makeBeams()
+        beams = self.get_beams_from_stream(m3)
 
         self.assertEqual(beams, [no_beam, no_beam, start_beam, stop_beam])
 
@@ -8587,6 +9166,22 @@ class Test(unittest.TestCase):
         self.assertIs(n.activeSite, s2)
         self.assertTrue(s1.notes)
         self.assertIs(n.activeSite, s2)
+
+    def testGetDivisionsPerQuarter(self):
+        getDivisions = music21.stream.tools.getDivisionsPerQuarter
+        self.assertEqual(getDivisions(Stream()), defaults.divisionsPerQuarter)
+
+        s = Stream()
+        s.append(note.Note(quarterLength=1/3))
+        s.append(chord.Chord('C4 E4 G4', quarterLength=1/4))
+        s.append(note.Rest(quarterLength=1/7))
+        self.assertEqual(getDivisions(s), defaults.divisionsPerQuarter)
+
+        s = Stream()
+        s.append(note.Note(quarterLength=1/11))
+        s.append(note.Note(quarterLength=1/13))
+        self.assertEqual(getDivisions(s), defaults.divisionsPerQuarter * 11 * 13)
+        self.assertEqual(getDivisions(s, minimum=32), 32 * 11 * 13)
 # -----------------------------------------------------------------------------
 
 

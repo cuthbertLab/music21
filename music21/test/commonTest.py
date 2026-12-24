@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         commonTest.py
 # Purpose:      Things common to testing
@@ -6,33 +5,58 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-15 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-15 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
-Things that are common to testing...
+Things that are common to testing.
 '''
-import importlib
-from unittest.signals import registerResult
+from __future__ import annotations
 
+import copy
 import doctest
+import importlib
 import os
+import typing
 import types
 import unittest.runner
+from unittest.signals import registerResult
 import warnings
 
 import music21
 from music21 import environment
 from music21 import common
 
-# import importlib
-with warnings.catch_warnings():
-    warnings.simplefilter('ignore', DeprecationWarning)
-    warnings.simplefilter('ignore', PendingDeprecationWarning)
-    import imp  # pylint: disable=deprecated-module
-
-
 environLocal = environment.Environment('test.commonTest')
+
+def testCopyAll(testInstance: unittest.TestCase, globals_: typing.Dict[str, typing.Any]):
+    my_module = testInstance.__class__.__module__
+    for part, obj in globals_.items():
+        match = False
+        for skip in ['_', 'Test', 'Exception']:
+            if part.startswith(skip) or part.endswith(skip):
+                match = True
+        if match:
+            continue
+        # noinspection PyTypeChecker
+        if not callable(obj) or isinstance(obj, types.FunctionType):
+            continue
+        if not hasattr(obj, '__module__') or obj.__module__ != my_module:
+            continue
+
+        try:  # see if obj can be made w/o args
+            instance = obj()
+        except TypeError:
+            continue
+
+        try:
+            copy.copy(instance)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            testInstance.fail(f'Could not copy obj {part}: {e}')
+        try:
+            copy.deepcopy(instance)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            testInstance.fail(f'Could not deepcopy obj {part}: {e}')
 
 
 # noinspection PyPackageRequirements
@@ -42,14 +66,14 @@ def testImports():
     '''
     # pylint: disable=unused-import
     try:
-        import scipy  # type: ignore
+        import scipy  # type: ignore  # noqa: F401
     except ImportError as e:
-        raise ImportError('pip install scipy : needed for running test suites') from e
+        raise ImportError('scipy is needed for test suites; run uv sync') from e
 
     try:
-        from Levenshtein import StringMatcher  # type: ignore
+        from Levenshtein import StringMatcher  # type: ignore  # noqa: F401
     except ImportError as e:
-        raise ImportError('pip install python-Levenshtein : needed for running test suites') from e
+        raise ImportError('python-Levenshtein is needed for test suites; run uv sync') from e
 
     from music21.lily.translate import LilypondConverter, LilyTranslateException
     try:
@@ -60,19 +84,19 @@ def testImports():
 def defaultDoctestSuite(name=None):
     globs = __import__('music21').__dict__.copy()
     docTestOptions = (doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE)
-    kwArgs = {
+    keywords = {
         'globs': globs,
         'optionflags': docTestOptions,
     }
     # in case there are any tests here, get a suite to load up later
     if name is not None:
-        s1 = doctest.DocTestSuite(name, **kwArgs)
+        s1 = doctest.DocTestSuite(name, **keywords)
     else:
-        s1 = doctest.DocTestSuite(**kwArgs)
+        s1 = doctest.DocTestSuite(**keywords)
     return s1
 
-# from testRunner...
-# more silent type...
+# from test/runner
+# more silent type
 
 
 class Music21TestRunner(unittest.runner.TextTestRunner):
@@ -164,26 +188,25 @@ class ModuleGather:
         self.modulePaths = []
 
         self.moduleSkip = [
-            'testSingleCoreAll.py',
-            'testExternal.py',
-            'testDefault.py',
+            'singleCoreAll.py',
+            'test/external.py',
+            'test/default.py',
             'testInstallation.py',
-            'testLint.py',
-            'testPerformance.py',
+            'test/lint.py',
+            'test/performance.py',
             'timeGraphs.py',
             'timeGraphImportStar.py',
             'multiprocessTest.py',
-            'setup.py',  # somehow got committed once and now screwing things up...
+            'setup.py',  # somehow got committed once and now screwing things up
 
-            # 'corpus/virtual.py',  # offline for v.4+
             'figuredBass/examples.py',  # 40 seconds and runs fine
 
         ]
 
         self.moduleSkipExtended = self.moduleSkip + [
-            'configure.py',  # runs oddly...
+            'configure.py',  # runs oddly
 
-            'testSerialization.py',
+            'test/serialization.py',
             'mptCurses.py',
             'memoryUsage.py',
 
@@ -206,9 +229,9 @@ class ModuleGather:
             'audioSearch/repetitionGame.py',
             'abcFormat/testFiles.py',
         ]
-        # run these first...
-        self.slowModules = ['metadata/caching',
-                            'metadata/bundles',
+        # run these first
+        self.slowModules = ['metadata/bundles',
+                            'metadata/caching',
                             'features',
                             'graph',
                             'graph/plot',
@@ -224,10 +247,14 @@ class ModuleGather:
                             'analysis/windowed',
                             'converter/__init__',
 
-                            'musicxml/m21ToXml',
-                            'musicxml/xmlToM21',
+                            'musicxml/test_m21ToXml',
+                            'musicxml/test_xmlToM21',
 
                             'romanText/translate',
+                            'corpus/testCorpus',
+                            'corpus/corpora',
+                            'audioSearch/transcriber',
+                            'audioSearch/__init__',
                             'alpha/theoryAnalysis/theoryAnalyzer',
                             ]
 
@@ -296,7 +323,8 @@ class ModuleGather:
         if fn.startswith(os.sep):
             fn = fn[1:]
         fn = fn.replace(os.sep, '_')  # replace w/ _
-        fn = fn.replace('.py', '')
+        if fn.endswith('.py'):
+            fn = fn[:-3]
         return fn
 
     def _getNamePeriod(self, fp, *, addM21=False):
@@ -311,11 +339,11 @@ class ModuleGather:
         '''
         fn = fp.replace(self.dirParent, '')  # remove parent
         parts = [x for x in fn.split(os.sep) if x]
-        if parts[-1] == '__init__.py':
+        if parts[-1].endswith('.py'):
+            parts[-1] = parts[-1][:-3]
+        if parts[-1] == '__init__':
             parts.pop()
         fn = '.'.join(parts)  # replace w/ period
-
-        fn = fn.replace('.py', '')
         if addM21 and fn:
             fn = 'music21.' + fn
         elif addM21:
@@ -364,19 +392,13 @@ class ModuleGather:
         if skip:
             return None
 
-        name = self._getName(fp)
-        # for importlib
-        # name = self._getNamePeriod(fp, addM21=True)
+        name = self._getNamePeriod(fp, addM21=True)
 
-        # print(name, os.path.dirname(fp))
         try:
             with warnings.catch_warnings():
-                # warnings.simplefilter('ignore', RuntimeWarning)
-                # importlib is messing with coverage...
-                mod = imp.load_source(name, fp)
-                # mod = importlib.import_module(name)
-        except Exception as excp:  # pylint: disable=broad-except
-            environLocal.warn(['failed import:', fp, '\n',
+                mod = importlib.import_module(name)
+        except Exception as excp:  # pylint: disable=broad-exception-caught
+            environLocal.warn(['failed import:', name, '\t', fp, '\n',
                                '\tEXCEPTION:', str(excp).strip()])
             return None
 

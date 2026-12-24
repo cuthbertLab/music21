@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         spanner.py
 # Purpose:      The Spanner base-class and subclasses
@@ -6,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010-2012 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-2012 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -18,18 +17,27 @@ connect notes in different Measure objects or even between different parts.
 This package defines some of the most common spanners.  Other spanners
 can be found in modules such as :ref:`moduleDynamics` (for things such as crescendos).
 '''
-import unittest
-import copy
-import typing as t
+from __future__ import annotations
 
-from music21 import exceptions21
+from collections.abc import Sequence, Iterable
+import copy
+from dataclasses import dataclass
+import typing as t
+import unittest
+
 from music21 import base
 from music21 import common
+from music21.common.numberTools import opFrac
+from music21.common.types import OffsetQL
 from music21 import defaults
-from music21 import prebase
-from music21 import style
-
 from music21 import environment
+from music21 import exceptions21
+from music21 import prebase
+from music21 import sites
+from music21 import style
+if t.TYPE_CHECKING:
+    from music21 import stream
+
 environLocal = environment.Environment('spanner')
 
 
@@ -64,7 +72,6 @@ class Spanner(base.Music21Object):
     as Elliott Carter uses in his second string quartet (he marks them
     with an arrow).
 
-
     >>> class CarterAccelerandoSign(spanner.Spanner):
     ...    pass
     >>> n1 = note.Note('C4')
@@ -94,10 +101,9 @@ class Spanner(base.Music21Object):
     >>> for e in s:
     ...    print(e)
     <music21.note.Note C>
-    <music21.CarterAccelerandoSign <music21.note.Note C><music21.note.Note D><music21.note.Note E>>
+    <...CarterAccelerandoSign <music21.note.Note C><music21.note.Note D><music21.note.Note E>>
     <music21.note.Note D>
     <music21.note.Note E>
-
 
     (2) we can get a stream of spanners (equiv. to getElementsByClass(spanner.Spanner))
         by calling the .spanner property on the stream.
@@ -105,14 +111,13 @@ class Spanner(base.Music21Object):
     >>> spannerCollection = s.spanners  # a stream object
     >>> for thisSpanner in spannerCollection:
     ...     print(thisSpanner)
-    <music21.CarterAccelerandoSign <music21.note.Note C><music21.note.Note D><music21.note.Note E>>
-
+    <...CarterAccelerandoSign <music21.note.Note C><music21.note.Note D><music21.note.Note E>>
 
     (3) we can get the spanner by looking at the list getSpannerSites() on
     any object that has a spanner:
 
     >>> n2.getSpannerSites()
-    [<music21.CarterAccelerandoSign
+    [<music21...CarterAccelerandoSign
             <music21.note.Note C><music21.note.Note D><music21.note.Note E>>]
 
     In this example we will slur a few notes and then iterate over the stream to
@@ -176,22 +181,20 @@ class Spanner(base.Music21Object):
     (the Carter example would not print an arrow since that
     element has no corresponding musicxml representation).
 
-
-    Implementation notes:
+    *Implementation notes:*
 
     The elements that are included in a spanner are stored in a
     Stream subclass called :class:`~music21.stream.SpannerStorage`
     found as the `.spannerStorage` attribute.  That Stream has an
-    attribute called `spannerParent` which links to the original spanner.
+    attribute called `client` which links to the original spanner.
     Thus, `spannerStorage` is smart enough to know where it's stored, but
     it makes deleting/garbage-collecting a spanner a tricky operation:
 
     Ex. Prove that the spannedElement Stream is linked to container via
-    `spannerParent`:
+    `client`:
 
-    >>> sp1.spannerStorage.spannerParent is sp1
+    >>> sp1.spannerStorage.client is sp1
     True
-
 
     Spanners have a `.completeStatus` attribute which can be used to find out if
     all spanned elements have been added yet. It's up to the processing agent to
@@ -205,8 +208,12 @@ class Spanner(base.Music21Object):
     >>> sp1.completeStatus = True
     '''
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__()
+    equalityAttributes = ('spannerStorage',)
+
+    def __init__(self,
+                 *spannedElements: base.Music21Object|Sequence[base.Music21Object],
+                 **keywords):
+        super().__init__(**keywords)
 
         # store a Stream inside of Spanner
         from music21 import stream
@@ -216,7 +223,7 @@ class Spanner(base.Music21Object):
         # directly
 
         # TODO: Move here! along with VariantStorage to variant.
-        self.spannerStorage = stream.SpannerStorage(spannerParent=self)
+        self.spannerStorage = stream.SpannerStorage(client=self)
 
         # we do not want to auto sort based on offset or class, as
         # both are meaningless inside this Stream (and only have meaning
@@ -224,24 +231,36 @@ class Spanner(base.Music21Object):
         self.spannerStorage.autoSort = False
 
         # add arguments as a list or single item
-        proc = []
-        for arg in arguments:
-            if common.isListLike(arg):
-                proc += arg
-            else:
-                proc.append(arg)
+        proc: list[base.Music21Object] = []
+        for spannedElement in spannedElements:
+            if isinstance(spannedElement, base.Music21Object):
+                proc.append(spannedElement)
+            elif spannedElement is not None:
+                proc += spannedElement
         self.addSpannedElements(proc)
-        # if len(arguments) > 1:
-        #     self.spannerStorage.append(arguments)
-        # elif len(arguments) == 1:  # assume a list is first arg
-        #         self.spannerStorage.append(c)
 
         # parameters that spanners need in loading and processing
         # local id is the id for the local area; used by musicxml
-        self.idLocal = None
+        self.idLocal: str|None = None
         # after all spannedElements have been gathered, setting complete
         # will mark that all parts have been gathered.
-        self.completeStatus = False
+        self.completeStatus: bool = False
+
+        # data for fill:
+
+        # fillElementTypes is a list of types of object to search for.  This
+        # can be set to something different in the __init__ of a particular
+        # type of Spanner.
+        # Set here to the empty list, so that by default, fill() does nothing.
+        self.fillElementTypes: list[t.Type] = []
+
+        # After a fill operation, filledStatus will be set to True.
+        # Parsers and other clients can also set this to False or
+        # True to mark whether or not a fill operation is needed
+        # (False means fill is needed, True means fill is not
+        # needed, presumably because the fill was done by hand).
+        # Initialized to 'unknown'.
+        self.filledStatus: bool|t.Literal['unknown'] = 'unknown'
 
     def _reprInternal(self):
         msg = []
@@ -250,32 +269,26 @@ class Spanner(base.Music21Object):
             msg.append(repr(objRef))
         return ''.join(msg)
 
-    def _deepcopySubclassable(self, memo=None, ignoreAttributes=None, removeFromIgnore=None):
+    def _deepcopySubclassable(self, memo=None, *, ignoreAttributes=None):
         '''
         see __deepcopy__ for tests and docs
         '''
         # NOTE: this is a performance critical operation
-        defaultIgnoreSet = {'_cache', 'spannerStorage'}
+        defaultIgnoreSet = {'spannerStorage'}
         if ignoreAttributes is None:
             ignoreAttributes = defaultIgnoreSet
         else:
             ignoreAttributes = ignoreAttributes | defaultIgnoreSet
+        new = t.cast(Spanner,
+                     super()._deepcopySubclassable(memo, ignoreAttributes=ignoreAttributes))
 
-        new = super()._deepcopySubclassable(memo, ignoreAttributes, removeFromIgnore)
-
-        if removeFromIgnore is not None:
-            ignoreAttributes = ignoreAttributes - removeFromIgnore
-
-        if 'spannerStorage' in ignoreAttributes:
-            # there used to be a bug here where spannerStorage would
-            # try to append twice.  I've removed the guardrail here in v7.
-            # because I'm pretty sure we have solved it.
-            # disable pylint check until this inheritance bug is solved:
-            # https://github.com/PyCQA/astroid/issues/457
-            # pylint: disable=no-member
-            for c in self.spannerStorage._elements:
-                new.spannerStorage.coreAppend(c)
-            new.spannerStorage.coreElementsChanged(updateIsFlat=False)
+        # we are temporarily putting in the PREVIOUS elements, to replace them later
+        # with replaceSpannedElement()
+        new.spannerStorage = type(self.spannerStorage)(client=new)
+        for c in self.spannerStorage._elements:
+            new.spannerStorage.coreAppend(c)
+        # updateIsSorted too?
+        new.spannerStorage.coreElementsChanged(updateIsFlat=False)
         return new
 
     def __deepcopy__(self, memo=None):
@@ -319,20 +332,23 @@ class Spanner(base.Music21Object):
     # this is the same as with Variants
 
     def purgeOrphans(self, excludeStorageStreams=True):
-        self.spannerStorage.purgeOrphans(excludeStorageStreams)
+        if self.spannerStorage:
+            # might not be defined in the middle of a deepcopy.
+            self.spannerStorage.purgeOrphans(excludeStorageStreams)
         base.Music21Object.purgeOrphans(self, excludeStorageStreams)
 
     def purgeLocations(self, rescanIsDead=False):
         # must override Music21Object to purge locations from the contained
         # Stream
         # base method to perform purge on the Stream
-        self.spannerStorage.purgeLocations(rescanIsDead=rescanIsDead)
+        if self.spannerStorage:
+            # might not be defined in the middle of a deepcopy.
+            self.spannerStorage.purgeLocations(rescanIsDead=rescanIsDead)
         base.Music21Object.purgeLocations(self, rescanIsDead=rescanIsDead)
 
     # --------------------------------------------------------------------------
     def __getitem__(self, key):
         '''
-
         >>> n1 = note.Note('g')
         >>> n2 = note.Note('f#')
         >>> c1 = clef.BassClef()
@@ -360,7 +376,6 @@ class Spanner(base.Music21Object):
         Return all the elements of `.spannerStorage` for this Spanner
         as a list of Music21Objects.
 
-
         >>> n1 = note.Note('g')
         >>> n2 = note.Note('f#')
         >>> sl = spanner.Spanner()
@@ -383,7 +398,6 @@ class Spanner(base.Music21Object):
 
     def getSpannedElementsByClass(self, classFilterList):
         '''
-
         >>> n1 = note.Note('g')
         >>> n2 = note.Note('f#')
         >>> c1 = clef.AltoClef()
@@ -402,7 +416,8 @@ class Spanner(base.Music21Object):
     def getSpannedElementIds(self):
         '''
         Return all id() for all stored objects.
-        Was performance critical, until most uses removed in v.7.
+        Was performance critical, until most uses removed in v7.
+
         Used only as a testing tool now.
         Spanner.__contains__() was optimized in 839c7e5.
         '''
@@ -410,10 +425,8 @@ class Spanner(base.Music21Object):
 
     def addSpannedElements(
         self,
-        spannedElements: t.Union[t.Sequence[base.Music21Object],
-                                 base.Music21Object],
-        *arguments,
-        **keywords
+        spannedElements: Sequence[base.Music21Object]|base.Music21Object,
+        *otherElements: base.Music21Object,
     ):
         '''
         Associate one or more elements with this Spanner.
@@ -438,11 +451,11 @@ class Spanner(base.Music21Object):
         # add mypy disables because isListLike() performs type-narrowing
         if not common.isListLike(spannedElements):
             spannedElements = [spannedElements]  # type: ignore[list-item]
-        if arguments:
+        if otherElements:
             # copy
             spannedElements = spannedElements[:]  # type: ignore[index]
-            # assume all other arguments are spanners
-            spannedElements += arguments  # type: ignore[operator]
+            # assume all other arguments are music21 objects
+            spannedElements += otherElements  # type: ignore[operator]
         for c in spannedElements:  # type: ignore[union-attr]
             if c is None:
                 continue
@@ -451,11 +464,51 @@ class Spanner(base.Music21Object):
             else:
                 pass
                 # it makes sense to not have multiple copies
-                # environLocal.printDebug(['''attempting to add an object (%s) that is
-                #    already found in the SpannerStorage stream of spanner %s;
-                #    this may not be an error.''' % (c, self)])
-
+                # environLocal.printDebug([
+                #     'attempting to add an object '
+                #     f'({c}) that is already found in the SpannerStorage stream '
+                #     f'of spanner {self};\n'
+                #     'this may not be an error.'
+                # ])
         self.spannerStorage.coreElementsChanged()
+
+    def insertFirstSpannedElement(self, firstEl: base.Music21Object) -> None:
+        '''
+        Add a single element as the first in the spanner.
+
+        >>> n1 = note.Note('g')
+        >>> n2 = note.Note('f#')
+        >>> n3 = note.Note('e')
+        >>> n4 = note.Note('d-')
+        >>> n5 = note.Note('c')
+
+        >>> sl = spanner.Spanner()
+        >>> sl.addSpannedElements(n2, n3)
+        >>> sl.addSpannedElements([n4, n5])
+        >>> sl.insertFirstSpannedElement(n1)
+        >>> sl.getSpannedElementIds() == [id(n) for n in [n1, n2, n3, n4, n5]]
+        True
+
+        If the element is already in the spanner, it will not be added again, nor moved.
+        (to move it to the front, remove it before running)
+
+        >>> sl.insertFirstSpannedElement(n4)
+        >>> sl.getSpannedElementIds() == [id(n) for n in [n1, n2, n3, n4, n5]]
+        True
+        '''
+        origNumElements: int = len(self)
+        self.addSpannedElements(firstEl)
+
+        if origNumElements == 0:
+            # no need to move to first element, it's already there
+            return
+
+        # now move it from last to first element (if it is not last element,
+        # it was already in the spanner, and this API is a no-op).
+        if self.spannerStorage.elements[-1] is firstEl:
+            self.spannerStorage.elements = (
+                (firstEl,) + self.spannerStorage.elements[:-1]
+            )
 
     def hasSpannedElement(self, spannedElement: base.Music21Object) -> bool:
         '''
@@ -532,9 +585,153 @@ class Spanner(base.Music21Object):
         # environLocal.printDebug(['replaceSpannedElement()', 'id(old)', id(old),
         #    'id(new)', id(new)])
 
-    def isFirst(self, spannedElement):
-        '''Given a spannedElement, is it first?
+    def fill(
+        self,
+        searchStream=None,  # stream.Stream|None, but cannot import stream here
+        *,
+        includeEndBoundary: bool = False,
+        mustFinishInSpan: bool = False,
+        mustBeginInSpan: bool = True,
+        includeElementsThatEndAtStart: bool = False
+    ):
+        '''
+        Fills in the intermediate elements of a spanner, that are found in searchStream between
+        the first element's offset and the last element's offset+duration.  If searchStream
+        is None, the first element's activeSite is used.  If the first element's activeSite
+        is None, a SpannerException is raised.
 
+        Ottava is an example of a Spanner that can be filled. The Ottava does not need
+        to be inserted into the stream in order to be filled.
+
+        >>> m = stream.Measure([note.Note('A'), note.Note('B'), note.Note('C')])
+        >>> ott1 = spanner.Ottava(m.notes[0], m.notes[2])
+        >>> ott1.fill(m)
+        >>> ott1
+        <music21.spanner.Ottava 8va transposing<...Note A><...Note B><...Note C>>
+
+        If the searchStream is not passed in, fill still happens in this case, because
+        the first note's activeSite is used instead.
+
+        >>> ott2 = spanner.Ottava(m.notes[0], m.notes[2])
+        >>> ott2.fill()
+        >>> ott2
+        <music21.spanner.Ottava 8va transposing<...Note A><...Note B><...Note C>>
+
+        If the searchStream is not passed, and the spanner's first element doesn't have
+        an activeSite, a SpannerException is raised.
+
+        >>> ott3 = spanner.Ottava(note.Note('D'), note.Note('E'))
+        >>> ott3.fill()
+        Traceback (most recent call last):
+        music21.spanner.SpannerException: Spanner.fill() requires a searchStream
+            or getFirst().activeSite
+        '''
+
+        if not self.fillElementTypes:
+            # nothing to fill
+            return
+
+        if self.filledStatus is True:
+            # Don't fill twice.  If client wants a refill they can set filledStatus to False.
+            return
+
+        startElement: base.Music21Object|None = self.getFirst()
+        if startElement is None:
+            # no spanned elements?  Nothing to fill.
+            return
+
+        if searchStream is None:
+            searchStream = startElement.activeSite
+            if searchStream is None:
+                raise SpannerException(
+                    'Spanner.fill() requires a searchStream or getFirst().activeSite'
+                )
+
+        searchStream = t.cast('stream.Stream', searchStream)
+
+        endElement: base.Music21Object|None = self.getLast()
+        if endElement is startElement:
+            endElement = None
+
+        savedEndElementOffset: OffsetQL | None = None
+        savedEndElementActiveSite: stream.Stream | None = None
+        if endElement is not None:
+            # Start and end elements are different; we can't just append everything, we need
+            # to save the end element, remove it, add everything, then add the end element
+            # again.  Note that if there are actually more than 2 elements before we start
+            # filling, the new intermediate elements will come after the existing ones,
+            # regardless of offset.  But first and last will still be the same two elements
+            # as before, which is the most important thing.
+
+            # But doing this (remove/restore) clears endElement.offset and endElement.activeSite.
+            # That's rude; put 'em back when we're done.
+            savedEndElementOffset = endElement.offset
+            savedEndElementActiveSite = endElement.activeSite
+            self.spannerStorage.remove(endElement)
+
+        try:
+            startOffsetInHierarchy: OffsetQL = startElement.getOffsetInHierarchy(searchStream)
+        except sites.SitesException:
+            # print('start element not in searchStream')
+            if endElement is not None:
+                self.addSpannedElements(endElement)
+                if savedEndElementOffset is not None:
+                    endElement.offset = savedEndElementOffset
+                if savedEndElementActiveSite is not None:
+                    endElement.activeSite = savedEndElementActiveSite
+            return
+
+        endOffsetInHierarchy: OffsetQL
+        if endElement is not None:
+            try:
+                endOffsetInHierarchy = opFrac(endElement.getOffsetInHierarchy(searchStream)
+                                              + endElement.quarterLength)
+            except sites.SitesException:
+                # print('end element not in searchStream')
+                self.addSpannedElements(endElement)
+                if savedEndElementOffset is not None:
+                    endElement.offset = savedEndElementOffset
+                if savedEndElementActiveSite is not None:
+                    endElement.activeSite = savedEndElementActiveSite
+                return
+        else:
+            endOffsetInHierarchy = opFrac(startOffsetInHierarchy + startElement.quarterLength)
+
+        matchIterator = (
+            searchStream
+            .recurse()
+            .getElementsByOffsetInHierarchy(
+                startOffsetInHierarchy,
+                endOffsetInHierarchy,
+                includeEndBoundary=includeEndBoundary,
+                mustFinishInSpan=mustFinishInSpan,
+                mustBeginInSpan=mustBeginInSpan,
+                includeElementsThatEndAtStart=includeElementsThatEndAtStart)
+            .getElementsByClass(self.fillElementTypes)
+        )
+
+        for foundElement in matchIterator:
+            if foundElement is startElement:
+                # it's already in the spanner, skip it
+                continue
+            if foundElement is endElement:
+                # we'll add it below, skip it
+                continue
+            self.addSpannedElements(foundElement)
+
+        if endElement is not None:
+            # add it back in as the end element
+            self.addSpannedElements(endElement)
+            if savedEndElementOffset is not None:
+                endElement.offset = savedEndElementOffset
+            if savedEndElementActiveSite is not None:
+                endElement.activeSite = savedEndElementActiveSite
+
+        self.filledStatus = True
+
+    def isFirst(self, spannedElement):
+        '''
+        Given a spannedElement, is it first?
 
         >>> n1 = note.Note('g')
         >>> n2 = note.Note('f#')
@@ -557,7 +754,7 @@ class Spanner(base.Music21Object):
 
     def getFirst(self):
         '''
-        Get the object of the first spannedElement (or None if it's an empty spanner)
+        Get the object of the first spannedElement (or None if it's an empty spanner).
 
         >>> n1 = note.Note('g')
         >>> n2 = note.Note('f#')
@@ -580,13 +777,13 @@ class Spanner(base.Music21Object):
 
     def isLast(self, spannedElement):
         '''
-        Given a spannedElement, is it last?  Returns True or False
+        Given a spannedElement, is it last?  Returns True or False.
         '''
         return self.getLast() is spannedElement
 
     def getLast(self):
         '''
-        Get the object of the last spannedElement (or None if it's an empty spanner)
+        Get the object of the last spannedElement (or None if it's an empty spanner).
 
         >>> n1 = note.Note('g')
         >>> n2 = note.Note('f#')
@@ -609,16 +806,81 @@ class Spanner(base.Music21Object):
 
 
 # ------------------------------------------------------------------------------
-class _SpannerRef(t.TypedDict):
-    # noinspection PyTypedDict
-    spanner: 'Spanner'
+@dataclass(frozen=True)
+class PendingAssignmentRef:
+    '''
+    A dataclass containing information about a pending first spanned element assignment.
+    See :meth:`SpannerBundle.setPendingSpannedElementAssignment` for documentation
+    and tests.
+    '''
+    spanner: Spanner
     className: str
+    offsetInScore: OffsetQL|None = None
+
+class SpannerAnchor(base.Music21Object):
+    '''
+    A simple Music21Object that can be used to define the beginning or end
+    of a Spanner, in the place of a GeneralNote.
+
+    This is useful for (e.g.) a Crescendo that ends partway through a
+    note (e.g. in a violin part).  Exporters (like MusicXML) are configured
+    to remove the SpannerAnchor itself on output, exporting only the Spanner
+    start and stop locations.
+
+    Here's an example of a whole note that has a Crescendo for the first
+    half of the note, and a Diminuendo for the second half of the note.
+
+    >>> n = note.Note('C4', quarterLength=4)
+    >>> measure = stream.Measure([n], number=1)
+    >>> part = stream.Part([measure], id='violin')
+    >>> score = stream.Score([part])
+
+    Add a crescendo from the note's start to the first anchor, place in the
+    middle of the note, and then a diminuendo from that first anchor to the
+    second, placed at the end of the note.
+
+    >>> anchor1 = spanner.SpannerAnchor()
+    >>> anchor2 = spanner.SpannerAnchor()
+    >>> measure.insert(2.0, anchor1)
+    >>> measure.insert(4.0, anchor2)
+    >>> cresc = dynamics.Crescendo(n, anchor1)
+    >>> dim = dynamics.Diminuendo(anchor1, anchor2)
+    >>> score.append((cresc, dim))
+    >>> score.show('text')
+    {0.0} <music21.stream.Part violin>
+        {0.0} <music21.stream.Measure 1 offset=0.0>
+            {0.0} <music21.note.Note C>
+            {2.0} <music21.spanner.SpannerAnchor at 2.0>
+            {4.0} <music21.spanner.SpannerAnchor at 4.0>
+    {4.0} <music21.dynamics.Crescendo <music21.note.Note C><...SpannerAnchor at 2.0>>
+    {4.0} <music21.dynamics.Diminuendo <...SpannerAnchor at 2.0><...SpannerAnchor at 4.0>>
+    '''
+    def __init__(self, **keywords):
+        super().__init__(**keywords)
+
+    def _reprInternal(self) -> str:
+        offset: OffsetQL = self.offset
+        if self.activeSite is None:
+            # find a site that is either a Measure or a Voice
+            siteList: list = self.sites.getSitesByClass('Measure')
+            if not siteList:
+                siteList = self.sites.getSitesByClass('Voice')
+            if not siteList:
+                return 'unanchored'
+            offset = self.getOffsetInHierarchy(siteList[0])
+
+        ql: OffsetQL = self.duration.quarterLength
+        if ql == 0:
+            return f'at {offset}'
+
+        return f'at {offset}-{offset + ql}'
+
 
 class SpannerBundle(prebase.ProtoM21Object):
     '''
     An advanced utility object for collecting and processing
     collections of Spanner objects. This is necessary because
-    often processing routines that happen at many different
+    often processing routines that happen at many
     levels still need access to the same collection of spanners.
 
     Because SpannerBundles are so commonly used with
@@ -632,32 +894,30 @@ class SpannerBundle(prebase.ProtoM21Object):
     Not to be confused with SpannerStorage (which is a Stream class inside
     a spanner that stores Elements that are spanned)
 
-    Changed in v7: only argument must be a List of spanners.
-    Creators of SpannerBundles are required to check that this constraint is True
+    * Changed in v7: only argument must be a List of spanners.
+      Creators of SpannerBundles are required to check that this constraint is True
     '''
-    def __init__(self, spanners: t.Optional[t.List[Spanner]] = None):
-        self._cache: t.Dict[str, t.Any] = {}  # cache is defined on Music21Object not ProtoM21Object
+    # TODO: make SpannerBundle a Generic type
+    def __init__(self, spanners: list[Spanner]|None = None):
+        self._cache: dict[str, t.Any] = {}  # cache is defined on Music21Object not ProtoM21Object
 
-        self._storage: t.List[Spanner]
+        self._storage: list[Spanner] = []
         if spanners:
             self._storage = spanners[:]  # a simple List, not a Stream
-        else:
-            self._storage = []
 
         # special spanners, stored in storage, can be identified in the
-        # SpannerBundle as missing a spannedElement; the next obj that meets
+        # SpannerBundle as missing a first spannedElement; the next obj that meets
         # the class expectation will then be assigned and the spannedElement
         # cleared
-        self._pendingSpannedElementAssignment: t.List[_SpannerRef] = []
+        self._pendingSpannedElementAssignment: list[PendingAssignmentRef] = []
 
-    def append(self, other):
+    def append(self, other: Spanner):
         '''
-        adds a Spanner to the bundle. Will be done automatically when adding a Spanner
+        Adds a Spanner to the bundle. Will be done automatically when adding a Spanner
         to a Stream.
         '''
         self._storage.append(other)
-        if self._cache:
-            self._cache = {}
+        self._cache.clear()
 
     def __len__(self):
         return len(self._storage)
@@ -665,10 +925,10 @@ class SpannerBundle(prebase.ProtoM21Object):
     def __iter__(self):
         return self._storage.__iter__()
 
-    def __getitem__(self, key):
+    def __getitem__(self, key) -> Spanner:
         return self._storage[key]
 
-    def remove(self, item):
+    def remove(self, item: Spanner):
         '''
         Remove a stored Spanner from the bundle with an instance.
         Each reference must have a matching id() value.
@@ -693,53 +953,59 @@ class SpannerBundle(prebase.ProtoM21Object):
             self._storage.remove(item)
         else:
             raise SpannerBundleException(f'cannot match object for removal: {item}')
-        if self._cache:
-            self._cache = {}
+        self._cache.clear()
 
     def _reprInternal(self):
         return f'of size {len(self)}'
 
-    def getSpannerStorageIds(self):
+    def getSpannerStorageIds(self) -> list[int]:
         '''
-        Return all SpannerStorage ids from all contained Spanners
+        Return all SpannerStorage ids from all contained Spanners.
         '''
-        post = []
+        post: list[int] = []
         for x in self._storage:
             post.append(id(x.spannerStorage))
         return post
 
-    def getByIdLocal(self, idLocal=None):
+    def getByIdLocal(self, idLocal: int|None = None) -> SpannerBundle:
         '''
         Get spanners by `idLocal`.
 
         Returns a new SpannerBundle object
 
-        >>> su1 = spanner.Slur()
-        >>> su1.idLocal = 1
-        >>> su2 = spanner.Slur()
-        >>> su2.idLocal = 2
+        >>> su = spanner.Slur()
+        >>> su.idLocal = 1
+        >>> rb = spanner.RepeatBracket()
+        >>> rb.idLocal = 2
         >>> sb = spanner.SpannerBundle()
-        >>> sb.append(su1)
-        >>> sb.append(su2)
+        >>> sb.append(su)
+        >>> sb.append(rb)
         >>> len(sb)
         2
+
+        >>> sb.getByIdLocal(2)
+        <music21.spanner.SpannerBundle of size 1>
+        >>> sb.getByIdLocal(2)[0]
+        <music21.spanner.RepeatBracket >
+
         >>> len(sb.getByIdLocal(1))
         1
-        >>> len(sb.getByIdLocal(2))
-        1
+
+        >>> sb.getByIdLocal(3)
+        <music21.spanner.SpannerBundle of size 0>
         '''
         cacheKey = f'idLocal-{idLocal}'
         if cacheKey not in self._cache or self._cache[cacheKey] is None:
-            post = self.__class__()
+            out: list[Spanner] = []
             for sp in self._storage:
                 if sp.idLocal == idLocal:
-                    post.append(sp)
-            self._cache[cacheKey] = post
+                    out.append(sp)
+            self._cache[cacheKey] = self.__class__(out)
         return self._cache[cacheKey]
 
-    def getByCompleteStatus(self, completeStatus):
+    def getByCompleteStatus(self, completeStatus: bool) -> SpannerBundle:
         '''
-        Get spanners by matching status of `completeStatus` to the same attribute
+        Get spanners by matching status of `completeStatus` to the same attribute.
 
         >>> su1 = spanner.Slur()
         >>> su1.idLocal = 1
@@ -757,16 +1023,17 @@ class SpannerBundle(prebase.ProtoM21Object):
         True
         '''
         # cannot cache, as complete status may change internally
-        post = self.__class__()
+        post: list[Spanner] = []
         for sp in self._storage:
             if sp.completeStatus == completeStatus:
                 post.append(sp)
-        return post
+        return self.__class__(post)
 
-    def getBySpannedElement(self, spannedElement):
+    def getBySpannedElement(self, spannedElement: Spanner) -> SpannerBundle:
         '''
         Given a spanner spannedElement (an object),
-        return a new SpannerBundle of all Spanner objects that have this object as a spannedElement.
+        return a new SpannerBundle of all Spanner objects that
+        have this object as a spannedElement.
 
         >>> n1 = note.Note()
         >>> n2 = note.Note()
@@ -795,20 +1062,20 @@ class SpannerBundle(prebase.ProtoM21Object):
         idTarget = id(spannedElement)
         cacheKey = f'getBySpannedElement-{idTarget}'
         if cacheKey not in self._cache or self._cache[cacheKey] is None:
-            post = self.__class__()
+            out: list[Spanner] = []
             for sp in self._storage:  # storage is a list of spanners
                 # __contains__() will test for identity, not equality
                 # see Spanner.hasSpannedElement(), which just calls __contains__()
                 if spannedElement in sp:
-                    post.append(sp)
-            self._cache[cacheKey] = post
+                    out.append(sp)
+            self._cache[cacheKey] = self.__class__(out)
         return self._cache[cacheKey]
 
     def replaceSpannedElement(
         self,
         old: base.Music21Object,
         new: base.Music21Object
-    ) -> t.List[Spanner]:
+    ) -> list[Spanner]:
         # noinspection PyShadowingNames
         '''
         Given a spanner spannedElement (an object), replace all old spannedElements
@@ -844,7 +1111,7 @@ class SpannerBundle(prebase.ProtoM21Object):
         >>> su2
         <music21.spanner.Glissando <music21.note.Note E><music21.note.Note C>>
 
-        Changed in v.7 -- id() is no longer allowed for `old`.
+        * Changed in v7: id() is no longer allowed for `old`.
 
         >>> sb.replaceSpannedElement(id(n1), n2)
         Traceback (most recent call last):
@@ -853,10 +1120,9 @@ class SpannerBundle(prebase.ProtoM21Object):
         if isinstance(old, int):
             raise TypeError('send elements to replaceSpannedElement(), not ids.')
 
-        replacedSpanners = []
+        replacedSpanners: list[Spanner] = []
         # post = self.__class__()  # return a bundle of spanners that had changes
-        if self._cache:
-            self._cache = {}
+        self._cache.clear()
 
         for sp in self._storage:  # Spanners in a list
             # environLocal.printDebug(['looking at spanner', sp, sp.getSpannedElementIds()])
@@ -870,12 +1136,11 @@ class SpannerBundle(prebase.ProtoM21Object):
                 # environLocal.printDebug(['replaceSpannedElement()', sp, 'old', old,
                 #    'id(old)', id(old), 'new', new, 'id(new)', id(new)])
 
-        if self._cache:
-            self._cache = {}
+        self._cache.clear()
 
         return replacedSpanners
 
-    def getByClass(self, className: t.Union[str, type]) -> 'SpannerBundle':
+    def getByClass(self, searchClass: str|type|tuple[type, ...]) -> 'SpannerBundle':
         '''
         Given a spanner class, return a new SpannerBundle of all Spanners of the desired class.
 
@@ -887,31 +1152,43 @@ class SpannerBundle(prebase.ProtoM21Object):
         >>> sb.append(su2)
         >>> sb.append(su3)
 
-        Classes can be strings (short class) or classes.
+        `searchClass` should be a Class.
 
         >>> slurs = sb.getByClass(spanner.Slur)
         >>> slurs
         <music21.spanner.SpannerBundle of size 1>
         >>> list(slurs) == [su1]
         True
-        >>> list(sb.getByClass('Slur')) == [su1]
+        >>> list(sb.getByClass(spanner.Slur)) == [su1]
         True
-        >>> list(sb.getByClass('StaffGroup')) == [su2, su3]
+        >>> list(sb.getByClass(layout.StaffGroup)) == [su2, su3]
         True
-        '''
-        # NOTE: this is called very frequently: optimize
 
-        cacheKey = f'getByClass-{className}'
+        A tuple of classes can also be given:
+
+        >>> len(sb.getByClass((spanner.Slur, layout.StaffGroup)))
+        3
+
+        Note that the ability to search via a string will be removed in
+        version 10.
+        '''
+        # NOTE: this is called very frequently and is optimized.
+
+        cacheKey = f'getByClass-{searchClass}'
+        searchStr = searchClass if isinstance(searchClass, str) else ''
+        searchClasses = () if isinstance(searchClass, str) else searchClass
+
         if cacheKey not in self._cache or self._cache[cacheKey] is None:
-            post = self.__class__()
+            out: list[Spanner] = []
             for sp in self._storage:
-                if isinstance(className, str):
-                    if className in sp.classes:
-                        post.append(sp)
+                if searchStr and searchStr in sp.classes:
+                    out.append(sp)
                 else:
-                    if isinstance(sp, className):
-                        post.append(sp)
-            self._cache[cacheKey] = post
+                    if isinstance(sp, searchClasses):
+                        # PyCharm thinks this is a type, not a Spanner
+                        # noinspection PyTypeChecker
+                        out.append(sp)
+            self._cache[cacheKey] = self.__class__(out)
         return self._cache[cacheKey]
 
     def setIdLocalByClass(self, className, maxId=6):
@@ -928,14 +1205,13 @@ class SpannerBundle(prebase.ProtoM21Object):
         The `maxId` parameter sets the largest number that is available for this
         class.  In MusicXML it is 6.
 
-        Currently this method just iterates over the spanners of this class
+        Currently, this method just iterates over the spanners of this class
         and counts the number from 1-6 and then recycles numbers.  It does
         not check whether more than 6 overlapping spanners of the same type
         exist, nor does it reset the count to 1 after all spanners of that
         class have been closed.  The example below demonstrates that the
         position of the contents of the spanner have no bearing on
         its idLocal (since we don't even put anything into the spanners).
-
 
         >>> su1 = spanner.Slur()
         >>> su2 = layout.StaffGroup()
@@ -944,10 +1220,10 @@ class SpannerBundle(prebase.ProtoM21Object):
         >>> sb.append(su1)
         >>> sb.append(su2)
         >>> sb.append(su3)
-        >>> [sp.idLocal for sp in sb.getByClass('Slur')]
+        >>> [sp.idLocal for sp in sb.getByClass(spanner.Slur)]
         [None, None]
         >>> sb.setIdLocalByClass('Slur')
-        >>> [sp.idLocal for sp in sb.getByClass('Slur')]
+        >>> [sp.idLocal for sp in sb.getByClass(spanner.Slur)]
         [1, 2]
         '''
         # note that this overrides previous values
@@ -1028,12 +1304,14 @@ class SpannerBundle(prebase.ProtoM21Object):
         >>> sb = spanner.SpannerBundle()
         >>> sb.append(su1)
         >>> sb.append(su2)
-        >>> list(sb.getByClassIdLocalComplete('StaffGroup', 3, False)) == [su2]
+        >>> list(sb.getByClassIdLocalComplete(layout.StaffGroup, 3, False)) == [su2]
         True
         >>> su2.completeStatus = True
-        >>> list(sb.getByClassIdLocalComplete('StaffGroup', 3, False)) == []
+        >>> list(sb.getByClassIdLocalComplete(layout.StaffGroup, 3, False)) == []
         True
         '''
+        # TODO: write utility classes that just modify lists and cast to a spannerBundle
+        #    at the end.
         return self.getByClass(className).getByIdLocal(
             idLocal).getByCompleteStatus(completeStatus)
 
@@ -1041,86 +1319,243 @@ class SpannerBundle(prebase.ProtoM21Object):
         self,
         sp: Spanner,
         className: str,
-    ):
+        offsetInScore: OffsetQL|None = None,
+    ) -> PendingAssignmentRef:
         '''
-        A SpannerBundle can be set up so that a particular spanner (sp)
-        is looking for an element of class (className) to complete it. Any future
-        element that matches the className which is passed to the SpannerBundle
-        via freePendingSpannedElementAssignment() will get it.
+        A SpannerBundle can be set up so that a particular spanner (sp) is looking
+        for an element of class (className) to be set as first element. Any future
+        element that matches the className (and offsetInScore, if specified)
+        which is passed to the SpannerBundle via freePendingSpannedElementAssignment()
+        will get it.
+
+        Call `popPendingSpannedElementAssignments` after parsing to
+        recover pending spanners that never matched their expected elements
+        — e.g., a MusicXML `<direction>` whose
+        `<offset>` lands between notes, needing a `SpannerAnchor` instead.
+
+        First, let's see the usage without an explicit offset:
+
+        Create some notes and a rest.
 
         >>> n1 = note.Note('C')
         >>> r1 = note.Rest()
         >>> n2 = note.Note('D')
-        >>> n3 = note.Note('E')
-        >>> su1 = spanner.Slur([n1])
-        >>> sb = spanner.SpannerBundle()
-        >>> sb.append(su1)
-        >>> su1.getSpannedElements()
-        [<music21.note.Note C>]
 
+        Notes start without any associated spanners.
+
+        >>> n1.getSpannerSites()
+        []
+
+        Create an empty Slur and a SpannerBundle to hold it.
+
+        >>> su1 = spanner.Slur()
+        >>> sb1 = spanner.SpannerBundle()
+        >>> sb1.append(su1)
+        >>> su1.getSpannedElements()
+        []
+
+        Now call this method to register `su1` as awaiting the next note element.
+        The method returns a `PendingAssignmentRef` (frozen dataclass) with information
+        about what is registered as pending assignment.
+
+        >>> sb1.setPendingSpannedElementAssignment(su1, 'Note')
+        PendingAssignmentRef(spanner=<music21.spanner.Slur>,
+                             className='Note', offsetInScore=None)
+
+        Elements are then potentially added to spanners by calling
+        `freePendingSpannedElementAssignment` on the SpannerBundle.
+
+        That method will not attach a rest like `r1` because it is not a `'Note'`:
+
+        >>> sb1.freePendingSpannedElementAssignment(r1)
+        >>> r1 in su1
+        False
+
+        But the next Note will be attached:
+
+        >>> sb1.freePendingSpannedElementAssignment(n1)
+        >>> su1
+        <music21.spanner.Slur <music21.note.Note C>>
+        >>> n1 in su1
+        True
         >>> n1.getSpannerSites()
         [<music21.spanner.Slur <music21.note.Note C>>]
 
-        Now set up su1 to get the next note assigned to it.
+        Once the pending assignment has been satisfied, the registration is cleared
+        from the SpannerBundle, so no future notes that would have satisfied the assignment
+        get assigned:
 
-        >>> sb.setPendingSpannedElementAssignment(su1, 'Note')
-
-        Call freePendingSpannedElementAssignment to attach.
-
-        Should not get a rest, because it is not a 'Note'
-
-        >>> sb.freePendingSpannedElementAssignment(r1)
-        >>> su1.getSpannedElements()
-        [<music21.note.Note C>]
-
-        But will get the next note:
-
-        >>> sb.freePendingSpannedElementAssignment(n2)
-        >>> su1.getSpannedElements()
-        [<music21.note.Note C>, <music21.note.Note D>]
-
+        >>> sb1.freePendingSpannedElementAssignment(n2)
+        >>> n2 in su1
+        False
         >>> n2.getSpannerSites()
-        [<music21.spanner.Slur <music21.note.Note C><music21.note.Note D>>]
-
-        And now that the assignment has been made, the pending assignment
-        has been cleared, so n3 will not get assigned to the slur:
-
-        >>> sb.freePendingSpannedElementAssignment(n3)
-        >>> su1.getSpannedElements()
-        [<music21.note.Note C>, <music21.note.Note D>]
-
-        >>> n3.getSpannerSites()
         []
 
-        '''
-        ref: _SpannerRef = {'spanner': sp, 'className': className}
-        self._pendingSpannedElementAssignment.append(ref)
+        And we can see that the SpannerBundle `sb1` has no spanners still awaiting (pending)
+        elements to assign:
 
-    def freePendingSpannedElementAssignment(self, spannedElementCandidate):
+        >>> sb1.popPendingSpannedElementAssignments()
+        []
+
+        Now a similar example using `offsetInScore`.  When `offsetInScore` is
+        specified at registration, only candidates passed with a matching
+        offset to `freePendingSpannedElementAssignment` will be attached.
+
+        Create two notes and a rest.
+
+        >>> n3 = note.Note('C#')
+        >>> wrongOffsetNote = note.Note('B')
+        >>> r2 = note.Rest()
+
+        Create a slur with `n3` already in it.
+
+        >>> sb2 = spanner.SpannerBundle()
+        >>> su2 = spanner.Slur([n3])
+        >>> sb2.append(su2)
+        >>> su2.getSpannedElements()
+        [<music21.note.Note C#>]
+
+        Register `su2` as pending and looking for the next Note at offset 4.0:
+
+        >>> ref = sb2.setPendingSpannedElementAssignment(su2, 'Note', 4.0)
+        >>> ref
+        PendingAssignmentRef(spanner=<music21.spanner.Slur <music21.note.Note C#>>,
+                             className='Note', offsetInScore=4.0)
+
+        Call `freePendingSpannedElementAssignment` to attach an element of the right class
+        and offset.  Note that the offset must be passed to the method; it is not
+        necessarily the offset of the object itself (most often it is the `offsetInHierarchy`
+        of the Part object).
+
+        A note offered at the wrong offset is not attached:
+
+        >>> sb2.freePendingSpannedElementAssignment(wrongOffsetNote, 5.0)
+        >>> wrongOffsetNote in su2
+        False
+
+        (Passing an offset here is important since, when parsing MusicXML,
+        if a `<direction>` has `<offset>` specified, the next note might not be the one
+        at the start of the spanner)
+
+        The freePending method will not get a rest even at the correct offsetInScore
+        because it is not the class being searched for.
+
+        >>> sb2.freePendingSpannedElementAssignment(r2, 4.0)
+        >>> r2 in su2
+        False
+
+        We are all out of possible notes, we can see which PendingAssignmentRef elements
+        are still awaiting elements to attach to. In this case, there is one, our
+        Slur:
+
+        >>> unmatched_pendingAssignmentRefs = sb2.popPendingSpannedElementAssignments()
+        >>> len(unmatched_pendingAssignmentRefs)
+        1
+        >>> unmatched_pendingAssignmentRefs[0]
+        PendingAssignmentRef(spanner=<music21.spanner.Slur <music21.note.Note C#>>,
+                             className='Note', offsetInScore=4.0)
+        >>> unmatched_pendingAssignmentRefs[0].spanner is su2
+        True
+
+        Parsers can use the information from the unmatched PendingAssignmentRef to
+        add additional elements to the score at places where a match was expected.
+        Given this ref, the most logical choice would be to create a `SpannerAnchor`
+        object and put it at score offset 4.0 and insert it as the spanner's first element
+        with `insertFirstSpannedElement`.
+
+        (If a parser needs more information about where the Spanner and SpannerAnchor
+        should go, such as a staff number, etc. it can keep a dictionary mapping
+        `id(PendingAssignmentRef)` to a staffKey, etc.)
+
+        And now the happy path: a pending assignment that finds a matching note
+        with the right offset. (We'll demonstrate also that you need to pass
+        in your own fractions.)
+
+        >>> frac = common.numberTools.opFrac
+        >>> n4 = note.Note('G')
+        >>> n5 = note.Note('A')
+        >>> su3 = spanner.Slur([n4])
+        >>> sb3 = spanner.SpannerBundle()
+        >>> sb3.append(su3)
+        >>> _ = sb3.setPendingSpannedElementAssignment(su3, 'Note', frac(77.33333))
+        >>> sb3.freePendingSpannedElementAssignment(n5, frac(77.33333))
+        >>> su3
+        <music21.spanner.Slur <music21.note.Note A><music21.note.Note G>>
+        >>> n5 in su3
+        True
+
+        An important detail demonstrated above is that a freed element is always inserted as the
+        first element of the spanner, even when the spanner already has
+        other elements. (Note A is before note G in the slur).
+        The insert-at-front behavior is important for MusicXML parsing, since
+        a `<direction>` specified is often encountered before
+        the note that should *start* the spanner (because of voices, other classes, etc.),
+        so when the starting note arrives it needs to go to the start.
         '''
-        Assigns and frees up a pendingSpannedElementAssignment if one is
-        active and the candidate matches the class.  See
-        setPendingSpannedElementAssignment for documentation and tests.
+        ref = PendingAssignmentRef(
+            spanner=sp,
+            className=className,
+            offsetInScore=offsetInScore,
+        )
+        self._pendingSpannedElementAssignment.append(ref)
+        return ref
+
+    def freePendingSpannedElementAssignment(
+        self,
+        spannedElementCandidate,
+        offsetInScore: OffsetQL|None = None
+    ):
+        '''
+        Assigns and frees up a pendingSpannedElementAssignment if one
+        is active and the candidate matches the class (and offsetInScore,
+        if specified).  See setPendingSpannedElementAssignment for
+        documentation and tests.
 
         It is set up via a first-in, first-out priority.
         '''
-
         if not self._pendingSpannedElementAssignment:
             return
 
         remove = None
         for i, ref in enumerate(self._pendingSpannedElementAssignment):
-            # environLocal.printDebug(['calling freePendingSpannedElementAssignment()',
-            #    self._pendingSpannedElementAssignment])
-            if ref['className'] in spannedElementCandidate.classSet:
-                ref['spanner'].addSpannedElements(spannedElementCandidate)
-                remove = i
-                # environLocal.printDebug(['freePendingSpannedElementAssignment()',
-                #    'added spannedElement', ref['spanner']])
-                break
+            if ref.className in spannedElementCandidate.classSet:
+                if (offsetInScore is None
+                        or offsetInScore == ref.offsetInScore):
+                    ref.spanner.insertFirstSpannedElement(spannedElementCandidate)
+                    remove = i
+                    break
         if remove is not None:
             self._pendingSpannedElementAssignment.pop(remove)
 
+    def popPendingSpannedElementAssignments(self) -> list[PendingAssignmentRef]:
+        '''
+        Removes and returns all pendingSpannedElementAssignments.
+        This can be called when there will be no more calls to
+        freePendingSpannedElementAssignment, and SpannerAnchors
+        need to be created for each remaining pending assignment.
+        The SpannerAnchors should be created at the appropriate
+        offset, dictated by the assignment's offsetInScore.
+
+        >>> sb = spanner.SpannerBundle()
+        >>> sl = spanner.Slur()
+        >>> sb.append(sl)
+        >>> sb.setPendingSpannedElementAssignment(sl, 'Note', 0.0)
+        PendingAssignmentRef(spanner=<music21.spanner.Slur>,
+                             className='Note', offsetInScore=0.0)
+
+        `popPendingSpannedElementAssignments` returns the full list and leaves
+        an empty list behind:
+
+        >>> expectedPending = list(sb._pendingSpannedElementAssignment)
+        >>> pending = sb.popPendingSpannedElementAssignments()
+        >>> pending == expectedPending
+        True
+        >>> sb._pendingSpannedElementAssignment
+        []
+        '''
+        output: list[PendingAssignmentRef] = self._pendingSpannedElementAssignment
+        self._pendingSpannedElementAssignment = []
+        return output
 
 # ------------------------------------------------------------------------------
 # connect two or more notes anywhere in the score
@@ -1131,10 +1566,12 @@ class Slur(Spanner):
     Slurs have `.placement` options ('above' or 'below') and `.lineType` ('dashed' or None)
     '''
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    def __init__(self, *spannedElements, **keywords):
+        super().__init__(*spannedElements, **keywords)
         self.placement = None  # can above or below, after musicxml
         self.lineType = None  # can be 'dashed' or None
+        # from music21 import note
+        # self.fillElementTypes = [note.NotRest]
 
     # TODO: add property for placement
 
@@ -1148,7 +1585,7 @@ class MultiMeasureRest(Spanner):
     '''
     _styleClass = style.TextStyle
 
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'useSymbols': '''
             Boolean to indicate whether rest symbols
             (breve, longa, etc.) should be used when
@@ -1169,8 +1606,11 @@ class MultiMeasureRest(Spanner):
             ''',
     }
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    def __init__(self, *spannedElements, **keywords):
+        super().__init__(*spannedElements, **keywords)
+
+        # from music21 import note
+        # self.fillElementTypes = [note.Rest]
         self._overriddenNumber = None
         self.useSymbols = keywords.get('useSymbols', defaults.multiMeasureRestUseSymbols)
         self.maxSymbols = keywords.get('maxSymbols', defaults.multiMeasureRestMaxSymbols)
@@ -1223,7 +1663,6 @@ class RepeatBracket(Spanner):
     `ouvert` and `clos` for medieval music.  However, if you use it for something like '1-3'
     be sure to set number properly too.
 
-
     >>> m = stream.Measure()
     >>> sp = spanner.RepeatBracket(m, number=1)
     >>> sp  # can be one or more measures
@@ -1232,158 +1671,171 @@ class RepeatBracket(Spanner):
     >>> sp.number = 3
     >>> sp
     <music21.spanner.RepeatBracket 3 <music21.stream.Measure 0 offset=0.0>>
-    >>> sp.getNumberList()  # the list of repeat numbers
+    >>> sp.numberRange  # the list of repeat numbers
     [3]
     >>> sp.number
     '3'
 
-    >>> sp.number = '1-3'  # range of repeats
-    >>> sp.getNumberList()
+    Range of repeats as string:
+
+    >>> sp.number = '1-3'
+    >>> sp.numberRange
     [1, 2, 3]
     >>> sp.number
     '1-3'
 
-    >>> sp.number = [2, 3]  # range of repeats
-    >>> sp.getNumberList()
+    Range of repeats as list:
+
+    >>> sp.number = [2, 3]
+    >>> sp.numberRange
     [2, 3]
     >>> sp.number
     '2, 3'
 
-    >>> sp.number = '1, 2, 3'  # comma separated
-    >>> sp.getNumberList()
+    Comma separated numbers:
+
+    >>> sp.number = '1, 2, 3'
+    >>> sp.numberRange
     [1, 2, 3]
     >>> sp.number
     '1-3'
 
+    Disjunct numbers:
 
-    >>> sp.number = '1, 2, 3, 7'  # disjunct
-    >>> sp.getNumberList()
+    >>> sp.number = '1, 2, 3, 7'
+    >>> sp.numberRange
     [1, 2, 3, 7]
     >>> sp.number
     '1, 2, 3, 7'
-    >>> sp.overrideDisplay = '1-3, 7'  # does not work for number.
 
+    Override the display.
 
+    >>> sp.overrideDisplay = '1-3, 7'
+    >>> sp
+    <music21.spanner.RepeatBracket 1-3, 7
+         <music21.stream.Measure 0 offset=0.0>>
+
+    number is not affected by display overrides:
+
+    >>> sp.number
+    '1, 2, 3, 7'
     '''
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    _DOC_ATTR = {
+        'numberRange': '''
+            Get a contiguous list of repeat numbers that are applicable for this instance.
 
-        self._number = None
-        self._numberRange = []  # store a range, inclusive of the single number assignment
-        self._numberSpanIsAdjacent = None
-        self._numberSpanIsContiguous = None
-        self.overrideDisplay = None
+            Will always have at least one element, but [0] means undefined.
 
-        if 'number' in keywords:
-            self.number = keywords['number']
+            >>> rb = spanner.RepeatBracket()
+            >>> rb.numberRange
+            [0]
+
+            >>> rb.number = '1,2'
+            >>> rb.numberRange
+            [1, 2]
+        ''',
+        'overrideDisplay': '''
+            Override the string representation of this bracket, or use
+            None to not override.
+        ''',
+    }
+
+    def __init__(self,
+                 *spannedElements,
+                 number: int|str|Iterable[int] = 0,
+                 overrideDisplay: str|None = None,
+                 **keywords):
+        super().__init__(*spannedElements, **keywords)
+
+        # from music21 import stream
+        # self.fillElementTypes = [stream.Measure]
+
+        # store a range, inclusive of the single number assignment
+        self.numberRange: list[int] = []
+        self.overrideDisplay = overrideDisplay
+        self.number = number
+
+    @property
+    def _numberSpanIsAdjacent(self) -> bool:
+        '''
+        Are there exactly two numbers that should be written as 3, 4 not 3-4.
+        '''
+        return len(self.numberRange) == 2 and self.numberRange[0] == self.numberRange[1] - 1
+
+    @property
+    def _numberSpanIsContiguous(self) -> bool:
+        '''
+        Can we write as '3, 4' or '5-10' and not as '1, 5, 6, 11'.
+        '''
+        return common.contiguousList(self.numberRange)
 
     # property to enforce numerical numbers
-    def _getNumber(self):
+    @property
+    def number(self) -> str:
         '''
-        This must return a string, as we may have single numbers or lists.
-        For a raw numerical list, use getNumberList() below.
+        Get or set the number -- returning a string always, as we may have
+        single numbers or lists.  For a raw numerical list, look at `.numberRange`.
+
+        >>> rb = spanner.RepeatBracket()
+        >>> rb.number
+        ''
+        >>> rb.number = '5-7'
+        >>> rb.number
+        '5-7'
+        >>> rb.numberRange
+        [5, 6, 7]
+        >>> rb.number = 1
         '''
-        if not self._numberRange:
-            return ''
-        elif len(self._numberRange) == 1:
-            return str(self._number)
+        if len(self.numberRange) == 1:
+            if self.numberRange[0] == 0:
+                return ''
+            return str(self.numberRange[0])
         else:
-            if self._numberSpanIsContiguous is False:
-                return ', '.join([str(x) for x in self._numberRange])
+            if not self._numberSpanIsContiguous:
+                return ', '.join([str(x) for x in self.numberRange])
             elif self._numberSpanIsAdjacent:
-                return f'{self._numberRange[0]}, {self._numberRange[-1]}'
+                return f'{self.numberRange[0]}, {self.numberRange[-1]}'
             else:  # range of values
-                return f'{self._numberRange[0]}-{self._numberRange[-1]}'
+                return f'{self.numberRange[0]}-{self.numberRange[-1]}'
 
-    def _setNumber(self, value):
-        '''
-        Set the bracket number. There may be range of values provided
-        '''
-        if value in ('', None):
-            # assume this is 1
-            self._numberRange = [1]
-            self._number = 1
-        elif common.isIterable(value):
-            self._numberRange = []  # clear
+    @number.setter
+    def number(self, value: int|str|Iterable[int]):
+        # There may be a range of values provided.
+        if value == '':
+            # undefined.
+            self.numberRange = [0]
+        elif common.holdsType(value, int):
+            self.numberRange = []  # clear
             for x in value:
-                if common.isNum(x):
-                    self._numberRange.append(x)
-                else:
-                    raise SpannerException(
-                        f'number for RepeatBracket must be a number, not {value!r}')
-            self._number = min(self._numberRange)
-            self._numberSpanIsContiguous = common.contiguousList(self._numberRange)
-            if (len(self._numberRange) == 2) and (self._numberRange[0] == self._numberRange[1] - 1):
-                self._numberSpanIsAdjacent = True
-            else:
-                self._numberSpanIsAdjacent = False
-
+                self.numberRange.append(x)
         elif isinstance(value, str):
             # assume defined a range with a dash; assumed inclusive
             if '-' in value:
                 start, end = value.split('-')
-                self._numberRange = list(range(int(start), int(end) + 1))
-                self._numberSpanIsAdjacent = False
-                self._numberSpanIsContiguous = True
+                self.numberRange = list(range(int(start), int(end) + 1))
 
             elif ',' in value:
-                self._numberRange = []  # clear
-                for x in value.split(','):
-                    x = int(x.strip())
-                    self._numberRange.append(x)
-                self._number = min(self._numberRange)
-
-                # returns bool
-                self._numberSpanIsContiguous = common.contiguousList(self._numberRange)
-                if ((len(self._numberRange) == 2)
-                        and (self._numberRange[0] == self._numberRange[1] - 1)):
-                    self._numberSpanIsAdjacent = True
-                else:
-                    self._numberSpanIsAdjacent = False
-
+                self.numberRange = []  # clear
+                for one_letter_value in value.split(','):
+                    one_number = int(one_letter_value.strip())
+                    self.numberRange.append(one_number)
             elif value.isdigit():
-                self._numberRange.append(int(value))
+                self.numberRange = [int(value)]
             else:
                 raise SpannerException(f'number for RepeatBracket must be a number, not {value!r}')
-            self._number = min(self._numberRange)
-        elif common.isNum(value):
-            self._numberRange = []  # clear
-            self._number = value
-            if value not in self._numberRange:
-                self._numberRange.append(value)
+        elif common.isInt(value):
+            self.numberRange = []  # clear
+            if value not in self.numberRange:
+                self.numberRange.append(value)
         else:
             raise SpannerException(f'number for RepeatBracket must be a number, not {value!r}')
-
-    number = property(_getNumber, _setNumber, doc='''
-        ''')
-
-    def getNumberList(self):
-        '''Get a contiguous list of repeat numbers that are applicable for this instance.
-
-        Will always have at least one element, but [0] means undefined
-
-        >>> rb = spanner.RepeatBracket()
-        >>> rb.getNumberList()
-        [0]
-
-        >>> rb.number = '1,2'
-        >>> rb.getNumberList()
-        [1, 2]
-        '''
-        nr = self._numberRange
-        if not nr:
-            return [0]
-        else:
-            return nr
 
     def _reprInternal(self):
         if self.overrideDisplay is not None:
             msg = self.overrideDisplay + ' '
-        elif self.number is not None:
-            msg = str(self.number) + ' '
         else:
-            msg = ''
+            msg = self.number + ' '
         return msg + super()._reprInternal()
 
 
@@ -1406,11 +1858,11 @@ class Ottava(Spanner):
     >>> print(ottava)
     <music21.spanner.Ottava 8vb transposing>
 
-
     An Ottava spanner can either be transposing or non-transposing.
-    In a transposing Ottava spanner, the notes should be in their
-    written octave (as if the spanner were not there) and all the
-    notes in the spanner will be transposed on Stream.toSoundingPitch()
+    In a transposing Ottava spanner, the notes in the stream should be
+    in their written octave (as if the spanner were not there) and all the
+    notes in the spanner will be transposed on Stream.toSoundingPitch().
+
     A non-transposing spanner has notes that are at the pitch that
     they would sound (therefore the Ottava spanner is a decorative
     line).
@@ -1421,6 +1873,7 @@ class Ottava(Spanner):
     >>> n2 = note.Note('E4')
     >>> n2.offset = 2.0
     >>> ottava.addSpannedElements([n1, n2])
+
     >>> s = stream.Stream([ottava, n1, n2])
     >>> s.atSoundingPitch = False
     >>> s2 = s.toSoundingPitch()
@@ -1434,7 +1887,7 @@ class Ottava(Spanner):
     D3
     E3
 
-    All valid types
+    All valid types are given below:
 
     >>> ottava.validOttavaTypes
     ('8va', '8vb', '15ma', '15mb', '22da', '22db')
@@ -1456,24 +1909,39 @@ class Ottava(Spanner):
     '''
     validOttavaTypes = ('8va', '8vb', '15ma', '15mb', '22da', '22db')
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    def __init__(self,
+                 *spannedElements,
+                 type: str = '8va',  # pylint: disable=redefined-builtin
+                 transposing: bool = True,
+                 placement: t.Literal['above', 'below'] = 'above',
+                 **keywords):
+        from music21 import note
+        super().__init__(*spannedElements, **keywords)
+        self.fillElementTypes = [note.NotRest]
         self._type = None  # can be 8va, 8vb, 15ma, 15mb
-        if 'type' in keywords:
-            self.type = keywords['type']  # use property
-        else:  # use 8 as a default
-            self.type = '8va'
+        self.type = type
 
-        self.placement = 'above'  # can above or below, after musicxml
-        if 'transposing' in keywords and keywords['transposing'] in (True, False):
-            self.transposing = keywords['transposing']
-        else:
-            self.transposing = True
+        self.placement = placement  # can above or below, after musicxml
+        self.transposing = transposing
 
-    def _getType(self):
+    @property
+    def type(self):
+        '''
+        Get or set Ottava type. This can be set by as complete string
+        (such as 8va or 15mb) or with a pair specifying size and direction.
+
+        >>> os = spanner.Ottava()
+        >>> os.type = '8vb'
+        >>> os.type
+        '8vb'
+        >>> os.type = 15, 'down'
+        >>> os.type
+        '15mb'
+        '''
         return self._type
 
-    def _setType(self, newType):
+    @type.setter
+    def type(self, newType):
         if common.isNum(newType) and newType in (8, 15):
             if newType == 8:
                 self._type = '8va'
@@ -1500,19 +1968,6 @@ class Ottava(Spanner):
                     f'cannot create Ottava of type: {newType}')
             self._type = newType.lower()
 
-    type = property(_getType, _setType, doc='''
-        Get or set Ottava type. This can be set by as complete string
-        (such as 8va or 15mb) or with a pair specifying size and direction.
-
-        >>> os = spanner.Ottava()
-        >>> os.type = 15, 'down'
-        >>> os.type
-        '15mb'
-        >>> os.type = '8vb'
-        >>> os.type
-        '8vb'
-        ''')
-
     def _reprInternal(self):
         transposing = 'transposing'
         if not self.transposing:
@@ -1536,7 +1991,7 @@ class Ottava(Spanner):
 
     def shiftDirection(self, reverse=False):
         '''
-        Returns up or down depending on the type of shift:
+        Returns up or down depending on the type of shift.
         '''
         # an 8va mark means that the notes must be shifted down with the mark
         if self._type.endswith('a'):
@@ -1553,7 +2008,7 @@ class Ottava(Spanner):
 
     def interval(self, reverse=False):
         '''
-        return an interval.Interval() object representing this ottava
+        Return an interval.Interval() object representing this ottava.
 
         >>> ottava = spanner.Ottava(type='15mb')
         >>> i = ottava.interval()
@@ -1572,8 +2027,10 @@ class Ottava(Spanner):
     def performTransposition(self):
         '''
         On a transposing spanner, switch to non-transposing,
-        set style.hideObjectOnPrint to True, and transpose all notes and chords
-        in the spanner.  Called by :meth:`~music21.stream.Stream.toSoundingPitch` in Stream
+        and transpose all notes and chords in the spanner.
+        The note/chords will all be transposed to their sounding
+        pitch (at least as far as the ottava is concerned;
+        transposing instruments are handled separately).
 
         >>> ottava = spanner.Ottava(type='8va')
         >>> n1 = note.Note('D#4')
@@ -1592,7 +2049,6 @@ class Ottava(Spanner):
         if not self.transposing:
             return
         self.transposing = False
-        self.style.hideObjectOnPrint = True
 
         myInterval = self.interval()
         for n in self.getSpannedElements():
@@ -1604,10 +2060,10 @@ class Ottava(Spanner):
     def undoTransposition(self):
         '''
         Change a non-transposing spanner to a transposing spanner,
-        making sure it is not hidden and transpose back all the notes
-        and chords in the spanner.
-
-        Called by :meth:`~music21.stream.Stream.toWrittenPitch` in Stream
+        and transpose back all the notes and chords in the spanner.
+        The notes/chords will all be transposed to their written
+        pitch (at least as far as the ottava is concerned;
+        transposing instruments are handled separately).
 
         >>> ottava = spanner.Ottava(type='8va')
         >>> n1 = note.Note('D#4')
@@ -1621,12 +2077,10 @@ class Ottava(Spanner):
         True
         >>> n1.nameWithOctave
         'D#3'
-
         '''
         if self.transposing:
             return
         self.transposing = True
-        self.style.hideObjectOnPrint = False
 
         myInterval = self.interval(reverse=True)
         for n in self.getSpannedElements():
@@ -1636,11 +2090,12 @@ class Ottava(Spanner):
                 p.transpose(myInterval, inPlace=True)
 
 
+
 class Line(Spanner):
-    '''A line or bracket represented as a spanner above two Notes.
+    '''
+    A line or bracket represented as a spanner above two Notes.
 
     Brackets can take many line types.
-
 
     >>> b = spanner.Line()
     >>> b.lineType = 'dotted'
@@ -1649,74 +2104,83 @@ class Line(Spanner):
     >>> b = spanner.Line(endHeight=20)
     >>> b.endHeight
     20
-
     '''
     validLineTypes = ('solid', 'dashed', 'dotted', 'wavy')
     validTickTypes = ('up', 'down', 'arrow', 'both', 'none')
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    def __init__(
+        self,
+        *spannedElements,
+        lineType: str = 'solid',
+        tick: str = 'down',
+        startTick: str = 'down',
+        endTick: str = 'down',
+        startHeight: int|float|None = None,
+        endHeight: int|float|None = None,
+        **keywords
+    ):
+        super().__init__(*spannedElements, **keywords)
+        # from music21 import note
+        # self.fillElementTypes = [note.GeneralNote]
 
-        self._endTick = 'down'  # can ne up/down/arrow/both/None
-        self._startTick = 'down'  # can ne up/down/arrow/both/None
+        DEFAULT_TICK = 'down'
+        self._endTick = DEFAULT_TICK  # can be up/down/arrow/both/None
+        self._startTick = DEFAULT_TICK  # can be up/down/arrow/both/None
 
         self._endHeight = None  # for up/down, specified in tenths
         self._startHeight = None  # for up/down, specified in tenths
 
-        self._lineType = 'solid'  # can be solid, dashed, dotted, wavy
-        self.placement = 'above'  # can above or below, after musicxml
+        DEFAULT_LINE_TYPE = 'solid'
+        self._lineType = DEFAULT_LINE_TYPE  # can be solid, dashed, dotted, wavy
 
-        if 'lineType' in keywords:
-            self.lineType = keywords['lineType']  # use property
+        DEFAULT_PLACEMENT = 'above'
+        self.placement = DEFAULT_PLACEMENT  # can above or below, after musicxml
 
-        if 'startTick' in keywords:
-            self.startTick = keywords['startTick']  # use property
-        if 'endTick' in keywords:
-            self.endTick = keywords['endTick']  # use property
-        if 'tick' in keywords:
-            self.tick = keywords['tick']  # use property
+        if lineType != DEFAULT_LINE_TYPE:
+            self.lineType = lineType  # use property
 
-        if 'endHeight' in keywords:
-            self.endHeight = keywords['endHeight']  # use property
-        if 'startHeight' in keywords:
-            self.startHeight = keywords['startHeight']  # use property
+        if startTick != DEFAULT_TICK:
+            self.startTick = startTick  # use property
+        if endTick != DEFAULT_TICK:
+            self.endTick = endTick  # use property
+        if tick != DEFAULT_TICK:
+            self.tick = tick  # use property
 
-    def _getEndTick(self):
+        if endHeight is not None:
+            self.endHeight = endHeight  # use property
+        if startHeight is not None:
+            self.startHeight = startHeight  # use property
+
+    @property
+    def endTick(self):
+        '''
+        Get or set the endTick property.
+        '''
         return self._endTick
 
-    def _setEndTick(self, value):
+    @endTick.setter
+    def endTick(self, value):
         if value.lower() not in self.validTickTypes:
             raise SpannerException(f'not a valid value: {value}')
         self._endTick = value.lower()
 
-    endTick = property(_getEndTick, _setEndTick, doc='''
-        Get or set the endTick property.
-        ''')
-
-    def _getStartTick(self):
+    @property
+    def startTick(self):
+        '''
+        Get or set the startTick property.
+        '''
         return self._startTick
 
-    def _setStartTick(self, value):
+    @startTick.setter
+    def startTick(self, value):
         if value.lower() not in self.validTickTypes:
             raise SpannerException(f'not a valid value: {value}')
         self._startTick = value.lower()
 
-    startTick = property(_getStartTick, _setStartTick, doc='''
-        Get or set the startTick property.
-        ''')
-
-    def _getTick(self):
-        return self._startTick  # just returning start
-
-    def _setTick(self, value):
-        if value.lower() not in self.validTickTypes:
-            raise SpannerException(f'not a valid value: {value}')
-        self._startTick = value.lower()
-        self._endTick = value.lower()
-
-    tick = property(_getTick, _setTick, doc='''
+    @property
+    def tick(self):
+        '''
         Set the start and end tick to the same value
-
 
         >>> b = spanner.Line()
         >>> b.tick = 'arrow'
@@ -1724,19 +2188,19 @@ class Line(Spanner):
         'arrow'
         >>> b.endTick
         'arrow'
-        ''')
+        '''
+        return self._startTick  # just returning start
 
-    def _getLineType(self):
-        return self._lineType
-
-    def _setLineType(self, value):
-        if value is not None and value.lower() not in self.validLineTypes:
+    @tick.setter
+    def tick(self, value):
+        if value.lower() not in self.validTickTypes:
             raise SpannerException(f'not a valid value: {value}')
-        # not sure if we should permit setting as None
-        if value is not None:
-            self._lineType = value.lower()
+        self._startTick = value.lower()
+        self._endTick = value.lower()
 
-    lineType = property(_getLineType, _setLineType, doc='''
+    @property
+    def lineType(self):
+        '''
         Get or set the lineType property. Valid line types are listed in .validLineTypes.
 
         >>> b = spanner.Line()
@@ -1747,41 +2211,52 @@ class Line(Spanner):
 
         >>> b.validLineTypes
         ('solid', 'dashed', 'dotted', 'wavy')
-        ''')
+        '''
+        return self._lineType
 
-    def _getEndHeight(self):
-        return self._endHeight
-
-    def _setEndHeight(self, value):
-        if not (common.isNum(value) and value >= 0):
+    @lineType.setter
+    def lineType(self, value):
+        if value is not None and value.lower() not in self.validLineTypes:
             raise SpannerException(f'not a valid value: {value}')
-        self._endHeight = value
+        # not sure if we should permit setting as None
+        if value is not None:
+            self._lineType = value.lower()
 
-    endHeight = property(_getEndHeight, _setEndHeight, doc='''
+    @property
+    def endHeight(self):
+        '''
         Get or set the endHeight property.
 
         >>> b = spanner.Line()
         >>> b.endHeight = -20
         Traceback (most recent call last):
         music21.spanner.SpannerException: not a valid value: -20
-        ''')
+        '''
+        return self._endHeight
 
-    def _getStartHeight(self):
-        return self._startHeight
-
-    def _setStartHeight(self, value):
+    @endHeight.setter
+    def endHeight(self, value):
         if not (common.isNum(value) and value >= 0):
             raise SpannerException(f'not a valid value: {value}')
-        self._startHeight = value
+        self._endHeight = value
 
-    startHeight = property(_getStartHeight, _setStartHeight, doc='''
+    @property
+    def startHeight(self):
+        '''
         Get or set the startHeight property.
 
         >>> b = spanner.Line()
         >>> b.startHeight = None
         Traceback (most recent call last):
         music21.spanner.SpannerException: not a valid value: None
-        ''')
+        '''
+        return self._startHeight
+
+    @startHeight.setter
+    def startHeight(self, value):
+        if not (common.isNum(value) and value >= 0):
+            raise SpannerException(f'not a valid value: {value}')
+        self._startHeight = value
 
 
 class Glissando(Spanner):
@@ -1790,7 +2265,7 @@ class Glissando(Spanner):
     Different line types can be specified.
 
     Glissandos can have a label and a lineType.  Label is a string or None.
-    lineType defaults to 'wavy'
+    lineType defaults to 'wavy'.
 
     >>> gl = spanner.Glissando()
     >>> gl.lineType
@@ -1805,30 +2280,38 @@ class Glissando(Spanner):
     validLineTypes = ('solid', 'dashed', 'dotted', 'wavy')
     validSlideTypes = ('chromatic', 'continuous', 'diatonic', 'white', 'black')
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
+    def __init__(self,
+                 *spannedElements,
+                 lineType: str = 'wavy',
+                 label: str|None = None,
+                 **keywords):
+        super().__init__(*spannedElements, **keywords)
+        # from music21 import note
+        # self.fillElementTypes = [note.NotRest]
 
-        self._lineType = 'wavy'
+        GLISSANDO_DEFAULT_LINE_TYPE = 'wavy'
+        self._lineType = GLISSANDO_DEFAULT_LINE_TYPE
         self._slideType = 'chromatic'
 
         self.label = None
 
-        if 'lineType' in keywords:
-            self.lineType = keywords['lineType']  # use property
-        if 'label' in keywords:
-            self.label = keywords['label']  # use property
+        if lineType != GLISSANDO_DEFAULT_LINE_TYPE:
+            self.lineType = lineType  # use property
+        if label is not None:
+            self.label = label  # use property
 
-    def _getLineType(self):
+    @property
+    def lineType(self):
+        '''
+        Get or set the lineType property. See Line for valid line types.
+        '''
         return self._lineType
 
-    def _setLineType(self, value):
+    @lineType.setter
+    def lineType(self, value):
         if value.lower() not in self.validLineTypes:
             raise SpannerException(f'not a valid value: {value}')
         self._lineType = value.lower()
-
-    lineType = property(_getLineType, _setLineType, doc='''
-        Get or set the lineType property. See Line for valid line types.
-        ''')
 
     @property
     def slideType(self):
@@ -1864,23 +2347,8 @@ class Test(unittest.TestCase):
         return xmlBytes.decode('utf-8')
 
     def testCopyAndDeepcopy(self):
-        '''
-        Test copying all objects defined in this module
-        '''
-        import sys
-        import types
-        for part in sys.modules[self.__module__].__dict__:
-            match = False
-            for skip in ['_', '__', 'Test', 'Exception']:
-                if part.startswith(skip) or part.endswith(skip):
-                    match = True
-            if match:
-                continue
-            obj = getattr(sys.modules[self.__module__], part)
-            # noinspection PyTypeChecker
-            if callable(obj) and not isinstance(obj, types.FunctionType):
-                i = copy.copy(obj)
-                j = copy.deepcopy(obj)
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def testBasic(self):
 
@@ -1933,39 +2401,113 @@ class Test(unittest.TestCase):
 
         self.assertEqual(sl1.getSpannerSites(), [sp])
 
-    def testSpannerRepr(self):
-        from music21 import spanner
-        su1 = spanner.Slur()
-        self.assertEqual(repr(su1), '<music21.spanner.Slur>')
-
-    def testSpannerBundle(self):
-        from music21 import spanner
+    def testSpannerAnchorRepr(self):
         from music21 import stream
 
-        su1 = spanner.Slur()
+        # SpannerAnchor with no activeSite
+        sa1 = SpannerAnchor()
+        self.assertEqual(repr(sa1), '<music21.spanner.SpannerAnchor unanchored>')
+
+        # SpannerAnchor with activeSite, but no duration
+        m = stream.Measure()
+        m.insert(0.5, sa1)
+        self.assertEqual(repr(sa1), '<music21.spanner.SpannerAnchor at 0.5>')
+
+        # SpannerAnchor with activeSite and duration
+        sa1.quarterLength = 2.5
+        self.assertEqual(repr(sa1), '<music21.spanner.SpannerAnchor at 0.5-3.0>')
+
+    def testSpannerRepr(self):
+        su1 = Slur()
+        self.assertEqual(repr(su1), '<music21.spanner.Slur>')
+
+    def testSpannerFill(self):
+        from music21 import stream
+        from music21 import note
+        theNotes = [note.Note('A'), note.Note('B'), note.Note('C'), note.Note('D')]
+        m = stream.Measure(theNotes)
+
+        # Spanner with no fillElementTypes
+        sp = Spanner(theNotes[0], theNotes[3])
+        sp.fill(m)
+        # should not have done anything
+        noFillElements = [theNotes[0], theNotes[3]]
+        self.assertEqual(len(sp), 2)
+        for i, el in enumerate(sp.getSpannedElements()):
+            self.assertIs(el, noFillElements[i])
+
+        # Ottava with filledStatus == True
+        ott1 = Ottava(noFillElements)
+        ott1.filledStatus = True  # pretend it has already been filled
+        ott1.fill(m)
+        # should not have done anything
+        self.assertEqual(len(sp), 2)
+        for i, el in enumerate(sp.getSpannedElements()):
+            self.assertIs(el, noFillElements[i])
+
+        # same Ottava but with filledStatus == False
+        ott1.filledStatus = False
+        ott1.fill(m)
+        # ott1 should have been filled
+        self.assertIs(ott1.filledStatus, True)
+        self.assertEqual(len(ott1), 4)
+        for i, el in enumerate(ott1.getSpannedElements()):
+            self.assertIs(el, theNotes[i])
+
+        # Ottava with no elements
+        ott2 = Ottava()
+        ott2.fill(m)
+        self.assertEqual(len(ott2), 0)
+
+        # Ottava with only element not in searchStream
+        expectedElements = [note.Note('E')]
+        ott3 = Ottava(expectedElements)
+        ott3.fill(m)
+        self.assertEqual(len(ott3), 1)
+        self.assertIs(ott3.getFirst(), expectedElements[0])
+
+        # Ottava with start element not in searchStream, end element is
+        expectedElements = [note.Note('F'), m.notes[0]]
+        ott4 = Ottava(expectedElements)
+        ott4.fill(m)
+        self.assertEqual(len(ott4), 2)
+        for i, el in enumerate(ott4.getSpannedElements()):
+            self.assertIs(el, expectedElements[i])
+
+        # Ottava with endElement not in searchStream, startElement is
+        expectedElements = [m.notes[0], note.Note('G')]
+        ott5 = Ottava(expectedElements)
+        ott5.fill(m)
+        self.assertEqual(len(ott5), 2)
+        for i, el in enumerate(ott5.getSpannedElements()):
+            self.assertIs(el, expectedElements[i])
+
+    def testSpannerBundle(self):
+        from music21 import stream
+
+        su1 = Slur()
         su1.idLocal = 1
-        su2 = spanner.Slur()
+        su2 = Slur()
         su2.idLocal = 2
-        sb = spanner.SpannerBundle()
+        sb = SpannerBundle()
         sb.append(su1)
         sb.append(su2)
         self.assertEqual(len(sb), 2)
         self.assertEqual(sb[0], su1)
         self.assertEqual(sb[1], su2)
 
-        su3 = spanner.Slur()
-        su4 = spanner.Slur()
+        su3 = Slur()
+        su4 = Slur()
 
         s = stream.Stream()
         s.append(su3)
         s.append(su4)
-        sb2 = spanner.SpannerBundle(list(s))
+        sb2 = SpannerBundle(list(s))
         self.assertEqual(len(sb2), 2)
         self.assertEqual(sb2[0], su3)
         self.assertEqual(sb2[1], su4)
 
     def testDeepcopySpanner(self):
-        from music21 import spanner
         from music21 import note
 
         # how slurs might be defined
@@ -1987,7 +2529,7 @@ class Test(unittest.TestCase):
         self.assertEqual(n1.getSpannerSites(), [su1, su2])
         self.assertEqual(n3.getSpannerSites(), [su1, su2])
 
-        sb1 = spanner.SpannerBundle([su1, su2])
+        sb1 = SpannerBundle([su1, su2])
         sb2 = copy.deepcopy(sb1)
         self.assertEqual(sb1[0].getSpannedElements(), [n1, n3])
         self.assertEqual(sb2[0].getSpannedElements(), [n1, n3])
@@ -1996,7 +2538,6 @@ class Test(unittest.TestCase):
 
     def testReplaceSpannedElement(self):
         from music21 import note
-        from music21 import spanner
 
         n1 = note.Note()
         n2 = note.Note()
@@ -2004,7 +2545,7 @@ class Test(unittest.TestCase):
         n4 = note.Note()
         n5 = note.Note()
 
-        su1 = spanner.Slur()
+        su1 = Slur()
         su1.addSpannedElements([n1, n3])
 
         self.assertEqual(su1.getSpannedElements(), [n1, n3])
@@ -2022,10 +2563,10 @@ class Test(unittest.TestCase):
         self.assertEqual(n2.getSpannerSites(), [])
         self.assertEqual(n1.getSpannerSites(), [su1])
 
-        su2 = spanner.Slur()
+        su2 = Slur()
         su2.addSpannedElements([n3, n4])
 
-        su3 = spanner.Slur()
+        su3 = Slur()
         su3.addSpannedElements([n4, n5])
 
         # n1a = note.Note()
@@ -2034,7 +2575,7 @@ class Test(unittest.TestCase):
         n4a = note.Note()
         # n5a = note.Note()
 
-        sb1 = spanner.SpannerBundle([su1, su2, su3])
+        sb1 = SpannerBundle([su1, su2, su3])
         self.assertEqual(len(sb1), 3)
         self.assertEqual(list(sb1), [su1, su2, su3])
 
@@ -2055,18 +2596,16 @@ class Test(unittest.TestCase):
         self.assertEqual(sb1[2].getSpannedElements(), [n4a, n5])
 
     def testRepeatBracketA(self):
-        from music21 import spanner
         from music21 import stream
 
         m1 = stream.Measure()
-        rb1 = spanner.RepeatBracket(m1)
+        rb1 = RepeatBracket(m1)
         # if added again; it is not really added, it simply is ignored
         rb1.addSpannedElements(m1)
         self.assertEqual(len(rb1), 1)
 
     def testRepeatBracketB(self):
         from music21 import note
-        from music21 import spanner
         from music21 import stream
         from music21 import bar
 
@@ -2082,19 +2621,19 @@ class Test(unittest.TestCase):
         m3.repeatAppend(note.Note('g#4'), 4)
         m3.rightBarline = bar.Repeat(direction='end')
         p.append(m3)
-        p.append(spanner.RepeatBracket(m3, number=1))
+        p.append(RepeatBracket(m3, number=1))
 
         m4 = stream.Measure()
         m4.repeatAppend(note.Note('a4'), 4)
         m4.rightBarline = bar.Repeat(direction='end')
         p.append(m4)
-        p.append(spanner.RepeatBracket(m4, number=2))
+        p.append(RepeatBracket(m4, number=2))
 
         m5 = stream.Measure()
         m5.repeatAppend(note.Note('b4'), 4)
         m5.rightBarline = bar.Repeat(direction='end')
         p.append(m5)
-        p.append(spanner.RepeatBracket(m5, number=3))
+        p.append(RepeatBracket(m5, number=3))
 
         m6 = stream.Measure()
         m6.repeatAppend(note.Note('c#5'), 4)
@@ -2106,7 +2645,6 @@ class Test(unittest.TestCase):
     # noinspection DuplicatedCode
     def testRepeatBracketC(self):
         from music21 import note
-        from music21 import spanner
         from music21 import stream
         from music21 import bar
 
@@ -2123,7 +2661,7 @@ class Test(unittest.TestCase):
         m3.repeatAppend(note.Note('g#4'), 4)
         m3.rightBarline = bar.Repeat(direction='end')
         p.append(m3)
-        rb1 = spanner.RepeatBracket(number=1)
+        rb1 = RepeatBracket(number=1)
         rb1.addSpannedElements(m2, m3)
         self.assertEqual(len(rb1), 2)
         p.insert(0, rb1)
@@ -2132,7 +2670,7 @@ class Test(unittest.TestCase):
         m4.repeatAppend(note.Note('a4'), 4)
         m4.rightBarline = bar.Repeat(direction='end')
         p.append(m4)
-        p.append(spanner.RepeatBracket(m4, number=2))
+        p.append(RepeatBracket(m4, number=2))
 
         m5 = stream.Measure()
         m5.repeatAppend(note.Note('b4'), 4)
@@ -2151,7 +2689,6 @@ class Test(unittest.TestCase):
     # noinspection DuplicatedCode
     def testRepeatBracketD(self):
         from music21 import note
-        from music21 import spanner
         from music21 import stream
         from music21 import bar
 
@@ -2168,7 +2705,7 @@ class Test(unittest.TestCase):
         m3.repeatAppend(note.Note('g#4'), 4)
         m3.rightBarline = bar.Repeat(direction='end')
         p.append(m3)
-        rb1 = spanner.RepeatBracket(number=1)
+        rb1 = RepeatBracket(number=1)
         rb1.addSpannedElements(m2, m3)
         self.assertEqual(len(rb1), 2)
         p.insert(0, rb1)
@@ -2182,7 +2719,7 @@ class Test(unittest.TestCase):
         m5.rightBarline = bar.Repeat(direction='end')
         p.append(m5)
 
-        rb2 = spanner.RepeatBracket(number=2)
+        rb2 = RepeatBracket(number=2)
         rb2.addSpannedElements(m4, m5)
         self.assertEqual(len(rb2), 2)
         p.insert(0, rb2)
@@ -2200,7 +2737,7 @@ class Test(unittest.TestCase):
         m8.rightBarline = bar.Repeat(direction='end')
         p.append(m8)
 
-        rb3 = spanner.RepeatBracket(number=3)
+        rb3 = RepeatBracket(number=3)
         rb3.addSpannedElements(m6, m8)
         self.assertEqual(len(rb3), 2)
         p.insert(0, rb3)
@@ -2222,7 +2759,7 @@ class Test(unittest.TestCase):
         m12.rightBarline = bar.Repeat(direction='end')
         p.append(m12)
 
-        rb4 = spanner.RepeatBracket(number=4)
+        rb4 = RepeatBracket(number=4)
         rb4.addSpannedElements(m9, m10, m11, m12)
         self.assertEqual(len(rb4), 4)
         p.insert(0, rb4)
@@ -2251,7 +2788,6 @@ class Test(unittest.TestCase):
 
     def testRepeatBracketE(self):
         from music21 import note
-        from music21 import spanner
         from music21 import stream
         from music21 import bar
 
@@ -2267,19 +2803,19 @@ class Test(unittest.TestCase):
         m3.repeatAppend(note.Note('g#4'), 1)
         m3.rightBarline = bar.Repeat(direction='end')
         p.append(m3)
-        p.append(spanner.RepeatBracket(m3, number=1))
+        p.append(RepeatBracket(m3, number=1))
 
         m4 = stream.Measure(number=4)
         m4.repeatAppend(note.Note('a4'), 1)
         m4.rightBarline = bar.Repeat(direction='end')
         p.append(m4)
-        p.append(spanner.RepeatBracket(m4, number=2))
+        p.append(RepeatBracket(m4, number=2))
 
         m5 = stream.Measure(number=5)
         m5.repeatAppend(note.Note('b4'), 1)
         m5.rightBarline = bar.Repeat(direction='end')
         p.append(m5)
-        p.append(spanner.RepeatBracket(m5, number=3))
+        p.append(RepeatBracket(m5, number=3))
 
         m6 = stream.Measure(number=6)
         m6.repeatAppend(note.Note('c#5'), 1)
@@ -2313,13 +2849,13 @@ class Test(unittest.TestCase):
         self.assertTrue(sp3.hasSpannedElement(m5))
 
     def testOttavaShiftA(self):
-        '''Test basic octave shift creation and output, as well as passing
+        '''
+        Test basic octave shift creation and output, as well as passing
         objects through make measure calls.
         '''
         from music21 import stream
         from music21 import note
         from music21 import chord
-        from music21.spanner import Ottava   # need to do it this way for classSet
         s = stream.Stream()
         s.repeatAppend(chord.Chord(['c-3', 'g4']), 12)
         # s.repeatAppend(note.Note(), 12)
@@ -2366,14 +2902,14 @@ class Test(unittest.TestCase):
         self.assertEqual(raw.count('type="up"'), 1)
 
     def testOttavaShiftB(self):
-        '''Test a single note octave
+        '''
+        Test a single note octave
         '''
         from music21 import stream
         from music21 import note
-        from music21 import spanner
         s = stream.Stream()
         n = note.Note('c4')
-        sp = spanner.Ottava(n)
+        sp = Ottava(n)
         s.append(n)
         s.append(sp)
         # s.show()
@@ -2422,16 +2958,15 @@ class Test(unittest.TestCase):
     def testLineA(self):
         from music21 import stream
         from music21 import note
-        from music21 import spanner
 
         s = stream.Stream()
         s.repeatAppend(note.Note(), 12)
         n1 = s.notes[0]
         n2 = s.notes[len(s.notes) // 2]
         n3 = s.notes[-1]
-        sp1 = spanner.Line(n1, n2, startTick='up', lineType='dotted')
-        sp2 = spanner.Line(n2, n3, startTick='down', lineType='dashed',
-                                    endHeight=40)
+        sp1 = Line(n1, n2, startTick='up', lineType='dotted')
+        sp2 = Line(n2, n3, startTick='down', lineType='dashed',
+                   endHeight=40)
         s.append(sp1)
         s.append(sp2)
         # s.show('t')
@@ -2442,7 +2977,6 @@ class Test(unittest.TestCase):
     def testLineB(self):
         from music21 import stream
         from music21 import note
-        from music21 import spanner
 
         s = stream.Stream()
         s.repeatAppend(note.Note(), 12)
@@ -2452,8 +2986,8 @@ class Test(unittest.TestCase):
         n3 = s.notes[0]
         n4 = s.notes[2]
 
-        sp1 = spanner.Line(n1, n2, startTick='up', endTick='down', lineType='solid')
-        sp2 = spanner.Line(n3, n4, startTick='arrow', endTick='none', lineType='solid')
+        sp1 = Line(n1, n2, startTick='up', endTick='down', lineType='solid')
+        sp2 = Line(n3, n4, startTick='arrow', endTick='none', lineType='solid')
 
         s.append(sp1)
         s.append(sp2)
@@ -2469,7 +3003,6 @@ class Test(unittest.TestCase):
     def testGlissandoA(self):
         from music21 import stream
         from music21 import note
-        from music21 import spanner
 
         s = stream.Stream()
         s.repeatAppend(note.Note(), 3)
@@ -2480,8 +3013,8 @@ class Test(unittest.TestCase):
         n1 = s.notes[0]
         n2 = s.notes[len(s.notes) // 2]
         n3 = s.notes[-1]
-        sp1 = spanner.Glissando(n1, n2)
-        sp2 = spanner.Glissando(n2, n3)
+        sp1 = Glissando(n1, n2)
+        sp2 = Glissando(n2, n3)
         sp2.lineType = 'dashed'
         s.append(sp1)
         s.append(sp2)
@@ -2495,7 +3028,6 @@ class Test(unittest.TestCase):
     def testGlissandoB(self):
         from music21 import stream
         from music21 import note
-        from music21 import spanner
 
         s = stream.Stream()
         s.repeatAppend(note.Note(), 12)
@@ -2505,7 +3037,7 @@ class Test(unittest.TestCase):
         # note: this does not support glissandi between non-adjacent notes
         n1 = s.notes[0]
         n2 = s.notes[1]
-        sp1 = spanner.Glissando(n1, n2)
+        sp1 = Glissando(n1, n2)
         sp1.lineType = 'solid'
         sp1.label = 'gliss.'
         s.append(sp1)
@@ -2536,7 +3068,6 @@ class Test(unittest.TestCase):
 
     def testOneElementSpanners(self):
         from music21 import note
-        from music21.spanner import Spanner
 
         n1 = note.Note()
         sp = Spanner()
@@ -2549,7 +3080,6 @@ class Test(unittest.TestCase):
     def testRemoveSpanners(self):
         from music21 import stream
         from music21 import note
-        from music21.spanner import Spanner, Slur
 
         p = stream.Part()
         m1 = stream.Measure()
@@ -2573,7 +3103,6 @@ class Test(unittest.TestCase):
         from music21 import stream
         from music21 import note
         from music21 import converter
-        from music21.spanner import Slur
 
         p = stream.Part()
         m1 = stream.Measure()
@@ -2593,7 +3122,6 @@ class Test(unittest.TestCase):
     def testDeepcopyJustSpannerAndNotes(self):
         from music21 import note
         from music21 import clef
-        from music21.spanner import Spanner
 
         n1 = note.Note('g')
         n2 = note.Note('f#')
@@ -2612,7 +3140,6 @@ class Test(unittest.TestCase):
         from music21 import note
         from music21 import clef
         from music21 import stream
-        from music21.spanner import Spanner
 
         n1 = note.Note('g')
         n2 = note.Note('f#')
@@ -2635,7 +3162,6 @@ class Test(unittest.TestCase):
         from music21 import note
         from music21 import clef
         from music21 import stream
-        from music21.spanner import Spanner
 
         n1 = note.Note('g')
         n2 = note.Note('f#')
@@ -2659,10 +3185,9 @@ class Test(unittest.TestCase):
     def testDeepcopyNotesAndSpannerInStream(self):
         from music21 import note
         from music21 import stream
-        from music21.spanner import Spanner
 
-        n1 = note.Note('g')
-        n2 = note.Note('f#')
+        n1 = note.Note('G4')
+        n2 = note.Note('F#4')
 
         sp1 = Spanner(n1, n2)
         st1 = stream.Stream()
@@ -2670,7 +3195,6 @@ class Test(unittest.TestCase):
         st1.insert(0.0, n1)
         st1.insert(1.0, n2)
         st2 = copy.deepcopy(st1)
-
         n3 = st2.notes[0]
         self.assertEqual(len(n3.getSpannerSites()), 1)
         sp2 = n3.getSpannerSites()[0]
@@ -2685,7 +3209,6 @@ class Test(unittest.TestCase):
     def testDeepcopyStreamWithSpanners(self):
         from music21 import note
         from music21 import stream
-        from music21.spanner import Slur
 
         n1 = note.Note()
         su1 = Slur((n1,))
@@ -2709,7 +3232,6 @@ class Test(unittest.TestCase):
 
     def testGetSpannedElementIds(self):
         from music21 import note
-        from music21.spanner import Spanner
 
         n1 = note.Note('g')
         n2 = note.Note('f#')
@@ -2725,14 +3247,35 @@ class Test(unittest.TestCase):
         slList = sl.getSpannedElementIds()
         self.assertEqual(idList, slList)
 
+    def testHammerOnPullOff(self):
+        from music21 import converter
+        from music21.musicxml import testPrimitive
+
+        s = converter.parse(testPrimitive.notations32a)
+
+        num_hammer_on = len(s.flatten().getElementsByClass('HammerOn'))
+        num_pull_off = len(s.flatten().getElementsByClass('PullOff'))
+        self.assertEqual(num_hammer_on, 1)
+        self.assertEqual(num_pull_off, 1)
+
+        hammer_on = s.flatten().getElementsByClass('HammerOn')[0]
+        hammer_n0 = hammer_on.getSpannedElements()[0]
+        hammer_n1 = hammer_on.getSpannedElements()[1]
+        self.assertEqual(hammer_n0.getSpannerSites()[0], hammer_on)
+        self.assertEqual(hammer_n1.getSpannerSites()[0], hammer_on)
+
+        pull_off = s.flatten().getElementsByClass('PullOff')[0]
+        pull_n0 = pull_off.getSpannedElements()[0]
+        pull_n1 = pull_off.getSpannedElements()[1]
+        self.assertEqual(pull_n0.getSpannerSites()[0], pull_off)
+        self.assertEqual(pull_n1.getSpannerSites()[0], pull_off)
+
 
 # ------------------------------------------------------------------------------
 # define presented order in documentation
-_DOC_ORDER: t.List[type] = [Spanner]
+_DOC_ORDER: list[type] = [Spanner]
 
 
 if __name__ == '__main__':
     import music21
     music21.mainTest(Test)
-
-

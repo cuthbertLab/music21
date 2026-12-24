@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         windowed.py
 # Purpose:      Framework for modular, windowed analysis
@@ -6,7 +5,7 @@
 # Authors:      Jared Sadoian
 # Authors:      Christopher Ariza
 #
-# Copyright:    Copyright © 2010 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -19,20 +18,21 @@ Modular analysis procedures inherit from :class:`music21.analysis.discrete.Discr
 The :class:`music21.analysis.discrete.KrumhanslSchmuckler` (for algorithmic key detection)
 and :class:`music21.analysis.discrete.Ambitus` (for pitch range analysis) classes provide examples.
 '''
+from __future__ import annotations
+
+import copy
 import unittest
 import warnings
-import typing as t
 
 from music21 import exceptions21
 
 from music21 import common
+from music21 import environment
 from music21 import meter
 from music21 import stream
 
 from music21.analysis.discrete import DiscreteAnalysisException
 
-
-from music21 import environment
 environLocal = environment.Environment('analysis.windowed')
 
 
@@ -95,7 +95,6 @@ class WindowedAnalysis:
 
         >>> wa1 = analysis.windowed.WindowedAnalysis(s, p)
         >>> wa2 = analysis.windowed.WindowedAnalysis(s.flatten(), p)
-
         '''
         # create a stream that contains just a 1/4 time signature; this is
         # the minimum window size (and partitioning will be done by measure)
@@ -128,7 +127,6 @@ class WindowedAnalysis:
         minus the window size plus one. If we have 20 1/4 windows, then the results lists
         will be of length 20 for window size 1, 19 for window size 2, 18 for window size 3, etc.
 
-
         >>> s = corpus.parse('bach/bwv66.6')
         >>> p = analysis.discrete.Ambitus()
         >>> wa = analysis.windowed.WindowedAnalysis(s.flatten(), p)
@@ -153,7 +151,6 @@ class WindowedAnalysis:
         >>> a, b = wa.analyze(1, windowType='adjacentAverage')
         >>> len(a), len(b)
         (36, 36)
-
         '''
         maxWindowCount = len(self._windowedStream)
         # assuming that this is sorted
@@ -165,7 +162,8 @@ class WindowedAnalysis:
             windowCount = int(windowCountFloat)
             if windowCountFloat != windowCount:
                 warnings.warn(
-                    'maxWindowCount is not divisible by windowSize, possibly undefined behavior'
+                    'maxWindowCount is not divisible by windowSize, possibly undefined behavior',
+                    stacklevel=2
                 )
         elif windowType == 'adjacentAverage':
             windowCount = maxWindowCount
@@ -187,16 +185,14 @@ class WindowedAnalysis:
                 try:
                     data[i], color[i] = self.processor.process(current)
                 except DiscreteAnalysisException:
-                    # current might have no notes...all rests?
+                    # current might have no notes: all rests?
                     data[i], color[i] = (None, None, 0), '#ffffff'
 
         elif windowType == 'noOverlap':
             start = 0
             end = start + windowSize
-            i = 0
-            while True:
-                if end >= len(self._windowedStream):
-                    end = len(self._windowedStream)
+            for i in range(windowCount):
+                end = min(end, len(self._windowedStream))
 
                 current = stream.Stream()
                 for j in range(start, end):
@@ -205,14 +201,11 @@ class WindowedAnalysis:
                 try:
                     data[i], color[i] = self.processor.process(current)
                 except DiscreteAnalysisException:
-                    # current might have no notes...all rests?
+                    # current might have no notes: all rests?
                     data[i], color[i] = (None, None, 0), '#ffffff'
 
                 start = end
                 end = start + windowSize
-                i += 1
-                if i >= windowCount:
-                    break
 
         elif windowType == 'adjacentAverage':
             # first get overlapping windows
@@ -230,23 +223,29 @@ class WindowedAnalysis:
             for i in range(maxWindowCount):
                 # get all participants, combine into a single
                 current = stream.Stream()
+                appendedIds = set()
                 for dataStream, participants in overlapped:
-                    if i in participants:
-                        for m in dataStream:
+                    if i not in participants:
+                        continue
+                    for m in dataStream:
+                        if id(m) in appendedIds:
+                            current.append(copy.deepcopy(m))
+                        else:
+                            appendedIds.add(id(m))
                             current.append(m)
                 try:
                     data[i], color[i] = self.processor.process(current)
                 except DiscreteAnalysisException:
-                    # current might have no notes...all rests?
+                    # current might have no notes: all rests?
                     data[i], color[i] = (None, None, 0), '#ffffff'
 
         return data, color
 
 
     def process(self,
-                minWindow: t.Union[int, None] = 1,
-                maxWindow: t.Union[int, None] = 1,
-                windowStepSize: t.Union[int, str] = 1,
+                minWindow: int|None = 1,
+                maxWindow: int|None = 1,
+                windowStepSize: int|str = 1,
                 windowType='overlap',
                 includeTotalWindow=True):
         # noinspection PyShadowingNames
@@ -263,7 +262,6 @@ class WindowedAnalysis:
         If `minWindow` or `maxWindow` is None, the largest window size available will be set.
 
         If `includeTotalWindow` is True, the largest window size will always be added.
-
 
         >>> s = corpus.parse('bach/bwv324')
         >>> ksAnalyzer = analysis.discrete.KrumhanslSchmuckler()
@@ -349,19 +347,20 @@ class WindowedAnalysis:
 
 
 # -----------------------------------------------------------------------------
-class TestExternal(unittest.TestCase):
-    pass
 
-
-class TestMockProcessor:
+class MockObjectProcessor:
 
     def process(self, subStream):
-        '''Simply count the number of notes found
         '''
-        return len(subStream.flatten().notesAndRests), None
+        Simply count the number of notes found
+        '''
+        return len(subStream.recurse().notesAndRests), None
 
 
 class Test(unittest.TestCase):
+    def testCopyAndDeepcopy(self):
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
 
     def testBasic(self):
         from music21 import corpus
@@ -381,9 +380,10 @@ class Test(unittest.TestCase):
                 unused_x, unused_y, unused_z = wa.process(i, i)
 
     def testWindowing(self):
-        '''Test that windows are doing what they are supposed to do
         '''
-        p = TestMockProcessor()
+        Test that windows are doing what they are supposed to do
+        '''
+        p = MockObjectProcessor()
 
         from music21 import note
         s1 = stream.Stream()
@@ -436,6 +436,26 @@ class Test(unittest.TestCase):
         # window size of 8 gets 1 solutions
         a, unused_b, unused_c = wa2.process(8, 8, 1, includeTotalWindow=False)
         self.assertEqual(len(a[0]), 1)
+
+    def testAdjacentAverage(self):
+        '''
+        Each minimum window gathers every window of the given size holding
+        it, and the windowed stream itself is unchanged.
+        '''
+        from music21 import note
+        s = stream.Stream()
+        for _ in range(5):
+            s.append(note.Note('C'))
+        wa = WindowedAnalysis(s, MockObjectProcessor())
+
+        data, unused_color = wa.analyze(2, windowType='adjacentAverage')
+        self.assertEqual(data, [2, 4, 4, 4, 2])
+        data, unused_color = wa.analyze(3, windowType='adjacentAverage')
+        self.assertEqual(data, [3, 6, 9, 6, 3])
+        data, unused_color = wa.analyze(5, windowType='adjacentAverage')
+        self.assertEqual(data, [5, 5, 5, 5, 5])
+        self.assertEqual(len(wa._windowedStream), 5)
+        self.assertEqual(len(wa._windowedStream.recurse().notes), 5)
 
 
     def testVariableWindowing(self):

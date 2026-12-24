@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         layout.py
 # Purpose:      Layout objects
@@ -6,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010, 2012 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2010, 2012 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -20,7 +19,7 @@ The model for these layout objects is taken directly (perhaps too directly?)
 from MusicXML.  These objects all inherit from a BaseLayout class, primarily
 as an aid to finding all of these objects as a group.  ScoreLayouts give defaults
 for each page, system, and staff.  Thus, they contain PageLayout, SystemLayout, and
-currently one or more StaffLayout objects (but probably just one. MusicXML allows more than
+currently one or more StaffLayout objects (but probably just one. MusicXML allows more than one
 StaffLayout object because multiple staves can be in a Part.  Music21 uses
 the concept of a PartStaff for a Part that is played by the same performer as another.
 e.g., the left hand of the Piano is a PartStaff paired with the right hand).
@@ -44,7 +43,7 @@ properties such as .duration, .beat, will probably not apply.
 When exporting to MusicXML (which is currently the only format in which music21 can and
 does preserve these markings), many MusicXML readers will ignore these tags (or worse,
 add a new page or system when PageLayout and SystemLayout objects are found but also
-add theme wherever they want).  In Finale, this behavior disappears if the MusicXML
+add them wherever they want).  In Finale, this behavior disappears if the MusicXML
 document notes that it <supports> new-page and new-system markings.  Music21 will add
 the appropriate <supports> tags if the containing Stream has `.definesExplicitPageBreaks`
 and `.definesExplicitSystemBreaks` set to True.  When importing a score that has the
@@ -58,8 +57,8 @@ needs to easily iterate around the systems and pages defined through the layout 
 just described, or to get the exact position on a page (or a graphical representation
 of a page) for a particular measure or system.  (Individual notes coming soon).  Normal
 Score streams can be changed into LayoutStreams by calling `divideByPages(s)` on them.
-A Score that was organized: Score->Parts->Measures would then become:
-LayoutScore->Pages->Systems->Parts->Measures.
+A Score that was organized: Score->Part->Measure would then become:
+LayoutScore->Page->System->Staff->Measure.
 
 The new LayoutScore has methods that enable querying what page or system a measure is in, and
 specifically where on a page a measure is (or the dimensions
@@ -85,6 +84,7 @@ unadjusted measure width and not their actual measure width in the MusicXML.
 
 SmartScore Pro tends to produce very good MusicXML layout data.
 '''
+from __future__ import annotations
 
 # may need to have an object to convert between size units
 import copy
@@ -94,13 +94,13 @@ from collections import namedtuple
 import typing as t
 
 from music21 import base
+from music21.common.enums import GatherSpanners
+from music21 import environment
 from music21 import exceptions21
 from music21 import spanner
 from music21 import stream
-from music21.common.enums import GatherSpanners
 from music21.stream.enums import StaffType
 
-from music21 import environment
 environLocal = environment.Environment('layout')
 
 
@@ -119,9 +119,6 @@ class LayoutBase(base.Music21Object):
     '''
     classSortOrder = -10
 
-    def __init__(self, *args, **keywords):
-        super().__init__()
-
     def _reprInternal(self):
         return ''
 
@@ -129,10 +126,10 @@ class LayoutBase(base.Music21Object):
 
 
 class ScoreLayout(LayoutBase):
-    '''Parameters for configuring a score's layout.
+    '''
+    Parameters for configuring a score's layout.
 
     PageLayout objects may be found on Measure or Part Streams.
-
 
     >>> pl = layout.PageLayout(pageNumber=4, leftMargin=234, rightMargin=124,
     ...                        pageHeight=4000, pageWidth=3000, isNew=True)
@@ -146,62 +143,61 @@ class ScoreLayout(LayoutBase):
     True
 
     This object represents both <print new-page> and <page-layout>
-    elements in musicxml
+    elements in musicxml.  The appearance tag is handled in the `.style`
+    for the stream (it was here in v7 and before, but did nothing).
 
-    TODO -- make sure that the first pageLayout and systemLayout
-    for each page are working together.
+    Note that the appearance and style elements are subject to change during
+    and after the v8 releases.
     '''
+    # TODO -- make sure that the first pageLayout and systemLayout
+    #     for each page are working together.
 
-    def __init__(self, *args, **keywords):
-        super().__init__()
+    def __init__(self,
+                 *,
+                 scalingMillimeters: int|float|None = None,
+                 scalingTenths: int|float|None = None,
+                 musicFont: str|None = None,
+                 wordFont: str|None = None,
+                 pageLayout: PageLayout|None = None,
+                 systemLayout: SystemLayout|None = None,
+                 staffLayoutList: list[StaffLayout]|None = None,
+                 **keywords):
+        super().__init__(**keywords)
 
-        self.scalingMillimeters = None
-        self.scalingTenths = None
-        self.pageLayout = None
-        self.systemLayout = None
-        self.staffLayoutList = []
-        self.appearance = None
-        self.musicFont = None
-        self.wordFont = None
+        self.scalingMillimeters = scalingMillimeters
+        self.scalingTenths = scalingTenths
+        self.pageLayout: PageLayout|None = pageLayout
+        self.systemLayout: SystemLayout|None = systemLayout
+        self.staffLayoutList: list[StaffLayout] = []
+        self.musicFont = musicFont
+        self.wordFont = wordFont
 
-        for key in keywords:
-            if key.lower() == 'scalingmillimeters':
-                self.scalingMillimeters = keywords[key]
-            elif key.lower() == 'scalingtenths':
-                self.scalingTenths = keywords[key]
-            elif key.lower() == 'pagelayout':
-                self.rightMargin = keywords[key]
-            elif key.lower() == 'systemlayout':
-                self.systemLayout = keywords[key]
-            elif key.lower() == 'stafflayout':
-                self.staffLayoutList = keywords[key]
-            elif key.lower() == 'appearance':
-                self.appearance = keywords[key]
-            elif key.lower() == 'musicfont':
-                self.musicFont = keywords[key]
-            elif key.lower() == 'wordfont':
-                self.wordFont = keywords[key]
+        if staffLayoutList is not None:
+            self.staffLayoutList = staffLayoutList
 
-    def tenthsToMillimeters(self, tenths):
+    def tenthsToMillimeters(self, tenths: int|float) -> int|float:
         '''
-        given the scalingMillimeters and scalingTenths,
+        Given the scalingMillimeters and scalingTenths,
         return the value in millimeters of a number of
         musicxml "tenths" where a tenth is a tenth of the distance
-        from one staff line to another
+        from one staff line to another.
 
-        returns 0.0 if either of scalingMillimeters or scalingTenths
+        Returns 0.0 if either of scalingMillimeters or scalingTenths
         is undefined.
 
-
         >>> sl = layout.ScoreLayout(scalingMillimeters=2.0, scalingTenths=10)
-        >>> print(sl.tenthsToMillimeters(10))
+        >>> sl.tenthsToMillimeters(10)
         2.0
-        >>> print(sl.tenthsToMillimeters(17))  # printing to round
+
+        Numbers are rounded to a maximum of 6 digits (but because they are floats,
+        there may be inaccuracies.
+
+        >>> sl.tenthsToMillimeters(17)
         3.4
         '''
         if self.scalingMillimeters is None or self.scalingTenths is None:
             return 0.0
-        millimetersPerTenth = float(self.scalingMillimeters) / self.scalingTenths
+        millimetersPerTenth = self.scalingMillimeters / self.scalingTenths
         return round(millimetersPerTenth * tenths, 6)
 
 
@@ -212,7 +208,6 @@ class PageLayout(LayoutBase):
 
     PageLayout objects may be found on Measure or Part Streams.
 
-
     >>> pl = layout.PageLayout(pageNumber=4, leftMargin=234, rightMargin=124,
     ...                        pageHeight=4000, pageWidth=3000, isNew=True)
     >>> pl.pageNumber
@@ -225,44 +220,35 @@ class PageLayout(LayoutBase):
     True
 
     This object represents both <print new-page> and <page-layout>
-    elements in musicxml
-
-    ## TODO -- make sure that the first pageLayout and systemLayout
-    for each page are working together.
-
+    elements in musicxml.
     '''
+    # TODO -- make sure that the first pageLayout and systemLayout
+    #     for each page are working together.
 
-    def __init__(self, *args, **keywords):
-        super().__init__()
+    def __init__(self,
+                 *,
+                 pageNumber: int|None = None,
+                 leftMargin: int|float|None = None,
+                 rightMargin: int|float|None = None,
+                 topMargin: int|float|None = None,
+                 bottomMargin: int|float|None = None,
+                 pageHeight: int|float|None = None,
+                 pageWidth: int|float|None = None,
+                 isNew: bool|None = None,
+                 **keywords):
+        super().__init__(**keywords)
 
-        self.pageNumber = None
-        self.leftMargin = None
-        self.rightMargin = None
-        self.topMargin = None
-        self.bottomMargin = None
-        self.pageHeight = None
-        self.pageWidth = None
+        self.pageNumber = pageNumber
+        self.leftMargin = leftMargin
+        self.rightMargin = rightMargin
+        self.topMargin = topMargin
+        self.bottomMargin = bottomMargin
+        self.pageHeight = pageHeight
+        self.pageWidth = pageWidth
 
         # store if this is the start of a new page
-        self.isNew = None
+        self.isNew = isNew
 
-        for key in keywords:
-            if key.lower() == 'pagenumber':
-                self.pageNumber = keywords[key]
-            elif key.lower() == 'leftmargin':
-                self.leftMargin = keywords[key]
-            elif key.lower() == 'rightmargin':
-                self.rightMargin = keywords[key]
-            elif key.lower() == 'topmargin':
-                self.topMargin = keywords[key]
-            elif key.lower() == 'bottommargin':
-                self.bottomMargin = keywords[key]
-            elif key.lower() == 'pageheight':
-                self.pageHeight = keywords[key]
-            elif key.lower() == 'pagewidth':
-                self.pageWidth = keywords[key]
-            elif key.lower() == 'isnew':
-                self.isNew = keywords[key]
 
 # ------------------------------------------------------------------------------
 
@@ -277,7 +263,6 @@ class SystemLayout(LayoutBase):
     Importantly, if isNew is True then this object
     indicates that a new system should start here.
 
-
     >>> sl = layout.SystemLayout(leftMargin=234, rightMargin=124, distance=3, isNew=True)
     >>> sl.distance
     3
@@ -288,33 +273,26 @@ class SystemLayout(LayoutBase):
     >>> sl.isNew
     True
     '''
+    def __init__(self,
+                 *,
+                 leftMargin: int|float|None = None,
+                 rightMargin: int|float|None = None,
+                 distance: int|float|None = None,
+                 topDistance: int|float|None = None,
+                 isNew: bool|None = None,
+                 **keywords):
+        super().__init__(**keywords)
 
-    def __init__(self, *args, **keywords):
-        super().__init__()
-
-        self.leftMargin = None
-        self.rightMargin = None
+        self.leftMargin = leftMargin
+        self.rightMargin = rightMargin
         # no top or bottom margins
 
         # this is probably the distance between adjacent systems
-        self.distance = None
-        self.topDistance = None
+        self.distance = distance
+        self.topDistance = topDistance
 
         # store if this is the start of a new system
-        self.isNew = None
-
-        for key in keywords:
-            if key.lower() == 'leftmargin':
-                self.leftMargin = keywords[key]
-            elif key.lower() == 'rightmargin':
-                self.rightMargin = keywords[key]
-
-            elif key.lower() == 'distance':
-                self.distance = keywords[key]
-            elif key.lower() == 'topdistance':
-                self.topDistance = keywords[key]
-            elif key.lower() == 'isnew':
-                self.isNew = keywords[key]
+        self.isNew = isNew
 
 
 class StaffLayout(LayoutBase):
@@ -327,7 +305,6 @@ class StaffLayout(LayoutBase):
 
     The musicxml equivalent <staff-layout> lives in
     the <defaults> and in <print> attributes.
-
 
     >>> sl = layout.StaffLayout(distance=3, staffNumber=1, staffSize=113, staffLines=5)
     >>> sl.distance
@@ -347,13 +324,13 @@ class StaffLayout(LayoutBase):
     5
 
     staffSize is a percentage of the base staff size, so
-    this defines a staff 13% larger than normal.
+    this defines a staff 13% larger than normal.  Note that it is always converted to
+    a floating point number.
 
     >>> sl.staffSize
     113.0
     >>> sl
     <music21.layout.StaffLayout distance 3, staffNumber 1, staffSize 113.0, staffLines 5>
-
 
     StaffLayout can also specify the staffType:
 
@@ -367,7 +344,7 @@ class StaffLayout(LayoutBase):
 
     Note: (TODO: .hidden None is not working; always gives False)
     '''
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'staffType': '''
             What kind of staff is this as a stream.enums.StaffType.
 
@@ -379,37 +356,28 @@ class StaffLayout(LayoutBase):
             <StaffType.CUE: 'cue'>
             ''',
     }
-    def __init__(self, *args, **keywords):
-        super().__init__()
+    def __init__(self,
+                 *,
+                 distance: int|float|None = None,
+                 staffNumber: int|float|None = None,
+                 staffSize: int|float|None = None,
+                 staffLines: int|None = None,
+                 hidden: bool|None = None,
+                 staffType: StaffType = StaffType.REGULAR,
+                 **keywords):
+        super().__init__(**keywords)
 
         # this is the distance between adjacent staves
-        self.distance = None
-        self.staffNumber = None
-        self.staffSize = None
-        self.staffLines = None
-        self.hidden = None  # True = hidden; False = shown; None = inherit
-        self.staffType: StaffType = StaffType.REGULAR
-
-        for key in keywords:
-            keyLower = key.lower()
-            if keyLower == 'distance':
-                self.distance = keywords[key]
-            elif keyLower == 'staffnumber':
-                self.staffNumber = keywords[key]
-            elif keyLower == 'staffsize':
-                if keywords[key] is not None:
-                    self.staffSize = float(keywords[key])
-            elif keyLower == 'stafflines':
-                self.staffLines = keywords[key]
-            elif keyLower == 'hidden':
-                if keywords[key] is not False and keywords[key] is not None:
-                    self.hidden = True
-            elif keyLower == 'staffType':
-                self.staffType = keywords[key]
+        self.distance = distance
+        self.staffNumber = staffNumber
+        self.staffSize: float|None = None if staffSize is None else float(staffSize)
+        self.staffLines = staffLines
+        self.hidden = hidden  # True = hidden; False = shown; None = inherit
+        self.staffType: StaffType = staffType
 
     def _reprInternal(self):
         return (f'distance {self.distance!r}, staffNumber {self.staffNumber!r}, '
-                + f'staffSize {self.staffSize!r}, staffLines {self.staffLines!r}')
+                f'staffSize {self.staffSize!r}, staffLines {self.staffLines!r}')
 
 # ------------------------------------------------------------------------------
 
@@ -454,52 +422,34 @@ class StaffGroup(spanner.Spanner):
 
     .. image:: images/layout_StaffGroup_01.*
         :width: 400
-
     '''
+    def __init__(self,
+                 *spannedElements,
+                 name: str|None = None,
+                 barTogether: t.Literal[True, False, None, 'Mensurstrich'] = True,
+                 abbreviation: str|None = None,
+                 symbol: t.Literal['bracket', 'line', 'brace', 'square']|None = None,
+                 **keywords):
+        super().__init__(*spannedElements, **keywords)
 
-    def __init__(self, *arguments, **keywords):
-        super().__init__(*arguments, **keywords)
-
-        self.name = None  # if this group has a name
-        self.abbreviation = None
-        self._symbol = None  # Choices: bracket, line, brace, square
+        self.name = name or abbreviation  # if this group has a name
+        self.abbreviation = abbreviation
+        self._symbol: t.Literal['bracket', 'line', 'brace', 'square']|None = None
+        self.symbol = symbol
         # determines if barlines are grouped through; this is group barline
         # in musicxml
-        self._barTogether = True
-
-        if 'symbol' in keywords:
-            self.symbol = keywords['symbol']  # user property
-        if 'barTogether' in keywords:
-            self.barTogether = keywords['barTogether']  # user property
-        if 'name' in keywords:
-            self.name = keywords['name']  # user property
-        if 'abbreviation' in keywords:
-            self.name = keywords['abbreviation']  # user property
+        self._barTogether = barTogether
 
     # --------------------------------------------------------------------------
 
-    def _getBarTogether(self):
-        return self._barTogether
-
-    def _setBarTogether(self, value):
-        if value is None:
-            pass  # do nothing for now; could set a default
-        elif value in ['yes', True]:
-            self._barTogether = True
-        elif value in ['no', False]:
-            self._barTogether = False
-        elif hasattr(value, 'lower') and value.lower() == 'mensurstrich':
-            self._barTogether = 'Mensurstrich'
-        else:
-            raise StaffGroupException(f'the bar together value {value} is not acceptable')
-
-    barTogether = property(_getBarTogether, _setBarTogether, doc='''
+    @property
+    def barTogether(self) -> t.Literal[True, False, None, 'Mensurstrich']:
+        '''
         Get or set the barTogether value, with either Boolean values
         or yes or no strings.  Or the string 'Mensurstrich' which
         indicates barring between staves but not in staves.
 
-        Currently Mensurstrich i
-
+        Currently Mensurstrich is not supported by most exporters.
 
         >>> sg = layout.StaffGroup()
         >>> sg.barTogether = 'yes'
@@ -508,34 +458,52 @@ class StaffGroup(spanner.Spanner):
         >>> sg.barTogether = 'Mensurstrich'
         >>> sg.barTogether
         'Mensurstrich'
-        ''')
+        '''
+        return self._barTogether
 
-    def _getSymbol(self):
-        return self._symbol
-
-    def _setSymbol(self, value):
-        if value is None or str(value).lower() == 'none':
-            self._symbol = None
-        elif value.lower() in ['brace', 'line', 'bracket', 'square']:
-            self._symbol = value.lower()
+    @barTogether.setter
+    def barTogether(self, value: t.Literal[True, False, None, 'Mensurstrich', 'yes', 'no']):
+        if value is None:
+            pass  # do nothing for now; could set a default
+        elif value in ['yes', True]:
+            self._barTogether = True
+        elif value in ['no', False]:
+            self._barTogether = False
+        elif isinstance(value, str) and value.lower() == 'mensurstrich':
+            self._barTogether = 'Mensurstrich'
         else:
-            raise StaffGroupException(f'the symbol value {value} is not acceptable')
+            raise StaffGroupException(f'the bar together value {value} is not acceptable')
 
-    symbol = property(_getSymbol, _setSymbol, doc='''
+    @property
+    def symbol(self) -> t.Literal['bracket', 'line', 'brace', 'square']|None:
+        '''
         Get or set the symbol value, with either Boolean values or yes or no strings.
-
 
         >>> sg = layout.StaffGroup()
         >>> sg.symbol = 'Brace'
         >>> sg.symbol
         'brace'
-        ''')
+        '''
+        return self._symbol
+
+    @symbol.setter
+    def symbol(self, value: t.Literal['bracket', 'line', 'brace', 'square']|None):
+        if value is None or str(value).lower() == 'none':
+            self._symbol = None
+        elif value.lower() in ['brace', 'line', 'bracket', 'square']:
+            self._symbol = t.cast(t.Literal['bracket', 'line', 'brace', 'square'], value.lower())
+        else:
+            raise StaffGroupException(f'the symbol value {value} is not acceptable')
 
 
 # ---------------------------------------------------------------
 # Stream subclasses for layout
 
-def divideByPages(scoreIn, printUpdates=False, fastMeasures=False):
+def divideByPages(
+    scoreIn: stream.Score,
+    printUpdates: bool = False,
+    fastMeasures: bool = False
+) -> LayoutScore:
     '''
     Divides a score into a series of smaller scores according to page
     breaks.  Only searches for PageLayout.isNew or SystemLayout.isNew
@@ -549,15 +517,13 @@ def divideByPages(scoreIn, printUpdates=False, fastMeasures=False):
     (because our spanner gathering algorithm is currently O(n^2);
     something TODO: to fix.)
 
-
     >>> lt = corpus.parse('demos/layoutTest.xml')
     >>> len(lt.parts)
     3
     >>> len(lt.parts[0].getElementsByClass(stream.Measure))
     80
 
-
-    Divide the score up into layout.Page objects
+    Divide the score up into layout.Page objects.
 
     >>> layoutScore = layout.divideByPages(lt, fastMeasures=True)
     >>> len(layoutScore.pages)
@@ -568,20 +534,19 @@ def divideByPages(scoreIn, printUpdates=False, fastMeasures=False):
     >>> lastPage.measureEnd
     80
 
-    the layoutScore is a subclass of stream.Opus:
+    The layoutScore is a subclass of stream.Opus:
 
     >>> layoutScore
     <music21.layout.LayoutScore ...>
     >>> 'Opus' in layoutScore.classes
     True
 
-    Pages are subclasses of Opus also, since they contain Scores
+    Pages are subclasses of Opus also, since they contain Scores.
 
     >>> lastPage
     <music21.layout.Page ...>
     >>> 'Opus' in lastPage.classes
     True
-
 
     Each page now has Systems not parts.
 
@@ -601,7 +566,7 @@ def divideByPages(scoreIn, printUpdates=False, fastMeasures=False):
     >>> isinstance(firstSystem, stream.Score)
     True
 
-    Each System has staves (layout.Staff objects) not parts, though Staff is a subclass of Part
+    Each System has staves (layout.Staff objects) not parts, though Staff is a subclass of Part.
 
     >>> secondStaff = firstSystem.staves[1]
     >>> print(len(secondStaff.getElementsByClass(stream.Measure)))
@@ -673,7 +638,7 @@ def divideByPages(scoreIn, printUpdates=False, fastMeasures=False):
         for systemStartM, systemEndM in systemMeasureTuples:
             if systemStartM < pageStartM or systemEndM > pageEndM:
                 continue
-            systemNumber += 1  # global, not on this page...
+            systemNumber += 1  # global, not on this page
             pageSystemNumber += 1
             if fastMeasures is True:
                 measureStacks = scoreIn.measures(systemStartM, systemEndM,
@@ -703,9 +668,10 @@ def divideByPages(scoreIn, printUpdates=False, fastMeasures=False):
                 staffObject.pageNumber = pageNumber
                 staffObject.pageSystemNumber = pageSystemNumber
 
-                staffObject.elements = p
+                # until getters/setters can have different types
+                staffObject.elements = p  # type: ignore
                 thisSystem.replace(p, staffObject)
-                allStaffLayouts: t.List[StaffLayout] = list(p[StaffLayout])
+                allStaffLayouts: list[StaffLayout] = list(p[StaffLayout])
                 if not allStaffLayouts:
                     continue
                 # else:
@@ -739,7 +705,7 @@ def getSystemRegionMeasureNumbers(scoreIn):
 
 def getRegionMeasureNumbers(scoreIn, region='Page'):
     '''
-    get a list where each entry is a 2-tuplet whose first number
+    Get a list where each entry is a 2-tuplet whose first number
     refers to the first measure on a page and whose second number
     is the last measure on the page.
     '''
@@ -784,8 +750,8 @@ class LayoutScore(stream.Opus):
     it is much faster as it uses a cache.
     '''
 
-    def __init__(self, *args, **keywords):
-        super().__init__(*args, **keywords)
+    def __init__(self, givenElements=None, **keywords):
+        super().__init__(givenElements, **keywords)
         self.scoreLayout = None
         self.measureStart = None
         self.measureEnd = None
@@ -813,8 +779,7 @@ class LayoutScore(stream.Opus):
         of (pageId, systemId).  Note that pageId is probably one less than the page number,
         assuming that the first page number is 1, the pageId for the first page will be 0.
 
-        Similarly, the first systemId on each page will be 0
-
+        Similarly, the first systemId on each page will be 0.
 
         >>> lt = corpus.parse('demos/layoutTest.xml')
         >>> l = layout.divideByPages(lt, fastMeasures=True)
@@ -858,11 +823,10 @@ class LayoutScore(stream.Opus):
 
     def getMarginsAndSizeForPageId(self, pageId):
         '''
-        return a namedtuple of (top, left, bottom, right, width, height)
-        margins for a given pageId in tenths
+        Return a namedtuple of (top, left, bottom, right, width, height)
+        margins for a given pageId in tenths.
 
-        Default of (100, 100, 100, 100, 850, 1100) if undefined
-
+        Default of (100, 100, 100, 100, 850, 1100) if undefined.
 
         >>> #_DOCS_SHOW g = corpus.parse('luca/gloria')
         >>> #_DOCS_SHOW m22 = g.parts[0].getElementsByClass(stream.Measure)[22]
@@ -927,16 +891,15 @@ class LayoutScore(stream.Opus):
         dataCache[pageId] = dataTuple
         return dataTuple
 
-    def getPositionForSystem(self, pageId, systemId):
+    def getPositionForSystem(self, pageId: int, systemId: int) -> SystemSize:
         '''
-        first systems on a page use a different positioning.
+        First systems on a page use a different positioning.
 
-        returns a Named tuple of the (top, left, right, and bottom) where each unit is
-        relative to the page margins
+        Returns a Named tuple of the (top, left, right, and bottom) where each unit is
+        relative to the page margins.
 
         N.B. right is NOT the width -- it is different.  It is the offset to the right margin.
-        weird, inconsistent, but most useful...bottom is the hard part to compute...
-
+        Weird, inconsistent, but most useful.  Bottom, however, is the hard part to compute.
 
         >>> lt = corpus.parse('demos/layoutTestMore.xml')
         >>> ls = layout.divideByPages(lt, fastMeasures = True)
@@ -1018,28 +981,28 @@ class LayoutScore(stream.Opus):
 
     def getPositionForStaff(self, pageId, systemId, staffId):
         '''
-        return a tuple of (top, bottom) for a staff, specified by a given pageId,
+        Return a tuple of (top, bottom) for a staff, specified by a given pageId,
         systemId, and staffId in tenths of a staff-space.
 
         This distance is specified with respect to the top of the system.
 
         Staff scaling (<staff-details> in musicxml inside an <attributes> object) is
         taken into account, but not non-five-line staves.  Thus, a normally sized staff
-        is always of height 40 (4 spaces of 10-tenths each)
+        is always of height 40 (4 spaces of 10-tenths each).
 
         >>> lt = corpus.parse('demos/layoutTest.xml')
         >>> ls = layout.divideByPages(lt, fastMeasures=True)
 
         The first staff (staff 0) of each page/system always begins at height 0 and should end at
-        height 40 if it is a 5-line staff (not taken into account) with no staffSize changes
+        height 40 if it is a 5-line staff (not taken into account) with no staffSize changes.
 
         >>> ls.getPositionForStaff(0, 0, 0)
         (0.0, 40.0)
         >>> ls.getPositionForStaff(1, 0, 0)
         (0.0, 40.0)
 
-        The second staff (staff 1) begins at the end of staff 0 (40.0) +
-        the appropriate staffDistance
+        The second staff (staff 1) begins at the end of
+        staff 0 (40.0) plus the appropriate staffDistance
         and adds the height of the staff.  Staff 1 here has a size of 80 which means
         80% of the normal staff size.  40 * 0.8 = 32.0:
 
@@ -1047,7 +1010,7 @@ class LayoutScore(stream.Opus):
         (133.0, 165.0)
 
         The third staff (staff 2) begins after the second staff (staff 1) but is a normal
-        size staff
+        size staff.
 
         >>> ls.getPositionForStaff(0, 0, 2)
         (266.0, 306.0)
@@ -1067,7 +1030,7 @@ class LayoutScore(stream.Opus):
         (356.0, 396.0)
 
         In the third system (system 2), the staff distance reverts to the distance
-        of system 0, but the staffSize is now 120 or 48 tenths (40 * 1.2 = 48)
+        of system 0, but the staffSize is now 120 or 48 tenths (40 * 1.2 = 48).
 
         >>> ls.getPositionForStaff(0, 2, 1)
         (117.0, 165.0)
@@ -1090,7 +1053,6 @@ class LayoutScore(stream.Opus):
         (40.0, 40.0)
         >>> ls.getPositionForStaff(0, 3, 2)
         (133.0, 173.0)
-
 
         Tests for a score with PartStaff objects:
         >>> lt = corpus.parse('demos/layoutTestMore.xml')
@@ -1148,9 +1110,9 @@ class LayoutScore(stream.Opus):
 
     def getStaffDistanceFromPrevious(self, pageId, systemId, staffId):
         '''
-        return the distance of this staff from the previous staff in the same system
+        Return the distance of this staff from the previous staff in the same system.
 
-        for staffId = 0, this is always 0.0
+        For staffId = 0, this is always 0.0.
 
         TODO:tests, now that this is out from previous
         '''
@@ -1178,7 +1140,7 @@ class LayoutScore(stream.Opus):
             positionForStaffCache[cacheKey] = 0.0
             return 0.0
 
-        # nope, not first staff or first visible staff...
+        # nope, not first staff or first visible staff
 
         staffDistanceFromPrevious = 60.0  # sensible default?
 
@@ -1217,7 +1179,7 @@ class LayoutScore(stream.Opus):
         Get the currently active staff-size for a given pageId, systemId, and staffId.
 
         Note that this does not take into account the hidden state of the staff, which,
-        if True, makes the effective size 0.0 -- see getStaffHiddenAttribute
+        if True, makes the effective size 0.0 -- see getStaffHiddenAttribute.
 
         >>> lt = corpus.parse('demos/layoutTest.xml')
         >>> ls = layout.divideByPages(lt, fastMeasures=True)
@@ -1278,9 +1240,8 @@ class LayoutScore(stream.Opus):
 
     def getStaffHiddenAttribute(self, pageId: int, systemId: int, staffId: int) -> bool:
         '''
-        returns the staffLayout.hidden attribute for a staffId, or if it is not
+        Returns the staffLayout.hidden attribute for a staffId, or if it is not
         defined, recursively search through previous staves until one is found.
-
 
         >>> lt = corpus.parse('demos/layoutTestMore.xml')
         >>> ls = layout.divideByPages(lt, fastMeasures = True)
@@ -1325,15 +1286,15 @@ class LayoutScore(stream.Opus):
         self,
         pageId: int,
         systemId: int
-    ) -> t.Tuple[t.Optional[int], int]:
+    ) -> tuple[int|None, int]:
         # noinspection PyShadowingNames
         '''
-        given a pageId and systemId, get the (pageId, systemId) for the previous system.
+        Given a pageId and systemId, get the (pageId, systemId) for the previous system.
 
-        return (None, None) if it's the first system on the first page
+        Return (None, None) if it's the first system on the first page.
 
         This test score has five systems on the first page,
-        three on the second, and two on the third
+        three on the second, and two on the third.
 
         >>> lt = corpus.parse('demos/layoutTestMore.xml')
         >>> ls = layout.divideByPages(lt, fastMeasures = True)
@@ -1363,14 +1324,13 @@ class LayoutScore(stream.Opus):
         If returnFormat is "float", returns each as a number from 0 to 1 where 0 is the
         top or left of the page, and 1 is the bottom or right of the page.
 
-
         >>> lt = corpus.parse('demos/layoutTest.xml')
         >>> ls = layout.divideByPages(lt, fastMeasures = True)
 
         The first measure of staff one begins at 336 tenths from the top (125 for the
         margin top and 211 for the top-staff-distance).  It begins 170.0 from the
         left (100 for the page-margin-left, 70 for staff-margin-left).  It ends
-        40.0 below that (staffHeight) and 247.0 to the right (measure width)
+        40.0 below that (staffHeight) and 247.0 to the right (measure width).
 
         >>> ls.getPositionForStaffMeasure(0, 1)
         ((336.0, 170.0), (376.0, 417.0), 0)
@@ -1382,13 +1342,11 @@ class LayoutScore(stream.Opus):
         >>> ls.getPositionForStaffMeasure(2, 1)
         ((602.0, 170.0), (642.0, 417.0), 0)
 
-
         If float is requested for returning, then the numbers are the fraction of
         the distance across the page.
 
         >>> ls.getPositionForStaffMeasure(0, 1, returnFormat='float')
         ((0.152..., 0.0996...), (0.170..., 0.244...), 0)
-
 
         Moving over the page boundary:
 
@@ -1449,11 +1407,10 @@ class LayoutScore(stream.Opus):
         Given a measure number, find the start and end X positions (with respect to
         the system margins) for the measure.
 
-        if pageId and systemId are given, then it will speed up the search. But not necessary
+        If pageId and systemId are given, then it will speed up the search. But not necessary.
 
-        no staffId is needed since (at least for now) all measures begin and end at the same
-        X position
-
+        No staffId is needed since (at least for now) all measures begin and end at the same
+        X position.
 
         >>> l = corpus.parse('demos/layoutTest.xml')
         >>> ls = layout.divideByPages(l, fastMeasures = True)
@@ -1464,7 +1421,7 @@ class LayoutScore(stream.Opus):
         >>> ls.measurePositionWithinSystem(3, 0, 0)
         (544.0, 841.0)
 
-        Measure positions reset at the start of a new system
+        Measure positions reset at the start of a new system.
 
         >>> ls.measurePositionWithinSystem(6)
         (0.0, 331.0)
@@ -1507,9 +1464,8 @@ class LayoutScore(stream.Opus):
 
     def getAllMeasurePositionsInDocument(self, returnFormat='tenths', printUpdates=False):
         '''
-        returns a list of dictionaries, where each dictionary gives the measure number
+        Returns a list of dictionaries, where each dictionary gives the measure number
         and other information, etc. in the document.
-
 
         # >>> g = corpus.parse('luca/gloria')
         # >>> gl = layout.divideByPages(g)
@@ -1544,8 +1500,8 @@ class Page(stream.Opus):
     belongs on a single notated page.
     '''
 
-    def __init__(self, *args, **keywords):
-        super().__init__(*args, **keywords)
+    def __init__(self, givenElements=None, **keywords):
+        super().__init__(givenElements, **keywords)
         self.pageNumber = 1
         self.measureStart = None
         self.measureEnd = None
@@ -1583,8 +1539,8 @@ class System(stream.Score):
     Attribute systemNumbering says at what point the numbering of
     systems resets.  It can be either "Score" (default), "Opus", or "Page".
     '''
-    def __init__(self, *args, **keywords):
-        super().__init__(*args, **keywords)
+    def __init__(self, givenElements=None, **keywords):
+        super().__init__(givenElements, **keywords)
         self.systemNumber = 0
 
         self.pageNumber = 0
@@ -1609,8 +1565,8 @@ class Staff(stream.Part):
     belongs on a single Staff.
     '''
 
-    def __init__(self, *args, **keywords):
-        super().__init__(*args, **keywords)
+    def __init__(self, givenElements=None, **keywords):
+        super().__init__(givenElements, **keywords)
         self.staffNumber = 1  # number in this system NOT GLOBAL
 
         self.scoreStaffNumber = 0
@@ -1623,10 +1579,12 @@ class Staff(stream.Part):
         self.staffLayout = None
 
     def _reprInternal(self):
-        return '{0}: p.{1}, sys.{2}, st.{3}'.format(self.scoreStaffNumber,
-                                                    self.pageNumber,
-                                                    self.pageSystemNumber,
-                                                    self.staffNumber)
+        return (
+            f'{self.scoreStaffNumber}: '
+            f'p.{self.pageNumber}, '
+            f'sys.{self.pageSystemNumber}, '
+            f'st.{self.staffNumber}'
+        )
 
 
 _DOC_ORDER = [ScoreLayout, PageLayout, SystemLayout, StaffLayout, LayoutBase,
@@ -1699,12 +1657,11 @@ class Test(unittest.TestCase):
 
     def testGetStaffLayoutFromStaff(self):
         '''
-        we have had problems with attributes disappearing.
+        We have had problems with attributes disappearing.
         '''
         from music21 import corpus
-        from music21 import layout
         lt = corpus.parse('demos/layoutTest.xml')
-        ls = layout.divideByPages(lt, fastMeasures=True)
+        ls = divideByPages(lt, fastMeasures=True)
 
         hiddenStaff = ls.pages[0].systems[3].staves[1]
         self.assertTrue(repr(hiddenStaff).endswith('Staff 11: p.1, sys.4, st.2>'),
@@ -1716,5 +1673,3 @@ class Test(unittest.TestCase):
 if __name__ == '__main__':
     import music21
     music21.mainTest(Test)  # , runTest='getStaffLayoutFromStaff')
-
-

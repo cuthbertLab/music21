@@ -1,13 +1,11 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         tree/toStream.py
 # Purpose:      Tools for recreating streams from trees
 #
-# Authors:      Josiah Wolf Oberholtzer
+# Authors:      Joséphine Wolf Oberholtzer
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2013-15 Michael Scott Asato Cuthbert and the music21
-#               Project
+# Copyright:    Copyright © 2013-2015 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -17,16 +15,12 @@ None of these things work acceptably yet.  This is super beta.
 '''
 from __future__ import annotations
 
-from music21 import common
 from music21.exceptions21 import TreeException
 from music21.tree import timespanTree
 
 
-@common.deprecated('v7', 'v8', 'use chordify() instead')
 def chordified(timespans, templateStream=None):  # pragma: no cover
     r'''
-    DEPRECATED -- DO NOT USE.  Use stream.chordify() instead.
-
     Creates a score from the PitchedTimespan objects stored in this
     offset-tree.
 
@@ -96,7 +90,8 @@ def chordified(timespans, templateStream=None):  # pragma: no cover
             if quarterLength < 0:
                 raise TreeException(
                     'Something is wrong with the verticality '
-                    + f'{vert!r} its endTime {endTime:f} is less than its offset {offset:f}')
+                    f'{vert!r} its endTime {endTime:f} is less than its offset {offset:f}'
+                )
             element = vert.makeElement(quarterLength)
             measureList[measureIndex].append(element)
         return outputStream
@@ -109,7 +104,8 @@ def chordified(timespans, templateStream=None):  # pragma: no cover
             if quarterLength < 0:
                 raise TreeException(
                     'Something is wrong with the verticality '
-                    + f'{vert!r}, its endTime {endTime:f} is less than its offset {offset:f}')
+                    f'{vert!r}, its endTime {endTime:f} is less than its offset {offset:f}'
+                )
             element = vert.makeElement(quarterLength)
             elements.append(element)
 
@@ -117,23 +113,6 @@ def chordified(timespans, templateStream=None):  # pragma: no cover
         for element in elements:
             outputStream.append(element)
         return outputStream
-
-@common.deprecated('v7', 'v8', 'use chordify() instead')
-def partwise(tsTree: 'music21.tree.timespanTree.TimespanTree',
-             templateStream: 'music21.stream.Score'):  # pragma: no cover
-    '''
-    DEPRECATED in v7 -- use chordify()
-    '''
-    from music21 import stream
-    treeMapping = tsTree.toPartwiseTimespanTrees()
-    outputScore = stream.Score()
-    for part in templateStream.parts:
-        partwiseTimespans = treeMapping.get(part, None)
-        if partwiseTimespans is None:
-            continue
-        outputPart = chordified(partwiseTimespans, part)
-        outputScore.append(outputPart)
-    return outputScore
 
 
 _DOC_ORDER = ()

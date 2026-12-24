@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         enharmonics.py
 # Purpose:      Tools for returning best enharmonics
@@ -6,25 +5,21 @@
 # Authors:      Mark Gotham
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2017 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2017 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
+from __future__ import annotations
 
 import itertools
 from math import inf
 import unittest
 
-
-from music21 import exceptions21
+from music21 import environment
 from music21 import pitch
 from music21 import musedata
 
-from music21 import environment
 environLocal = environment.Environment('analysis.enharmonics')
 
-
-class EnharmonicsException(exceptions21.Music21Exception):
-    pass
 
 class EnharmonicScoreRules:
     def __init__(self):
@@ -104,7 +99,7 @@ class EnharmonicSimplifier:
         Returns a score according to the number of sharps and flats in a possible spelling.
         The score is the sum of the flats and sharps + 1, multiplied by the alterationPenalty.
         '''
-        if self.ruleObject.alterationPenalty is False:
+        if not self.ruleObject.alterationPenalty:
             return 1
 
         joinedPossibility = ''.join([p.name for p in possibility])
@@ -119,7 +114,7 @@ class EnharmonicSimplifier:
         the score is given by the number of the lesser used accidental (sharps or flats)
         multiplied by the mixSharpsFlatsPenalty.
         '''
-        if self.ruleObject.mixSharpsFlatsPenalty is False:
+        if not self.ruleObject.mixSharpsFlatsPenalty:
             return 1
 
         joinedPossibility = ''.join([p.name for p in possibility])
@@ -133,7 +128,7 @@ class EnharmonicSimplifier:
         Returns a score based on the number of augmented and diminished intervals between
         successive pitches in the given spelling.
         '''
-        if self.ruleObject.augDimPenalty is False:
+        if not self.ruleObject.augDimPenalty:
             return 1
 
         intervalStr = ''

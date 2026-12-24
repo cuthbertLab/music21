@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         roman.py
 # Purpose:      music21 classes for doing Roman Numeral / Tonal analysis
@@ -6,8 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2011-2022 Michael Scott Asato Cuthbert and the music21
-#               Project
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -15,51 +13,222 @@ Music21 class for dealing with Roman Numeral analysis
 '''
 from __future__ import annotations
 
-import enum
-import unittest
 import copy
+import enum
 import re
 import typing as t
+import unittest
 
-from collections import namedtuple
-
+from music21 import chord
+from music21 import common
 from music21 import environment
+from music21 import exceptions21
 from music21.figuredBass import notation as fbNotation
-from music21 import scale
-from music21 import pitch
+from music21 import harmony
+from music21 import interval
 from music21 import key
 from music21 import note
-from music21 import interval
-from music21 import harmony
-from music21 import exceptions21
-from music21 import common
-from music21 import chord
+from music21 import pitch
+from music21.pitch import Pitch
+from music21 import scale
 
-FigureTuple = namedtuple('FigureTuple', ['aboveBass', 'alter', 'prefix'])
-ChordFigureTuple = namedtuple('ChordFigureTuple', ['aboveBass', 'alter', 'prefix', 'pitch'])
+class FigureTuple(t.NamedTuple):
+    '''
+    A namedtuple of a scale step above a reference pitch, a chromatic
+    alteration, and the accidental string to print before a figure.
+
+    Produced by :meth:`~music21.roman.FigureTuple.fromPitchAndReference`
+    and used in :func:`~music21.roman.romanNumeralFromChord` and
+    :func:`~music21.roman.correctRNAlterationForMinor`.
+
+    >>> ft = roman.FigureTuple(degFromRefPitch=6, alter=1.0, prefix='#')
+    >>> ft
+    FigureTuple(degFromRefPitch=6, alter=1.0, prefix='#')
+    >>> ft.alter
+    1.0
+
+    `degFromRefPitch` is the generic (diatonic) degree of the pitch counted
+    from whatever reference pitch was supplied, reduced to a simple
+    interval: always 1-7, 1-based (unison, octave = 1, 10th = 3, etc.).
+    Descending intervals report complements, so a pitch a
+    second *below* the reference is 7.
+
+    We use the vague term "RefPitch" because it varies based on use.
+    For instance, the reference pitch is the chord's sounding *bass*
+    in :func:`~music21.roman.figureTuples` (for generating figured bass
+    numerals).  But the reference is the *tonic of the key* in
+    `romanNumeralFromChord`, where we are trying to figure out the
+    scale degree of the root.
+
+    `alter` is the chromatic alteration in semitones (a float) of the pitch
+    relative to normal pitch for the degree in the diatonic scale of the key.
+    For minor keys the natural minor scale is always the reference,
+    so in c minor, A-flat has `alter=0.0` and A-natural has `alter=1.0`.
+
+    `prefix` is the string of accidentals ('#', '##', 'b', 'bb', ...) to
+    print before the figure.  It is a figured-bass-style alteration,
+    with '#' meaning raised a semitone and 'b' lowered, regardless of what
+    accidental would appear on the note in staff notation.  So A-natural
+    on ^6 in c minor gets `prefix='#'` even though the note itself would
+    be printed with a natural sign.  No notational context is consulted --
+    not the measure's accidental state, not courtesy accidentals, only
+    pitch versus key.
+
+    The `sixthMinor`/`seventhMinor` conventions
+    (:class:`~music21.roman.Minor67Default`) are likewise *not* consulted
+    when a FigureTuple is created: `fromPitchAndReference` renders `prefix`
+    purely from `alter`.
+
+    * Changed in v11: became a typed NamedTuple (was a collections.namedtuple),
+      and the first field was renamed from `aboveBass` to `degFromRefPitch`,
+      since the reference pitch is not always the bass.
+    '''
+    degFromRefPitch: int
+    alter: float
+    prefix: str
+
+    @classmethod
+    def fromPitchAndReference(
+        cls,
+        pitchObj: Pitch,
+        keyObj: key.Key,
+        refPitch: Pitch,
+    ) -> FigureTuple:
+        '''
+        Return a FigureTuple of the `pitchObj` above
+        `refPitch` in a given key
+
+        E.g., get the FigureTuple for an A-flat above an F# bass in C major, showing that
+        it is a third above the F# and a half step down from the normally expected
+        note A in C major.
+
+        >>> roman.FigureTuple.fromPitchAndReference(
+        ...     pitch.Pitch('A-3'),
+        ...     key.Key('C'),
+        ...     pitch.Pitch('F#2'),
+        ...     )
+        FigureTuple(degFromRefPitch=3, alter=-1.0, prefix='b')
+
+        These figures can be more complex in minor, but the natural minor is always used.
+
+        Here are the various forms of ^3, ^6, and ^7 (including weird ones) that might
+        appear in C minor, above the tonic "C", expressed as FigureTuples.
+
+        >>> c = key.Key('c')
+        >>> c_as_bass = pitch.Pitch('C3')
+        >>> for name in ('E--', 'E-', 'E', 'E#', 'A--', 'A-', 'A', 'A#',
+        ...              'B--', 'B-', 'B', 'B#'):
+        ...     ft = roman.FigureTuple.fromPitchAndReference(
+        ...         pitch.Pitch(name + '4'), c, c_as_bass)
+        ...     print(f'{name:4s} {ft}')
+        E--  FigureTuple(degFromRefPitch=3, alter=-1.0, prefix='b')
+        E-   FigureTuple(degFromRefPitch=3, alter=0.0, prefix='')
+        E    FigureTuple(degFromRefPitch=3, alter=1.0, prefix='#')
+        E#   FigureTuple(degFromRefPitch=3, alter=2.0, prefix='##')
+        A--  FigureTuple(degFromRefPitch=6, alter=-1.0, prefix='b')
+        A-   FigureTuple(degFromRefPitch=6, alter=0.0, prefix='')
+        A    FigureTuple(degFromRefPitch=6, alter=1.0, prefix='#')
+        A#   FigureTuple(degFromRefPitch=6, alter=2.0, prefix='##')
+        B--  FigureTuple(degFromRefPitch=7, alter=-1.0, prefix='b')
+        B-   FigureTuple(degFromRefPitch=7, alter=0.0, prefix='')
+        B    FigureTuple(degFromRefPitch=7, alter=1.0, prefix='#')
+        B#   FigureTuple(degFromRefPitch=7, alter=2.0, prefix='##')
+
+        * New in v11: replaces `figureTupleSolo`, now a deprecated alias.
+        '''
+        unused_scaleStep, scaleAccidental = (
+            keyObj.getScaleDegreeAndAccidentalFromPitch(pitchObj))
+
+        thisInterval = interval.Interval(refPitch, pitchObj)
+        degFromRefPitch = thisInterval.diatonic.generic.mod7
+        if scaleAccidental is None:
+            rootAlterationString = ''
+            alterDiff = 0.0
+        else:
+            alterDiff = scaleAccidental.alter
+            alter = int(alterDiff)
+            if alter < 0:
+                rootAlterationString = 'b' * (-1 * alter)
+            elif alter > 0:
+                rootAlterationString = '#' * alter
+            else:
+                rootAlterationString = ''
+
+        return cls(degFromRefPitch, alterDiff, rootAlterationString)
+
+
+class PitchFigureTuple(t.NamedTuple):
+    '''
+    Like a :class:`~music21.roman.FigureTuple` but which also stores the pitch
+    it describes as `.pitch`.
+
+    >>> pft = roman.PitchFigureTuple(6, 0.0, '', pitch.Pitch('A-4'))
+    >>> pft
+    PitchFigureTuple(degFromRefPitch=6, alter=0.0, prefix='', pitch=<music21.pitch.Pitch A-4>)
+
+    * Changed in v11: became a typed NamedTuple (was a collections.namedtuple);
+      renamed from `ChordFigureTuple`, since this tuple describes a single
+      pitch; first field renamed to `degFromRefPitch` as with FigureTuple above.
+    '''
+    degFromRefPitch: int
+    alter: float
+    prefix: str
+    pitch: Pitch
+
+    @classmethod
+    def fromPitchAndReference(
+        cls,
+        pitchObj: Pitch,
+        keyObj: key.Key,
+        refPitch: Pitch,
+    ) -> PitchFigureTuple:
+        '''
+        Return a PitchFigureTuple of the `pitchObj` above `refPitch` in a given key.
+
+        See FigureTuple.fromPitchAndReference for details.
+
+        Here is a B-flat above an E in the key of F major (perhaps a member of a V65 chord)
+
+        >>> roman.PitchFigureTuple.fromPitchAndReference(pitch.Pitch('B-4'),
+        ...                                              key.Key('F'),
+        ...                                              pitch.Pitch('E4'))
+        PitchFigureTuple(degFromRefPitch=5, alter=0.0, prefix='',
+                         pitch=<music21.pitch.Pitch B-4>)
+
+        And the same in G major:
+
+        >>> roman.PitchFigureTuple.fromPitchAndReference(pitch.Pitch('B-4'),
+        ...                                              key.Key('G'),
+        ...                                              pitch.Pitch('E4'))
+        PitchFigureTuple(degFromRefPitch=5, alter=-1.0, prefix='b',
+                         pitch=<music21.pitch.Pitch B-4>)
+        '''
+        ft = FigureTuple.fromPitchAndReference(pitchObj, keyObj, refPitch)
+        return cls(ft.degFromRefPitch, ft.alter, ft.prefix, pitchObj)
+
 
 environLocal = environment.Environment('roman')
 
-# TODO: setting inversion should change the figure
+# TODO: make inversion read-only and use a separate setInversion to change
 
 # -----------------------------------------------------------------------------
 
 
-SHORTHAND_RE = re.compile(r'#*-*b*o*[1-9xyz]')
+SHORTHAND_RE = re.compile(r'#*-*b*o*[1-9⑪⑬⑮]')
 ENDWITHFLAT_RE = re.compile(r'[b\-]$')
 
 # cache all Key/Scale objects created or passed in; re-use
 # permits using internally scored pitch segments
-_scaleCache: t.Dict[str, scale.Scale] = {}
-_keyCache: t.Dict[str, key.Key] = {}
+_scaleCache: dict[str, scale.ConcreteScale] = {}
+_keyCache: dict[str, key.Key] = {}
 
 # create a single notation object for RN initialization, for type-checking,
 # but it will always be replaced.
 _NOTATION_SINGLETON = fbNotation.Notation()
 
 
-# only some figures imply bass (e.g. "54" does not)
-FIGURES_IMPLYING_BASS: t.Tuple[t.Tuple[int, ...], ...] = (
+# only some figures imply a root other than the bass (e.g. "54" does not)
+FIGURES_IMPLYING_ROOT: tuple[tuple[int, ...], ...] = (
     # triads
     (6,), (6, 3), (6, 4),
     # seventh chords
@@ -69,6 +238,22 @@ FIGURES_IMPLYING_BASS: t.Tuple[t.Tuple[int, ...], ...] = (
     # eleventh chords
     (9, 7, 6, 5, 3), (7, 6, 5, 4, 3), (9, 6, 5, 4, 3), (9, 7, 6, 4, 3), (7, 6, 5, 4, 2),
 )
+
+
+def _keyCacheKey(keyObj: key.Key) -> str:
+    '''
+    Return the string used to cache a Key in `_keyCache`.
+
+    `tonicPitchNameWithCase` only distinguishes major (upper case) from minor
+    (lower case); every other mode falls back to the upper-case tonic, which
+    collides with the major key on the same tonic.  For major and minor we keep
+    the case-only form so that string lookups like ``_getKeyFromCache('C')``
+    still hit; any other mode is qualified with its mode name so that, for
+    example, ``C lydian`` cannot be returned when ``C major`` was requested.
+    '''
+    if keyObj.mode in ('major', 'minor'):
+        return keyObj.tonicPitchNameWithCase
+    return str(keyObj)
 
 
 def _getKeyFromCache(keyStr: str) -> key.Key:
@@ -84,7 +269,7 @@ def _getKeyFromCache(keyStr: str) -> key.Key:
         keyObj = copy.copy(_keyCache[keyStr])
     else:
         keyObj = key.Key(keyStr)
-        _keyCache[keyObj.tonicPitchNameWithCase] = keyObj
+        _keyCache[_keyCacheKey(keyObj)] = keyObj
     return keyObj
 
 
@@ -113,16 +298,17 @@ figureShorthands = {
     'b7b53': 'ø7',
 }
 
-figureShorthandsMode: t.Dict[str, t.Dict] = {
-    'major': {
-    },
-    'minor': {
-    }
-}
+# not currently used
+# figureShorthandsMode: dict[str, dict] = {
+#     'major': {
+#     },
+#     'minor': {
+#     }
+# }
 
 
-# this is sort of a crock...  :-)  but it's very helpful.
-functionalityScores: t.Dict[str, int] = {
+# this is sort of a crock :-)  but it's very helpful.
+functionalityScores: dict[str, int] = {
     'I': 100,
     'i': 90,
     'V7': 80,
@@ -183,33 +369,26 @@ def expandShortHand(shorthand):
 
     >>> roman.expandShortHand('64')
     ['6', '4']
-
     >>> roman.expandShortHand('973')
     ['9', '7', '3']
-
     >>> roman.expandShortHand('11b3')
     ['11', 'b3']
-
     >>> roman.expandShortHand('b13#9-6')
     ['b13', '#9', '-6']
-
     >>> roman.expandShortHand('-')
     ['5', '-3']
 
-
-    Slashes don't matter
+    Slashes don't matter:
 
     >>> roman.expandShortHand('6/4')
     ['6', '4']
 
-    Note that this is not where abbreviations get expanded
+    Note that this is not where abbreviations get expanded:
 
     >>> roman.expandShortHand('')
     []
-
     >>> roman.expandShortHand('7')  # not 7, 5, 3
     ['7']
-
     >>> roman.expandShortHand('4/3')  # not 6, 4, 3
     ['4', '3']
 
@@ -218,24 +397,21 @@ def expandShortHand(shorthand):
     >>> roman.expandShortHand('6')
     ['6']
 
-
     Returns a list of individual shorthands.
     '''
     shorthand = shorthand.replace('/', '')  # this line actually seems unnecessary.
     if ENDWITHFLAT_RE.match(shorthand):
         shorthand += '3'
-    shorthand = re.sub('11', 'x', shorthand)
-    shorthand = re.sub('13', 'y', shorthand)
-    shorthand = re.sub('15', 'z', shorthand)
+    # single characters for the two-digit figures, so that each group
+    # SHORTHAND_RE finds is one figure.
+    shorthand = shorthand.replace('11', '⑪').replace('13', '⑬').replace('15', '⑮')
     shorthandGroups = SHORTHAND_RE.findall(shorthand)
     if len(shorthandGroups) == 1 and shorthandGroups[0].endswith('3'):
         shorthandGroups = ['5', shorthandGroups[0]]
 
     shGroupOut = []
     for sh in shorthandGroups:
-        sh = re.sub('x', '11', sh)
-        sh = re.sub('y', '13', sh)
-        sh = re.sub('z', '15', sh)
+        sh = sh.replace('⑪', '11').replace('⑬', '13').replace('⑮', '15')
         shGroupOut.append(sh)
     return shGroupOut
 
@@ -251,7 +427,6 @@ def correctSuffixForChordQuality(chordObj, inversionString):
     >>> c = chord.Chord('E3 C4 G-4')
     >>> roman.correctSuffixForChordQuality(c, '6')
     'o6'
-
     '''
     fifthType = chordObj.semitonesFromChordStep(5)
     if fifthType == 6:
@@ -279,14 +454,13 @@ def correctSuffixForChordQuality(chordObj, inversionString):
     return qualityName + inversionString
 
 
-def postFigureFromChordAndKey(chordObj, keyObj=None):
+def _postFigureFromChordAndKey(chordObj: chord.Chord, keyObj: key.Key) -> str:
     '''
     Returns the post-RN figure for a given chord in a given key.
 
     If keyObj is none, it uses the root as a major key:
 
-    >>> from music21 import roman
-    >>> roman.postFigureFromChordAndKey(
+    >>> roman._postFigureFromChordAndKey(
     ...     chord.Chord(['F#2', 'D3', 'A-3', 'C#4']),
     ...     key.Key('C'),
     ...     )
@@ -294,47 +468,42 @@ def postFigureFromChordAndKey(chordObj, keyObj=None):
 
     The function substitutes shorthand (e.g., '6' not '63')
 
-    >>> roman.postFigureFromChordAndKey(
+    >>> roman._postFigureFromChordAndKey(
     ...     chord.Chord(['E3', 'C4', 'G4']),
     ...     key.Key('C'),
     ...     )
     '6'
 
-    >>> roman.postFigureFromChordAndKey(
+    >>> roman._postFigureFromChordAndKey(
     ...     chord.Chord(['E3', 'C4', 'G4', 'B-5']),
     ...     key.Key('F'),
     ...     )
     '65'
 
-    >>> roman.postFigureFromChordAndKey(
+    >>> roman._postFigureFromChordAndKey(
     ...     chord.Chord(['E3', 'C4', 'G4', 'B-5']),
     ...     key.Key('C'),
     ...     )
     '6b5'
 
-
     We reduce common omissions from seventh chords to be '7' instead
     of '75', '73', etc.
 
-    >>> roman.postFigureFromChordAndKey(
+    >>> roman._postFigureFromChordAndKey(
     ...     chord.Chord(['A3', 'E-4', 'G-4']),
     ...     key.Key('b-'),
     ...     )
     'o7'
 
-    Returns string.
-
-    OMIT_FROM_DOCS
-
-    Fails on German Augmented 6th chords in root position.  Calls them
+    Known bug: Fails on German Augmented 6th chords in root position.  Calls them
     half-diminished chords.
+
+    * Changed in v10: made _postFigureFromChordAndKey private, keyObj is not optional.
     '''
-    if keyObj is None:
-        keyObj = key.Key(chordObj.root())
     chordFigureTuples = figureTuples(chordObj, keyObj)
     bassFigureAlter = chordFigureTuples[0].alter
 
-    allFigureStringList = []
+    allFigureStringList: list[str] = []
 
     third = chordObj.third
     fifth = chordObj.fifth
@@ -357,21 +526,21 @@ def postFigureFromChordAndKey(chordObj, keyObj=None):
         )
 
     for ft in sorted(chordFigureTuples,
-                     key=lambda tup: (-1 * tup.aboveBass, tup.alter, tup.pitch.ps)):
+                     key=lambda tup: (-1 * tup.degFromRefPitch, tup.alter, tup.pitch.ps)):
         # (diatonicIntervalNum, alter, alterStr, pitchObj) = figureTuple
         prefix = ft.prefix
 
-        if ft.aboveBass != 1 and ft.pitch is third:
+        if ft.degFromRefPitch != 1 and ft.pitch is third:
             if isMajorTriad or isMinorTriad:
                 prefix = ''  # alterStr[1:]
             # elif isMinorTriad and ft.alter > 0:
             #    prefix = ''  # alterStr[1:]
-        elif (ft.aboveBass != 1
+        elif (ft.degFromRefPitch != 1
               and ft.pitch is fifth
               and chordObjIsStandardTriad):
             prefix = ''  # alterStr[1:]
 
-        if ft.aboveBass == 1:
+        if ft.degFromRefPitch == 1:
             if ft.alter != bassFigureAlter and prefix != '':
                 # mark altered octaves as 8 not 1
                 figureString = prefix + '8'
@@ -379,16 +548,19 @@ def postFigureFromChordAndKey(chordObj, keyObj=None):
                     # filter duplicates and put at beginning
                     allFigureStringList.insert(0, figureString)
         else:
-            figureString = prefix + str(ft.aboveBass)
+            figureString = prefix + str(ft.degFromRefPitch)
             # filter out duplicates.
             if figureString not in allFigureStringList:
                 allFigureStringList.append(figureString)
 
     allFigureString = ''.join(allFigureStringList)
-    key_mode = keyObj.mode
-    if key_mode in figureShorthandsMode and allFigureString in figureShorthandsMode[key_mode]:
-        allFigureString = figureShorthandsMode[allFigureString]
-    elif allFigureString in figureShorthands:
+
+    # figureShorthandsMode is not currently used.
+    # key_mode = keyObj.mode
+    # if key_mode in figureShorthandsMode and allFigureString in figureShorthandsMode[key_mode]:
+    #     allFigureString = figureShorthandsMode[allFigureString]
+    # when uncommenting, the next if needs to become elif
+    if allFigureString in figureShorthands:
         allFigureString = figureShorthands[allFigureString]
 
     # simplify common omissions from 7th chords
@@ -400,26 +572,23 @@ def postFigureFromChordAndKey(chordObj, keyObj=None):
     return allFigureString
 
 
-def figureTuples(chordObject, keyObject):
+def figureTuples(chordObject: chord.Chord, keyObject: key.Key) -> list[PitchFigureTuple]:
     '''
-    Return a set of tuplets for each pitch showing the presence of a note, its
-    interval above the bass its alteration (float) from a step in the given
-    key, an `alterationString`, and the pitch object.
-
-    Note though that for roman numerals, the applicable key is almost always
-    the root.
+    Return a list of :class:`~music21.roman.PitchFigureTuple` objects, one
+    per pitch of the chord, each showing the simplied (1-7) generic interval of the note
+    above the chord's bass, etc. (see PitchFigureTuple and :class:`~music21.roman.FigureTuple`
+    for reference).
 
     For instance, in C major, F# D A- C# would be:
 
-    >>> from music21 import roman
     >>> roman.figureTuples(
     ...     chord.Chord(['F#2', 'D3', 'A-3', 'C#4']),
     ...     key.Key('C'),
     ...     )
-    [ChordFigureTuple(aboveBass=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch F#2>),
-     ChordFigureTuple(aboveBass=6, alter=0.0, prefix='', pitch=<music21.pitch.Pitch D3>),
-     ChordFigureTuple(aboveBass=3, alter=-1.0, prefix='b', pitch=<music21.pitch.Pitch A-3>),
-     ChordFigureTuple(aboveBass=5, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch C#4>)]
+    [PitchFigureTuple(degFromRefPitch=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch F#2>),
+     PitchFigureTuple(degFromRefPitch=6, alter=0.0, prefix='', pitch=<music21.pitch.Pitch D3>),
+     PitchFigureTuple(degFromRefPitch=3, alter=-1.0, prefix='b', pitch=<music21.pitch.Pitch A-3>),
+     PitchFigureTuple(degFromRefPitch=5, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch C#4>)]
 
     In c-minor, the A- is a normal note, so the prefix is '' not 'b'.  The natural minor is used
     exclusively.
@@ -428,117 +597,65 @@ def figureTuples(chordObject, keyObject):
     ...     chord.Chord(['F#2', 'D3', 'A-3', 'C#4']),
     ...     key.Key('c'),
     ...     )
-    [ChordFigureTuple(aboveBass=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch F#2>),
-     ChordFigureTuple(aboveBass=6, alter=0.0, prefix='', pitch=<music21.pitch.Pitch D3>),
-     ChordFigureTuple(aboveBass=3, alter=0.0, prefix='', pitch=<music21.pitch.Pitch A-3>),
-     ChordFigureTuple(aboveBass=5, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch C#4>)]
+    [PitchFigureTuple(degFromRefPitch=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch F#2>),
+     PitchFigureTuple(degFromRefPitch=6, alter=0.0, prefix='', pitch=<music21.pitch.Pitch D3>),
+     PitchFigureTuple(degFromRefPitch=3, alter=0.0, prefix='', pitch=<music21.pitch.Pitch A-3>),
+     PitchFigureTuple(degFromRefPitch=5, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch C#4>)]
 
-    A C dominant-seventh chord in c minor alters the bass but not the 7th degree
+    A C dominant seventh chord in c minor alters the bass but not the 7th degree.
 
     >>> roman.figureTuples(
     ...     chord.Chord(['E3', 'C4', 'G4', 'B-5']),
     ...     key.Key('c'),
     ...     )
-    [ChordFigureTuple(aboveBass=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch E3>),
-     ChordFigureTuple(aboveBass=6, alter=0.0, prefix='', pitch=<music21.pitch.Pitch C4>),
-     ChordFigureTuple(aboveBass=3, alter=0.0, prefix='', pitch=<music21.pitch.Pitch G4>),
-     ChordFigureTuple(aboveBass=5, alter=0.0, prefix='', pitch=<music21.pitch.Pitch B-5>)]
+    [PitchFigureTuple(degFromRefPitch=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch E3>),
+     PitchFigureTuple(degFromRefPitch=6, alter=0.0, prefix='', pitch=<music21.pitch.Pitch C4>),
+     PitchFigureTuple(degFromRefPitch=3, alter=0.0, prefix='', pitch=<music21.pitch.Pitch G4>),
+     PitchFigureTuple(degFromRefPitch=5, alter=0.0, prefix='', pitch=<music21.pitch.Pitch B-5>)]
+
+    The same degree can appear more than once with the same or different alters and prefixes:
 
     >>> roman.figureTuples(
-    ...     chord.Chord(['C4', 'E4', 'G4', 'C#4']),
+    ...     chord.Chord(['C4', 'E4', 'G4', 'C#4', 'E5']),
     ...     key.Key('C'),
     ...     )
-    [ChordFigureTuple(aboveBass=1, alter=0.0, prefix='', pitch=<music21.pitch.Pitch C4>),
-     ChordFigureTuple(aboveBass=3, alter=0.0, prefix='', pitch=<music21.pitch.Pitch E4>),
-     ChordFigureTuple(aboveBass=5, alter=0.0, prefix='', pitch=<music21.pitch.Pitch G4>),
-     ChordFigureTuple(aboveBass=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch C#4>)]
+    [PitchFigureTuple(degFromRefPitch=1, alter=0.0, prefix='', pitch=<music21.pitch.Pitch C4>),
+     PitchFigureTuple(degFromRefPitch=3, alter=0.0, prefix='', pitch=<music21.pitch.Pitch E4>),
+     PitchFigureTuple(degFromRefPitch=5, alter=0.0, prefix='', pitch=<music21.pitch.Pitch G4>),
+     PitchFigureTuple(degFromRefPitch=1, alter=1.0, prefix='#', pitch=<music21.pitch.Pitch C#4>),
+     PitchFigureTuple(degFromRefPitch=3, alter=0.0, prefix='', pitch=<music21.pitch.Pitch E5>)]
     '''
     result = []
     bass = chordObject.bass()
     for thisPitch in chordObject.pitches:
-        shortTuple = figureTupleSolo(thisPitch, keyObject, bass)
-        appendTuple = ChordFigureTuple(shortTuple.aboveBass,
-                                       shortTuple.alter,
-                                       shortTuple.prefix,
-                                       thisPitch)
+        appendTuple = PitchFigureTuple.fromPitchAndReference(thisPitch, keyObject, bass)
         result.append(appendTuple)
     return result
 
 
+@common.deprecated('v11', 'v12', 'use FigureTuple.fromPitchAndReference() instead')
 def figureTupleSolo(
-    pitchObj: pitch.Pitch,
+    pitchObj: Pitch,
     keyObj: key.Key,
-    bass: pitch.Pitch
+    bass: Pitch
 ) -> FigureTuple:
     '''
-    Return a single tuple for a pitch and key showing the interval above
-    the bass, its alteration from a step in the given key, an alteration
-    string, and the pitch object.
-
-    For instance, in C major, an A-3 above an F# bass would be:
-
-    >>> roman.figureTupleSolo(
-    ...     pitch.Pitch('A-3'),
-    ...     key.Key('C'),
-    ...     pitch.Pitch('F#2'),
-    ...     )
-    FigureTuple(aboveBass=3, alter=-1.0, prefix='b')
-
-    These figures can be more complex in minor, so this is a good reference, showing
-    that natural minor is always used.
-
-    >>> c = key.Key('c')
-    >>> c_as_bass = pitch.Pitch('C3')
-    >>> for name in ('E--', 'E-', 'E', 'E#', 'A--', 'A-', 'A', 'A#', 'B--', 'B-', 'B', 'B#'):
-    ...     ft = roman.figureTupleSolo(pitch.Pitch(name + '4'), c, c_as_bass)
-    ...     print(f'{name:4s} {ft}')
-    E--  FigureTuple(aboveBass=3, alter=-1.0, prefix='b')
-    E-   FigureTuple(aboveBass=3, alter=0.0, prefix='')
-    E    FigureTuple(aboveBass=3, alter=1.0, prefix='#')
-    E#   FigureTuple(aboveBass=3, alter=2.0, prefix='##')
-    A--  FigureTuple(aboveBass=6, alter=-1.0, prefix='b')
-    A-   FigureTuple(aboveBass=6, alter=0.0, prefix='')
-    A    FigureTuple(aboveBass=6, alter=1.0, prefix='#')
-    A#   FigureTuple(aboveBass=6, alter=2.0, prefix='##')
-    B--  FigureTuple(aboveBass=7, alter=-1.0, prefix='b')
-    B-   FigureTuple(aboveBass=7, alter=0.0, prefix='')
-    B    FigureTuple(aboveBass=7, alter=1.0, prefix='#')
-    B#   FigureTuple(aboveBass=7, alter=2.0, prefix='##')
-
-    Returns a namedtuple called a FigureTuple.
+    Deprecated: use :meth:`~music21.roman.FigureTuple.fromPitchAndReference`
+    instead.
     '''
-    unused_scaleStep, scaleAccidental = keyObj.getScaleDegreeAndAccidentalFromPitch(pitchObj)
-
-    thisInterval = interval.notesToInterval(bass, pitchObj)
-    aboveBass = thisInterval.diatonic.generic.mod7
-    if scaleAccidental is None:
-        rootAlterationString = ''
-        alterDiff = 0.0
-    else:
-        alterDiff = scaleAccidental.alter
-        alter = int(alterDiff)
-        if alter < 0:
-            rootAlterationString = 'b' * (-1 * alter)
-        elif alter > 0:
-            rootAlterationString = '#' * alter
-        else:
-            rootAlterationString = ''
-
-    appendTuple = FigureTuple(aboveBass, alterDiff, rootAlterationString)
-    return appendTuple
+    return FigureTuple.fromPitchAndReference(pitchObj, keyObj, bass)
 
 
 def identifyAsTonicOrDominant(
-    inChord: t.Union[list, tuple, chord.Chord],
+    inChord: list|tuple|chord.Chord,
     inKey: key.Key
-) -> t.Union[str, t.Literal[False]]:
+) -> str|t.Literal[False]:
     '''
     Returns the roman numeral string expression (either tonic or dominant) that
     best matches the inChord. Useful when you know inChord is either tonic or
     dominant, but only two pitches are provided in the chord. If neither tonic
-    nor dominant is possibly correct, False is returned
+    nor dominant is possibly correct, False is returned.
 
-    >>> from music21 import roman
     >>> roman.identifyAsTonicOrDominant(['B2', 'F5'], key.Key('C'))
     'V65'
 
@@ -566,8 +683,8 @@ def identifyAsTonicOrDominant(
     pitchNameList = []
     for x in inChord.pitches:
         pitchNameList.append(x.name)
-    oneRoot = inKey.pitchFromDegree(1)
-    fiveRoot = inKey.pitchFromDegree(5)
+    oneRoot = t.cast(pitch.Pitch, inKey.pitchFromDegree(1))
+    fiveRoot = t.cast(pitch.Pitch, inKey.pitchFromDegree(5))
     oneChordIdentified = False
     fiveChordIdentified = False
     if oneRoot.name in pitchNameList:
@@ -611,11 +728,34 @@ def identifyAsTonicOrDominant(
     return rootScaleDeg + romanInversionName(inChord)
 
 
-def romanInversionName(inChord, inv=None):
+def romanInversionName(inChord: chord.Chord, inv: int|None = None) -> str:
     '''
     Extremely similar to Chord's inversionName() method, but returns string
     values and allows incomplete triads.
+
+    >>> roman.romanInversionName(chord.Chord('E4 G4 C5'))
+    '6'
+
+    >>> roman.romanInversionName(chord.Chord('G4 B4 C5 E5'))
+    '43'
+
+    Manually set the inversion to see what would happen.
+
+    >>> roman.romanInversionName(chord.Chord('C5 E5 G5'), inv=2)
+    '64'
+
+    >>> roman.romanInversionName(chord.Chord('C5 E5 G5'), inv=0)
+    ''
+
+    Uncommon/unusual chords return an empty string
+
+    >>> roman.romanInversionName(chord.Chord('C5 C#4'))
+    ''
+
+    Does not return ninth or eleventh chord figures.
     '''
+    # TODO: add ninth and eleventh chord figures.
+
     if inv is None:
         inv = inChord.inversion()
 
@@ -645,66 +785,125 @@ def romanInversionName(inChord, inv=None):
         return ''
 
 
-def correctRNAlterationForMinor(figureTuple, keyObj):
+def correctRNAlterationForMinor(
+    figureTuple: FigureTuple,
+    keyObj: key.Key,
+    *,
+    chordHasMajorThird: bool = False,
+) -> FigureTuple:
     '''
+    (This may become a private function in a future version)
+
     Takes in a FigureTuple and a Key object and returns the same or a
     new FigureTuple correcting for the fact that, for instance, Ab in c minor
     is VI not vi.  Works properly only if the note is the root of the chord.
+
+    The convention applied is the cautionary style of
+    :class:`~music21.roman.Minor67Default` `.CAUTIONARY` -- hardcoded: the
+    function does not (yet) take `sixthMinor`/`seventhMinor` arguments
+    (see issue #1349).
 
     Used in RomanNumeralFromChord
 
     These return new FigureTuple objects
 
-    >>> ft5 = roman.FigureTuple(aboveBass=6, alter=-1, prefix='')
+    >>> ft5 = roman.FigureTuple(degFromRefPitch=6, alter=-1, prefix='')
     >>> ft5a = roman.correctRNAlterationForMinor(ft5, key.Key('c'))
     >>> ft5a
-    FigureTuple(aboveBass=6, alter=-1, prefix='b')
+    FigureTuple(degFromRefPitch=6, alter=-1, prefix='b')
     >>> ft5a is ft5
     False
 
-    >>> ft6 = roman.FigureTuple(aboveBass=6, alter=0, prefix='')
+    >>> ft6 = roman.FigureTuple(degFromRefPitch=6, alter=0, prefix='')
     >>> roman.correctRNAlterationForMinor(ft6, key.Key('c'))
-    FigureTuple(aboveBass=6, alter=0, prefix='b')
+    FigureTuple(degFromRefPitch=6, alter=0, prefix='b')
 
-    >>> ft7 = roman.FigureTuple(aboveBass=7, alter=1, prefix='#')
-    >>> roman.correctRNAlterationForMinor(ft7, key.Key('c'))
-    FigureTuple(aboveBass=7, alter=0, prefix='')
+    For a chord whose quality is minor, diminished, or half-diminished, a raised
+    root is implied by the lowercase numeral, so the sharp prefix is removed.
 
+    Start with a figure tuple of a B-natural in C minor:
 
+    >>> ft_b_in_c_minor = roman.FigureTuple.fromPitchAndReference(
+    ...     pitch.Pitch('B5'),
+    ...     key.Key('c'),  # lowercase = minor
+    ...     pitch.Pitch('C3'),
+    ... )
 
+    Because B-natural is raised compared to the B-flat of the natural
+    minor scale, it has an alter of 1.0 and a prefix of '#'
 
-    >>> ft1 = roman.FigureTuple(aboveBass=6, alter=-1, prefix='b')
+    >>> ft_b_in_c_minor
+    FigureTuple(degFromRefPitch=7, alter=1.0, prefix='#')
 
-    Does nothing for major:
+    When used as the root of viio or viio6, for the purposes of
+    labeling as a Roman numeral (where QUALITY of chord determines
+    scale degrees), the Roman numeral needs no alter or prefix:
 
+    >>> roman.correctRNAlterationForMinor(ft_b_in_c_minor, key.Key('c'))
+    FigureTuple(degFromRefPitch=7, alter=0.0, prefix='')
+
+    But when the chord has a major third (and thus an uppercase numeral),
+    pass `chordHasMajorThird=True` so that the sharp is kept on pitches which
+    might otherwise lose them. For instance, when generating a Roman numeral from
+    a figure like (uppercase) VI or VII in minor, the figure generally refers to the chord
+    on the *lowered* (natural minor) degree, so
+    if we want to show a major chord on the *raised* degree
+    the figure needs a sharp to distinguish it.  Take, for instance,
+    a B-natural in C minor that will be the root of a B-major triad
+    (B-D#-F# -- strange but possible).
+    In this case we want to retain the sharp on #VII.
+
+    >>> roman.correctRNAlterationForMinor(ft_b_in_c_minor, key.Key('c'), chordHasMajorThird=True)
+    FigureTuple(degFromRefPitch=7, alter=1.0, prefix='#')
+
+    This function does nothing to FigureTuples for major keys:
+
+    >>> ft1 = roman.FigureTuple(degFromRefPitch=6, alter=-1, prefix='b')
     >>> ft2 = roman.correctRNAlterationForMinor(ft1, key.Key('C'))
     >>> ft2
-    FigureTuple(aboveBass=6, alter=-1, prefix='b')
+    FigureTuple(degFromRefPitch=6, alter=-1, prefix='b')
     >>> ft1 is ft2
     True
 
-    Does nothing for steps other than 6 or 7:
+    The function also does nothing to FigureTuples on degFromRefPitch
+    other than 6 or 7 (typically used to filter out chords not built on ^6 or ^7).
 
-    >>> ft3 = roman.FigureTuple(aboveBass=4, alter=-1, prefix='b')
+    >>> ft3 = roman.FigureTuple(degFromRefPitch=4, alter=-1, prefix='b')
     >>> ft4 = roman.correctRNAlterationForMinor(ft3, key.Key('c'))
     >>> ft4
-    FigureTuple(aboveBass=4, alter=-1, prefix='b')
+    FigureTuple(degFromRefPitch=4, alter=-1, prefix='b')
     >>> ft3 is ft4
     True
+
+    * Changed in v11: the keyword-only argument `chordHasMajorThird` was
+      added, so that major-quality chords keep their sharp prefix on raised
+      ^6 and ^7 in minor (issue #1349).
     '''
+    # Maintenance note: this is one of three places that implement the
+    # "what does an accidental mean on ^6/^7 in minor, given chord quality"
+    # convention, each with its own rules.  The other two are the prefix
+    # suppression for triads in _postFigureFromChordAndKey (generation of the
+    # upper figures) and RomanNumeral._adjustMinorVIandVIIByQuality (parsing,
+    # in the reverse direction).  If one changes, the others need to be checked.
     if keyObj.mode != 'minor':
         return figureTuple
-    if figureTuple.aboveBass not in (6, 7):
+    if figureTuple.degFromRefPitch not in (6, 7):
+        return figureTuple
+    if chordHasMajorThird and figureTuple.alter >= 1.0:
+        # Keep the sharp(s): plain VI or VII in minor means the chord on the
+        # lowered (natural minor) degree under both the QUALITY and CAUTIONARY
+        # conventions, so stripping the prefix would move the root down a
+        # semitone once the figure is parsed again (issue #1349).
         return figureTuple
 
     alter = figureTuple.alter
     rootAlterationString = figureTuple.prefix
 
     if alter == 1.0:
-        alter = 0
+        alter = 0.0
         rootAlterationString = ''
     elif alter == 0.0:
-        alter = 0  # NB! does not change!
+        # alter does not change, just prefix
         rootAlterationString = 'b'
     # more exotic:
     elif alter > 1.0:
@@ -713,20 +912,48 @@ def correctRNAlterationForMinor(figureTuple, keyObj):
     elif alter < 0.0:
         rootAlterationString = 'b' + rootAlterationString
 
-    return FigureTuple(figureTuple.aboveBass, alter, rootAlterationString)
+    return FigureTuple(figureTuple.degFromRefPitch, alter, rootAlterationString)
+
+
+def _isDiatonicToKey(chordObj: chord.Chord, keyObj: key.Key) -> bool:
+    '''
+    True if every pitch name in the chord is in the key's scale.
+    In minor, the raised sixth and seventh are in the scale too.
+
+    AI-assisted (Claude).
+
+    >>> roman._isDiatonicToKey(chord.Chord('F4 A4 C5'), key.Key('c'))
+    True
+    >>> roman._isDiatonicToKey(chord.Chord('F4 A4 C5'), key.Key('f'))
+    False
+    '''
+    # keyObj.pitches is slow; the key signature gives the same scale
+    signatureAlters = {p.step: p.alter for p in keyObj.alteredPitches}
+    outsideScale = [p for p in chordObj.pitches
+                    if p.alter != signatureAlters.get(p.step, 0)]
+    if not outsideScale:
+        return True
+    if keyObj.mode != 'minor':
+        return False
+    stepOrder = 'CDEFGAB'
+    tonicIndex = stepOrder.index(keyObj.tonic.step)
+    sixthAndSeventhSteps = (stepOrder[(tonicIndex + 5) % 7],
+                            stepOrder[(tonicIndex + 6) % 7])
+    return all(p.step in sixthAndSeventhSteps
+               and p.alter == signatureAlters.get(p.step, 0) + 1
+               for p in outsideScale)
 
 
 def romanNumeralFromChord(
-    chordObj,
-    keyObj: t.Union[key.Key, str] = None,
-    preferSecondaryDominants=False
-):
+    chordObj: chord.Chord,
+    keyObj: key.Key|str|None = None,
+    preferSecondaryDominants: bool = False,
+) -> RomanNumeral:
     # noinspection PyShadowingNames
     '''
     Takes a chord object and returns an appropriate chord name.  If keyObj is
     omitted, the root of the chord is considered the key (if the chord has a
-    major third, it's major; otherwise it's minor).  preferSecondaryDominants does not currently
-    do anything.
+    major third, it's major; otherwise it's minor).
 
     >>> rn = roman.romanNumeralFromChord(
     ...     chord.Chord(['E-3', 'C4', 'G-6']),
@@ -817,7 +1044,6 @@ def romanNumeralFromChord(
     >>> romanNumeral10
     <music21.roman.RomanNumeral #iiiø7 in d minor>
 
-
     Augmented 6ths without key context
 
     >>> roman.romanNumeralFromChord(
@@ -839,8 +1065,6 @@ def romanNumeralFromChord(
     ...     chord.Chord('E-4 G4 A#4 C#5'),
     ...     )
     <music21.roman.RomanNumeral Sw43 in g minor>
-
-
 
     With correct key context:
 
@@ -865,9 +1089,7 @@ def romanNumeralFromChord(
 
     Augmented 6th chords in other inversions do not currently find correct roman numerals
 
-
-
-    Changed in v7 -- i7 is given for a tonic or subdominant minor-seventh chord in major:
+    * Changed in v7: i7 is given for a tonic or subdominant minor-seventh chord in major:
 
     >>> roman.romanNumeralFromChord(
     ...     chord.Chord('C4 E-4 G4 B-4'),
@@ -890,7 +1112,6 @@ def romanNumeralFromChord(
     ...     key.Key('C'))
     <music21.roman.RomanNumeral i65[#7] in C major>
 
-
     Former bugs that are now fixed:
 
     >>> romanNumeral11 = roman.romanNumeralFromChord(
@@ -899,6 +1120,24 @@ def romanNumeralFromChord(
     ...     )
     >>> romanNumeral11
     <music21.roman.RomanNumeral iii7 in C major>
+
+    A (highly unusual) major triad on the raised sixth or seventh degree
+    of a minor key keeps its sharp, so that it is distinguished from the major triad on the lowered
+    (natural minor) degree, both in the figure and in
+    :attr:`~music21.roman.RomanNumeral.romanNumeral`:
+
+    >>> majorOnRaisedSix = roman.romanNumeralFromChord(
+    ...     chord.Chord('A3 C#4 E4'), key.Key('c'))
+    >>> majorOnRaisedSix
+    <music21.roman.RomanNumeral #VI in c minor>
+    >>> majorOnRaisedSix.romanNumeral
+    '#VI'
+    >>> majorOnLoweredSix = roman.romanNumeralFromChord(
+    ...     chord.Chord('A-3 C4 E-4'), key.Key('c'))
+    >>> majorOnLoweredSix
+    <music21.roman.RomanNumeral bVI in c minor>
+    >>> majorOnLoweredSix.romanNumeral
+    'VI'
 
     >>> roman.romanNumeralFromChord(chord.Chord('A3 C4 E-4 G4'), key.Key('c'))
     <music21.roman.RomanNumeral viø7 in c minor>
@@ -913,7 +1152,6 @@ def romanNumeralFromChord(
     >>> romanNumeral9
     <music21.roman.RomanNumeral I#853 in C major>
 
-
     Not an augmented 6th:
 
     >>> roman.romanNumeralFromChord(
@@ -921,15 +1159,120 @@ def romanNumeralFromChord(
     ...     )
     <music21.roman.RomanNumeral io6b5b3 in c# minor>
 
+    The preferSecondaryDominants option defaults to False, but if set to True,
+    then certain rare figures are swapped with their
+    more common secondary dominant equivalent to produce
+    Roman numerals like 'V/V' instead of 'II'.
+
+    This has no effect on most chords.
+    A change is triggered if and only if:
+
+    * the chord is a major triad or dominant seventh
+
+    * the chord is not diatonic to the primary key (i.e., chromatically altered;
+      in minor, the raised sixth and seventh count as diatonic)
+
+    * the root of secondary key is diatonic to the primary key.
+
+    So first without setting preferSecondaryDominants:
+
+    >>> cd = chord.Chord('D F# A')
+    >>> rn = roman.romanNumeralFromChord(cd, 'C')
+    >>> rn.figure
+    'II'
+
+    And now with preferSecondaryDominants=True:
+
+    >>> rn = roman.romanNumeralFromChord(cd, 'C', preferSecondaryDominants=True)
+    >>> rn.figure
+    'V/V'
+
+    Dominant sevenths must be spelt correctly
+    (see conditions at :meth:`~music21.chord.Chord.isDominantSeventh`).
+
+    So let's try D dominant seventh in various contexts.
+
+    >>> cd = chord.Chord('F#4 A4 C5 D5')
+
+    In G major this still comes out without recourse to a secondary,
+    whether preferSecondaryDominants is True or False.
+
+    >>> rn = roman.romanNumeralFromChord(cd, 'G')
+    >>> rn.figure
+    'V65'
+
+    >>> rn = roman.romanNumeralFromChord(cd, 'G', preferSecondaryDominants=True)
+    >>> rn.figure
+    'V65'
+
+    In C major it does come through as a secondary
+
+    >>> rn = roman.romanNumeralFromChord(cd, 'C', preferSecondaryDominants=True)
+    >>> rn.figure
+    'V65/V'
+
+    "German Augmented sixth" chords are left intact, without change.
+    This is thanks to the constraints on
+    spelling and on the root of the secondary degree.
+
+    >>> cd = chord.Chord('Ab4 C5 Eb5 F#5')
+    >>> rn = roman.romanNumeralFromChord(cd, 'C', preferSecondaryDominants=True)
+    >>> rn.figure
+    'Ger65'
+
+    Let's check that with a dominant seventh spelling and minor key context:
+
+    >>> cd = chord.Chord('Ab4 C5 Eb5 Gb5')
+    >>> rn = roman.romanNumeralFromChord(cd, 'c', preferSecondaryDominants=True)
+    >>> rn.figure
+    'bVIb753'
+
+    So that's a context in which the root is diatonic,
+    but the possible secondary root is not.
+    Now let's do the opposite case with a root that is not diatonic
+    and a secondary that is.
+
+    >>> cd = chord.Chord('Ab4 C5 Eb5 Gb5')
+    >>> rn = roman.romanNumeralFromChord(cd, 'c', preferSecondaryDominants=True)
+    >>> rn.figure
+    'bVIb753'
+
+    Watch out, because there are still a lot of chords that
+    preferSecondaryDominants will alter.
+    This is deliberate: this option defaults to false
+    so it does not run unless a user specifically initiates it
+    and actively wants to make modifications.
+    Power users could create more specific conditions in which to call it,
+    e.g., before/after specific chords,
+    and they can only do so if it errs on the side of more changes.
+
+    For example, in minor, 'I' will be mapped to 'V/iv'.
+
+    >>> cd = chord.Chord('F4 A4 C5')
+    >>> rn = roman.romanNumeralFromChord(cd, 'f')
+    >>> rn.figure
+    'I'
+
+    >>> cd = chord.Chord('F4 A4 C5')
+    >>> rn = roman.romanNumeralFromChord(cd, 'f', preferSecondaryDominants=True)
+    >>> rn.figure
+    'V/iv'
+
+    This might be appropriate in the middle of a progression like
+    i, V/iv, iv.
+    By contrast, it's probably not wanted for a tierce de picardie at the end
+    iv6, V, I.
+    This kind of context-sensitivity is not currently included.
+
+    * Changed in v11: chords with a major third built on the raised sixth or
+      seventh scale degrees of a minor key keep their sharp prefix.
 
     OMIT_FROM_DOCS
-
 
     Note that this should be III+642 gives III+#642 (# before 6 is unnecessary)
 
     # >>> roman.romanNumeralFromChord(chord.Chord('B3 D3 E-3 G3'), key.Key('c'))
     # <music21.roman.RomanNumeral III+642 in c minor>
-
 
     These two are debatable -- is the harmonic minor or the natural minor used as the basis?
 
@@ -940,9 +1283,11 @@ def romanNumeralFromChord(
     # >>> roman.romanNumeralFromChord(chord.Chord('F4 A4 C5 E5'), key.Key('c'))
     # <music21.roman.RomanNumeral IV7 in c minor>
     # <music21.roman.RomanNumeral IV#75#3 in c minor>
+
+    (This is in OMIT_FROM_etc.)
     '''
 
-    # use these when we know the key...  don't we need to know the mode?
+    # use these when we know the key. (But don't we need to know the mode too?)
     aug6subs = {
         '#ivo6b3': 'It6',
         '#ivob64': 'It64',  # minor only
@@ -955,7 +1300,7 @@ def romanNumeralFromChord(
         'IIø7b5#3': 'Fr7',  # in major
         'IIø6#42': 'Fr42',  # in minor
         'IIøb6#42': 'Fr42',  # in major
-        'IIø65': 'Fr65',  # in minor seems wrong...
+        'IIø65': 'Fr65',  # in minor seems wrong
         'IIø65b3': 'Fr65',  # in major
 
         '#ii64b3': 'Sw43',
@@ -991,7 +1336,7 @@ def romanNumeralFromChord(
         'i6b5bb3': 'Sw65',
 
         'io6b5b3': 'Ger65',
-        # Ger7 = iø7 -- is wrong...
+        # Ger7 = iø7 -- is wrong
         'iob64b3': 'Ger43',
         'iob6b42': 'Ger42',
     }
@@ -1024,15 +1369,12 @@ def romanNumeralFromChord(
     #                   'augmented': {5: 1},
     #                   }
     root = chordObj.root()
-    thirdType = chordObj.semitonesFromChordStep(3)
-    if thirdType == 4:
-        isMajorThird = True
-    else:
-        isMajorThird = False
-
+    # semitonesFromChordStep(3) returns None for third-less chords, so this
+    # is False for them, and they get lowercase numerals below.
+    chordHasMajorThird = chordObj.semitonesFromChordStep(3) == 4
 
     if keyObj is None:
-        if isMajorThird:
+        if chordHasMajorThird:
             rootKeyObj = _getKeyFromCache(root.name.upper())
         else:
             rootKeyObj = _getKeyFromCache(root.name.lower())
@@ -1040,8 +1382,8 @@ def romanNumeralFromChord(
     elif isinstance(keyObj, str):
         keyObj = key.Key(keyObj)
 
-    ft = figureTupleSolo(root, keyObj, keyObj.tonic)  # a FigureTuple
-    ft = correctRNAlterationForMinor(ft, keyObj)
+    ft = FigureTuple.fromPitchAndReference(root, keyObj, keyObj.tonic)
+    ft = correctRNAlterationForMinor(ft, keyObj, chordHasMajorThird=chordHasMajorThird)
 
     if ft.alter == 0:
         tonicPitch = keyObj.tonic
@@ -1062,23 +1404,21 @@ def romanNumeralFromChord(
 
     alteredKeyObj = _getKeyFromCache(tonicPitchName)
 
-    stepRoman = common.toRoman(ft.aboveBass)
-    if isMajorThird:
-        pass
-    elif not isMajorThird:
+    stepRoman = common.toRoman(ft.degFromRefPitch)
+    if not chordHasMajorThird:
         stepRoman = stepRoman.lower()
-    inversionString = postFigureFromChordAndKey(chordObj, alteredKeyObj)
+    inversionString = _postFigureFromChordAndKey(chordObj, alteredKeyObj)
 
     rnString = ft.prefix + stepRoman + inversionString
 
-    if (not isMajorThird
+    if (not chordHasMajorThird
             and inversionString in minorSeventhSubs
-            # only do expensive call in case it might be possible...
+            # only do expensive call in case it might be possible
             and chordObj.isSeventhOfType((0, 3, 7, 10))):
         rnString = ft.prefix + stepRoman + minorSeventhSubs[inversionString]
-    elif (not isMajorThird
-              and inversionString in minorMajorSeventhSubs
-              and chordObj.isSeventhOfType((0, 3, 7, 11))):
+    elif (not chordHasMajorThird
+          and inversionString in minorMajorSeventhSubs
+          and chordObj.isSeventhOfType((0, 3, 7, 11))):
         rnString = ft.prefix + stepRoman + minorMajorSeventhSubs[inversionString]
 
     elif (not noKeyGiven
@@ -1091,18 +1431,46 @@ def romanNumeralFromChord(
         rnString = aug6NoKeyObjectSubs[rnString]
         nationalityStart = rnString[:2]  # nb: Ger = Ge
         if nationalityStart in ('It', 'Ge'):
-            keyObj = _getKeyFromCache(chordObj.fifth.name.lower())
+            fifth = chordObj.fifth
+            if t.TYPE_CHECKING:
+                assert fifth is not None
+            keyObj = _getKeyFromCache(fifth.name.lower())
         elif nationalityStart in ('Fr', 'Sw'):
-            keyObj = _getKeyFromCache(chordObj.seventh.name.lower())
+            seventh = chordObj.seventh
+            if t.TYPE_CHECKING:
+                assert seventh is not None
+            keyObj = _getKeyFromCache(seventh.name.lower())
+
+    if (
+        preferSecondaryDominants
+        and stepRoman != 'V'  # ignore if already "primary" dominant
+        and (chordObj.isDominantSeventh() or chordObj.isMajorTriad())
+        and not _isDiatonicToKey(chordObj, keyObj)
+    ):
+        possibleSecondaryTonic = chordObj.root().transpose('P4').name
+        degree = keyObj.getScaleDegreeFromPitch(possibleSecondaryTonic)
+        if degree:  # None if not in chord
+            secondaryAsRoman = RomanNumeral(degree,
+                                            keyObj,
+                                            preferSecondaryDominants=False
+                                            ).romanNumeralAlone
+            primaryFigure = romanNumeralFromChord(chordObj,
+                                                  key.Key(possibleSecondaryTonic),
+                                                  preferSecondaryDominants=False
+                                                  ).figure
+            rnString = f'{primaryFigure}/{secondaryAsRoman}'
 
     try:
         rn = RomanNumeral(rnString, keyObj, updatePitches=False,
-            # correctRNAlterationForMinor() adds cautionary
-            sixthMinor=Minor67Default.CAUTIONARY, seventhMinor=Minor67Default.CAUTIONARY)
-    except fbNotation.ModifierException as strerror:
+                          # correctRNAlterationForMinor() adds cautionary
+                          sixthMinor=Minor67Default.CAUTIONARY,
+                          seventhMinor=Minor67Default.CAUTIONARY)
+    except fbNotation.ModifierException as strerror:  # pragma: no cover
         raise RomanNumeralException(
-            'Could not parse {0} from chord {1} as an RN '
-            'in key {2}: {3}'.format(rnString, chordObj, keyObj, strerror))  # pragma: no cover
+            'Could not parse '
+            f'{rnString} from chord {chordObj} as an RN '
+            f'in key {keyObj}: {strerror}'
+        ) from strerror
 
     # Is this linking them in an unsafe way?
     rn.pitches = chordObj.pitches
@@ -1115,13 +1483,14 @@ class Minor67Default(enum.Enum):
     keyword arguments `sixthMinor` and `seventhMinor` to define how Roman numerals
     on the sixth and seventh scale degrees are parsed in minor.
 
-    Showing how `sixthMinor` affects the interpretation of `vi`, using
-    a helper function that creates the chord in c-minor with the given
-    `sixthMinor` interpretation:
+    Here is a little helper function that creates the chord in c-minor with the given
+    `sixthMinor` interpretation in order to show how Minor67Default affects the
+    interpretation of `vi`.
 
     >>> vi = lambda sixChord, quality: ' '.join(p.name for p in roman.RomanNumeral(
-    ...                                   sixChord, 'c',
-    ...                                   sixthMinor=quality).pitches)
+    ...                                            sixChord,
+    ...                                            'c',
+    ...                                            sixthMinor=quality).pitches)
 
     The default for new chords is `QUALITY`, which means that the chord quality
     (major, minor, diminished) determines what note is the root, lowered ^6
@@ -1133,8 +1502,8 @@ class Minor67Default(enum.Enum):
     'A- C E-'
 
     The enumeration `FLAT` means that lowered ^6 is used for the root no matter what.
-    (note that `FLAT` does not mean that the root will have a flat sign on it,
-    for instance, in f-sharp minor, lowered ^6 is D natural. and in a-sharp minor,
+    (Note that `FLAT` does not mean that the root will have a flat sign on it,
+    for instance, in f-sharp minor, lowered ^6 is D natural. And in a-sharp minor,
     lowered ^6 is F#.)
 
     >>> vi('vi', roman.Minor67Default.FLAT)
@@ -1162,7 +1531,7 @@ class Minor67Default(enum.Enum):
 
     The enumeration of `CAUTIONARY` is identical to `QUALITY` except that it
     ignores the `#` in #vi and the `b` in bVI, allowing users to write these
-    chords in two different way.  `CAUTIONARY` is recommended in the case where
+    chords in two different ways.  `CAUTIONARY` is recommended in the case where
     users from different systems of training are working together, and no
     exotic chords (such as major triads on raised ^6) are used.
 
@@ -1175,7 +1544,7 @@ class Minor67Default(enum.Enum):
     >>> vi('VI', roman.Minor67Default.CAUTIONARY)
     'A- C E-'
 
-    Whereas `QUALITY` follows a strict interpretation of what preceeding sharp and flat
+    Whereas `QUALITY` follows a strict interpretation of what preceding sharp and flat
     signs mean.  With `QUALITY`, since vi is already sharpened, #vi raises it even more.
     And since VI is already flattened, bVI lowers it even further:
 
@@ -1229,8 +1598,8 @@ class Minor67Default(enum.Enum):
     >>> vi('V/VI', roman.Minor67Default.FLAT)
     'E- G B-'
 
-    Changed in v8 -- previously `sixthMinor` and `seventhMinor` did
-    not carry over to secondary roman numerals.
+    * Changed in v8: previously `sixthMinor` and `seventhMinor` did
+      not carry over to secondary roman numerals.
     '''
     QUALITY = 1
     CAUTIONARY = 2
@@ -1240,12 +1609,7 @@ class Minor67Default(enum.Enum):
 
 # -----------------------------------------------------------------------------
 
-
-class RomanException(exceptions21.Music21Exception):
-    pass
-
-
-class RomanNumeralException(exceptions21.Music21Exception):
+class RomanNumeralException(ValueError, exceptions21.Music21Exception):
     pass
 
 
@@ -1281,7 +1645,6 @@ class RomanNumeral(harmony.Harmony):
     >>> roman.RomanNumeral('v64', 'c').pitches
     (<music21.pitch.Pitch D4>, <music21.pitch.Pitch G4>, <music21.pitch.Pitch B-4>)
 
-
     If no Key is given then it exists as a theoretical, keyless RomanNumeral;
     e.g., V in any key.  But when realized, keyless RomanNumerals are
     treated as if they are in C major.
@@ -1299,7 +1662,7 @@ class RomanNumeral(harmony.Harmony):
     >>> V.scaleDegree
     5
 
-    Default key is C Major
+    The default key is C Major
 
     >>> for p in V.pitches:
     ...     p
@@ -1346,7 +1709,7 @@ class RomanNumeral(harmony.Harmony):
     >>> [str(p) for p in minorV.pitches]
     ['F#4', 'A4', 'B4', 'D5']
 
-    (We will do this `str(p) for p in...` thing enough that let's make a helper function:)
+    (We will do this `str(p) for p in` thing enough that let's make a helper function:)
 
     >>> def cp(rn_in):  # cp = chord pitches
     ...     return [str(p) for p in rn_in.pitches]
@@ -1378,7 +1741,6 @@ class RomanNumeral(harmony.Harmony):
     >>> cp(minorSharpSix)
     ['C#5', 'E5', 'G#5']
 
-
     These rules can be changed by passing in a `sixthMinor` or `seventhMinor` parameter set to
     a member of :class:`music21.roman.Minor67Default`:
 
@@ -1388,7 +1750,7 @@ class RomanNumeral(harmony.Harmony):
 
     For instance, if you prefer a harmonic minor context where VI (or vi) always refers
     to the lowered 6 and viio (or VII) always refers to the raised 7, send along
-    `sixthMinor=roman.Minor67Default.FLAT` and `seventhMinor=roman.Minor67Default.SHARP`
+    `sixthMinor=roman.Minor67Default.FLAT` and `seventhMinor=roman.Minor67Default.SHARP`.
 
     >>> dimHarmonicSeven = roman.RomanNumeral('viio', em, seventhMinor=roman.Minor67Default.SHARP)
     >>> cp(dimHarmonicSeven)
@@ -1397,7 +1759,6 @@ class RomanNumeral(harmony.Harmony):
     >>> majHarmonicSeven = roman.RomanNumeral('bVII', em, seventhMinor=roman.Minor67Default.SHARP)
     >>> cp(majHarmonicSeven)
     ['D5', 'F#5', 'A5']
-
 
     >>> majHarmonicSix = roman.RomanNumeral('VI', em, sixthMinor=roman.Minor67Default.FLAT)
     >>> cp(majHarmonicSix)
@@ -1461,7 +1822,7 @@ class RomanNumeral(harmony.Harmony):
     Note in the above example we passed in a Scale object not a Key.  This can be used
     in the theoretical case of applying roman numerals in 7-note scales that are not
     major or minor.  (see the documentation for the
-    :attr:`~music21.roman.RomanNumeral.scaleCardinality attribute for scales other than
+    :attr:`~music21.roman.RomanNumeral.scaleCardinality` attribute for scales other than
     7-note scales).
 
     Half-diminished seventh chords can be written with either `ø` or `/o` symbol:
@@ -1471,6 +1832,16 @@ class RomanNumeral(harmony.Harmony):
     >>> cp(roman.RomanNumeral('vii/o7', 'F'))
     ['E5', 'G5', 'B-5', 'D6']
 
+    RomanNumeral objects can also be created with an int (number)
+    for the scale degree:
+
+    >>> majorKeyObj = key.Key('C')
+    >>> roman.RomanNumeral(1, majorKeyObj)
+    <music21.roman.RomanNumeral I in C major>
+
+    >>> minorKeyObj = key.Key('c')
+    >>> roman.RomanNumeral(1, minorKeyObj)
+    <music21.roman.RomanNumeral i in c minor>
 
     A little modal mixture:
 
@@ -1557,7 +1928,7 @@ class RomanNumeral(harmony.Harmony):
     >>> susChord.root()
     <music21.pitch.Pitch C4>
 
-    Changed in v.7.3 -- figures such as 'V54' now yield the same result:
+    Figures such as 'V54' give the same result:
 
     >>> anotherSus = roman.RomanNumeral('V54', key.Key('C'))
     >>> anotherSus.pitches
@@ -1597,7 +1968,8 @@ class RomanNumeral(harmony.Harmony):
     >>> rn_minor_64_secondary.secondaryRomanNumeral
     <music21.roman.RomanNumeral V in e minor>
 
-    Dominant 7ths can be specified by putting d7 at end:
+    Dominant 7ths can be specified by the character 'd' followed by the figure
+    indicating the inversion of the chord:
 
     >>> r = roman.RomanNumeral('bVIId7', key.Key('B-'))
     >>> r.figure
@@ -1606,13 +1978,20 @@ class RomanNumeral(harmony.Harmony):
     >>> cp(r)
     ['A-5', 'C6', 'E-6', 'G-6']
 
-    >>> r = roman.RomanNumeral('VId7')
+    >>> r = roman.RomanNumeral('VId42')
     >>> r.figure
-    'VId7'
+    'VId42'
 
     >>> r.key = key.Key('B-')
     >>> cp(r)
-    ['G5', 'B5', 'D6', 'F6']
+    ['F5', 'G5', 'B5', 'D6']
+
+    >>> r = roman.RomanNumeral('IVd43', key.Key('B-'))
+    >>> r.figure
+    'IVd43'
+
+    >>> cp(r)
+    ['B-4', 'D-5', 'E-5', 'G5']
 
     >>> r2 = roman.RomanNumeral('V42/V7/vi', key.Key('C'))
     >>> cp(r2)
@@ -1623,7 +2002,6 @@ class RomanNumeral(harmony.Harmony):
 
     >>> r2.secondaryRomanNumeral.secondaryRomanNumeral
     <music21.roman.RomanNumeral vi in C major>
-
 
     The I64 chord can also be specified as Cad64, which
     simply parses as I64:
@@ -1647,7 +2025,6 @@ class RomanNumeral(harmony.Harmony):
     <music21.roman.RomanNumeral Cad64/V in c minor>
     >>> cp(r)
     ['D5', 'G5', 'B5']
-
 
     In a major context, i7 and iv7 and their inversions are treated as minor-7th
     chords:
@@ -1677,11 +2054,10 @@ class RomanNumeral(harmony.Harmony):
     >>> cp(roman.RomanNumeral('i#7', 'C'))
     ['C4', 'E-4', 'G4', 'B#4']
 
-    In minor it's just fine, well, as fine:
+    In minor, it's just fine.  I mean, just as fine:
 
     >>> cp(roman.RomanNumeral('i#7', 'c'))
     ['C4', 'E-4', 'G4', 'B4']
-
 
     >>> cp(roman.RomanNumeral('i42[#7]', 'C'))
     ['B4', 'C5', 'E-5', 'G5']
@@ -1698,15 +2074,12 @@ class RomanNumeral(harmony.Harmony):
     >>> cp(roman.RomanNumeral('i7[#7]', 'c'))
     ['C4', 'E-4', 'G4', 'B4']
 
-
     Other inversions are the same as with major keys:
 
     >>> cp(roman.RomanNumeral('i65[#7]', 'c'))
     ['E-4', 'G4', 'B4', 'C5']
     >>> cp(roman.RomanNumeral('i43[#7]', 'c'))
     ['G4', 'B4', 'C5', 'E-5']
-
-
 
     The RomanNumeral constructor accepts a keyword 'updatePitches' which is
     passed to harmony.Harmony. By default, it
@@ -1716,7 +2089,7 @@ class RomanNumeral(harmony.Harmony):
     >>> r.pitches
     ()
 
-    Equality:
+    **Equality**
 
     Two RomanNumerals compare equal if their `NotRest` components
     (noteheads, beams, expressions, articulations, etc.) are equal
@@ -1744,15 +2117,23 @@ class RomanNumeral(harmony.Harmony):
     >>> rn2 == rn4
     True
 
-    Changed in v6.5 -- caseMatters is keyword only. It along with sixthMinor and
-    seventhMinor are now the only allowable keywords to pass in.
+    >>> rn5 = roman.RomanNumeral('bII6', 'c')
+    >>> rn6 = roman.RomanNumeral('bII6', 'c')
+    >>> rn5 == rn6
+    True
+    >>> rn7 = roman.RomanNumeral('N6', 'c')
+    >>> rn5 == rn7
+    False
 
-    Changed in v7 -- RomanNumeral.romanNumeral will always give a "b" for a flattened
-    degree (i.e., '-II' becomes 'bII') as this is what people expect in looking at
-    the figure.
-
-    Changed in v8 -- Figures are now validated as alphanumeric or containing one of
-    the following symbols (after the example "V"):
+    * Changed in v6.5: caseMatters is keyword only. It along with sixthMinor and
+      seventhMinor are now the only allowable keywords to pass in.
+    * Changed in v7: RomanNumeral.romanNumeral will always give a "b" for a flattened
+      degree (i.e., '-II' becomes 'bII') as this is what people expect in looking at
+      the figure.
+    * Changed in v7.3: figures that are not normally used to indicate inversion
+      such as V54 (a suspension) no longer give strange inversions.
+    * Changed in v8: Figures are now validated as alphanumeric or containing one of
+      the following symbols (after the example "V"):
 
     >>> specialCharacterFigure = roman.RomanNumeral('V#+-/[]')
     >>> specialCharacterFigure
@@ -1803,6 +2184,11 @@ class RomanNumeral(harmony.Harmony):
     >>> cp(r)
     ['G5', 'B5', 'D6', 'F6']
 
+    >>> r = roman.RomanNumeral('IVd6/5')
+    >>> r.key = key.Key('Eb')
+    >>> cp(r)
+    ['C5', 'E-5', 'G-5', 'A-5']
+
     >>> r = roman.RomanNumeral('vio', em)
     >>> cp(r)
     ['C#5', 'E5', 'G5']
@@ -1826,11 +2212,12 @@ class RomanNumeral(harmony.Harmony):
 
     (NOTE: all this is omitted -- look at OMIT_FROM_DOCS above)
     '''
-    # TODO: document better! what is inherited and what is new?
+    equalityAttributes = ('figure', 'key')
 
+    # TODO: document better! what is inherited and what is new?
     _alterationRegex = re.compile(r'^(b+|-+|#+)')
     _omittedStepsRegex = re.compile(r'(\[(no[1-9]+)+]\s*)+')
-    _addedStepsRegex = re.compile(r'\[add(b*|-*|#*)(\d+)+]\s*')
+    _addedStepsRegex = re.compile(r'\[add(b*|-*|#*)(\d{1,2})]\s*')
     _bracketedAlterationRegex = re.compile(r'\[(b+|-+|#+)(\d+)]')
     _augmentedSixthRegex = re.compile(r'(It|Ger|Fr|Sw)\+?')
     _romanNumeralAloneRegex = re.compile(r'(IV|I{1,3}|VI{0,2}|iv|i{1,3}|vi{0,2}|N)')
@@ -1838,7 +2225,7 @@ class RomanNumeral(harmony.Harmony):
     _aug6defaultInversions = {'It': '6', 'Fr': '43', 'Ger': '65', 'Sw': '43'}
     _slashedAug6Inv = re.compile(r'(\d)/(\d)')
 
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'addedSteps': '''
             Returns a list of the added steps, each as a tuple of
             modifier as a string (which might be empty) and a chord factor as an int.
@@ -1894,7 +2281,7 @@ class RomanNumeral(harmony.Harmony):
             >>> [p.name for p in rn2.pitches]
             ['G', 'D-', 'F']
 
-            Changed in v6.5 -- always returns a list, even if it is empty.
+            * Changed in v6.5: always returns a list, even if it is empty.
             ''',
         'caseMatters': '''
             Boolean to determine whether the case (upper or lowercase) of the
@@ -1960,7 +2347,7 @@ class RomanNumeral(harmony.Harmony):
 
             Changing this value will not change existing pitches.
 
-            Changed in v6.5 -- always returns a string, never None
+            * Changed in v6.5: always returns a string, never None.
             ''',
         'frontAlterationString': '''
             A string representing the chromatic alteration of a RomanNumeral, if any
@@ -1972,7 +2359,7 @@ class RomanNumeral(harmony.Harmony):
 
             Changing this value will not change existing pitches.
 
-            Changed in v6.5 -- always returns a string, never None
+            * Changed in v6.5: always returns a string, never None.
             ''',
         'frontAlterationTransposeInterval': '''
             An optional :class:`~music21.interval.Interval` object
@@ -2030,7 +2417,6 @@ class RomanNumeral(harmony.Harmony):
 
             >>> roman.RomanNumeral('II', 'C', caseMatters=False).impliedQuality
             ''
-
             ''',
         'impliedScale': '''
             If no key or scale is passed in as the second object, then
@@ -2151,7 +2537,7 @@ class RomanNumeral(harmony.Harmony):
 
             Changing this value will not change existing pitches.
 
-            Changed in v6.5 -- empty RomanNumeral objects get scaleDegree 0, not None.
+            * Changed in v6.5: empty RomanNumeral objects get scaleDegree 0, not None.
             ''',
         'secondaryRomanNumeral': '''
             An optional roman.RomanNumeral object that represents the part
@@ -2206,29 +2592,42 @@ class RomanNumeral(harmony.Harmony):
 
     def __init__(
         self,
-        figure: t.Union[str, int] = '',
-        keyOrScale: t.Optional[t.Union[key.Key, scale.Scale, str]] = None,
+        figure: str|int = '',
+        keyOrScale: key.Key|scale.ConcreteScale|str|None = None,
         *,
         caseMatters=True,
         updatePitches=True,
         sixthMinor=Minor67Default.QUALITY,
         seventhMinor=Minor67Default.QUALITY,
+        **keywords,
     ):
         self.primaryFigure: str = ''
-        self.secondaryRomanNumeral: t.Optional[RomanNumeral] = None
-        self.secondaryRomanNumeralKey: t.Optional['key.Key'] = None
+        self.secondaryRomanNumeral: RomanNumeral|None = None
+        self.secondaryRomanNumeralKey: key.Key|None = None
 
-        self.pivotChord: t.Optional[RomanNumeral] = None
+        self.pivotChord: RomanNumeral|None = None
         self.caseMatters: bool = caseMatters
         self.scaleCardinality: int = 7
 
         if isinstance(figure, int):
-            self.caseMatters = False
             figure = common.toRoman(figure)
+            if self.caseMatters:
+                mode = ''
+                if isinstance(keyOrScale, key.Key):
+                    mode = keyOrScale.mode
+                elif isinstance(keyOrScale, scale.DiatonicScale):
+                    mode = keyOrScale.type
+                elif isinstance(keyOrScale, str) and keyOrScale:
+                    mode = 'major' if keyOrScale[0].isupper() else 'minor'
+                if (
+                    (mode == 'major' and figure in ('II', 'III', 'VI', 'VII'))
+                    or (mode == 'minor' and figure in ('I', 'II', 'IV', 'V'))
+                ):
+                    figure = figure.lower()
 
         # immediately fix low-preference figures
         if isinstance(figure, str):
-            figure = figure.replace('0', 'o')  # viio7
+            figure = re.sub(r'(?<!\d)0', 'o', figure)  # viio7 (but don't alter 10.)
             figure = figure.replace('º', 'o')
             figure = figure.replace('°', 'o')
             # /o is just a shorthand for ø -- so it should not be stored.
@@ -2240,6 +2639,9 @@ class RomanNumeral(harmony.Harmony):
         if not all(char.isalnum() or char in '#°+-/[]' for char in figure):
             # V, b, ø, no, etc. already covered by isalnum()
             raise RomanNumeralException(f'Invalid figure: {figure}')
+        if any(char in 'xyz' for char in figure):
+            # no roman numeral figure contains these letters
+            raise RomanNumeralException(f'Invalid figure: {figure}')
 
         # Store raw figure before calling setKeyOrScale:
         self._figure = figure
@@ -2247,8 +2649,8 @@ class RomanNumeral(harmony.Harmony):
         self._scale = None
         self.scaleDegree: int = 0
         self.frontAlterationString: str = ''
-        self.frontAlterationTransposeInterval: t.Optional[interval.Interval] = None
-        self.frontAlterationAccidental: t.Optional[pitch.Accidental] = None
+        self.frontAlterationTransposeInterval: interval.Interval|None = None
+        self.frontAlterationAccidental: pitch.Accidental|None = None
         self.romanNumeralAlone: str = ''
         self.figuresWritten: str = ''
         self.figuresNotationObj: fbNotation.Notation = _NOTATION_SINGLETON
@@ -2257,45 +2659,39 @@ class RomanNumeral(harmony.Harmony):
 
         self.impliedQuality: str = ''
 
-        self.impliedScale: t.Optional[scale.Scale] = None
+        self.impliedScale: scale.ConcreteScale|None = None
         self.useImpliedScale: bool = False
-        self.bracketedAlterations: t.List[t.Tuple[str, int]] = []
-        self.omittedSteps: t.List[int] = []
-        self.addedSteps: t.List[t.Tuple[str, int]] = []
+        self.bracketedAlterations: list[tuple[str, int]] = []
+        self.omittedSteps: list[int] = []
+        self.addedSteps: list[tuple[str, int]] = []
         # do not update pitches.
         self._parsingComplete = False
         self.key = keyOrScale
         self.sixthMinor = sixthMinor
         self.seventhMinor = seventhMinor
 
-        super().__init__(figure, updatePitches=updatePitches)
+        super().__init__(figure, updatePitches=updatePitches, **keywords)
+        self.writeAsChord = True  # override from Harmony/ChordSymbol
         self._parsingComplete = True
-        self._functionalityScore = None
-        self.editorial.followsKeyChange = False
+        self._functionalityScore: int|None = None
+        self.followsKeyChange: bool = False
 
-    # SPECIAL METHODS #
+    def __eq__(self, other):
+        '''
+        Compare equality, just based on NotRest and on figure and key
+        '''
+        # NotRest == will be used, but the equality attributes of RomanNumeral
+        # will be picked up as well.
+        return note.NotRest.__eq__(self, other)
+
+    def __hash__(self):
+        return id(self) >> 4
 
     def _reprInternal(self):
         if hasattr(self.key, 'tonic'):
             return str(self.figureAndKey)
         else:
             return self.figure
-
-    def __eq__(self, other) -> bool:
-        '''
-        Compare equality, just based on NotRest and on figure and key
-        '''
-        if not isinstance(other, RomanNumeral):
-            return NotImplemented
-        if note.NotRest.__eq__(self, other) is NotImplemented:
-            return NotImplemented
-        if not note.NotRest.__eq__(self, other):
-            return False
-        if self.key != other.key:
-            return False
-        if self.figure != other.figure:
-            return False
-        return True
 
     # PRIVATE METHODS #
     def _parseFigure(self):
@@ -2305,12 +2701,12 @@ class RomanNumeral(harmony.Harmony):
         Called from the superclass, Harmony.__init__()
         '''
         if not isinstance(self._figure, str):  # pragma: no cover
-            raise RomanException(f'got a non-string figure: {self._figure!r}')
+            raise RomanNumeralException(f'got a non-string figure: {self._figure!r}')
 
-        if not self.useImpliedScale:
-            useScale = self._scale
-        else:
+        if self.useImpliedScale:
             useScale = self.impliedScale
+        else:
+            useScale = self._scale
 
         (workingFigure, useScale) = self._correctForSecondaryRomanNumeral(useScale)
 
@@ -2341,7 +2737,7 @@ class RomanNumeral(harmony.Harmony):
         shFig = ','.join(expandShortHand(workingFigure))
         self.figuresNotationObj = fbNotation.Notation(shFig)
 
-    def _setImpliedQualityFromString(self, workingFigure):
+    def _setImpliedQualityFromString(self, workingFigure: str) -> str:
         # major, minor, augmented, or diminished (and half-diminished for 7ths)
         impliedQuality = ''
         # impliedQualitySymbol = ''
@@ -2361,10 +2757,14 @@ class RomanNumeral(harmony.Harmony):
             workingFigure = workingFigure[1:]
             impliedQuality = 'augmented'
             # impliedQualitySymbol = '+'
-        elif workingFigure.endswith('d7'):
+        elif 'd' in workingFigure:
+            m = re.match(r'(?P<leading>.*)d(?P<figure>7|6/?5|4/?3|4/?2|2)$', workingFigure)
+            if m is None:
+                raise RomanNumeralException(
+                    f'Cannot make a dominant-seventh chord out of {workingFigure}. '
+                    "Figure should be in ('7', '65', '43', '42', '2').")
             # this one is different
-            # # TODO(msc): what about d65, etc.?
-            workingFigure = workingFigure[:-2] + '7'
+            workingFigure = m.group('leading') + m.group('figure')
             impliedQuality = 'dominant-seventh'
             # impliedQualitySymbol = '(dom7)'
         elif self.caseMatters and self.romanNumeralAlone.upper() == self.romanNumeralAlone:
@@ -2374,7 +2774,7 @@ class RomanNumeral(harmony.Harmony):
         self.impliedQuality = impliedQuality
         return workingFigure
 
-    def _correctBracketedPitches(self):
+    def _correctBracketedPitches(self) -> None:
         # correct bracketed figures
         if not self.bracketedAlterations:
             return
@@ -2391,7 +2791,7 @@ class RomanNumeral(harmony.Harmony):
                 else:
                     alterPitch.accidental.set(alterPitch.accidental.alter + newAccidental.alter)
 
-    def _findSemitoneSizeForQuality(self, impliedQuality):
+    def _findSemitoneSizeForQuality(self, impliedQuality: str) -> tuple[int, ...]:
         '''
         Given an implied quality, return the number of semitones that should be included.
 
@@ -2425,7 +2825,10 @@ class RomanNumeral(harmony.Harmony):
 
         >>> r._findSemitoneSizeForQuality('minor-seventh')
         (3, 7, 10)
+
+        (This is in OMIT_FROM_etc.)
         '''
+        correctSemitones: tuple[int, ...]
         if impliedQuality == 'major':
             correctSemitones = (4, 7)
         elif impliedQuality == 'minor':
@@ -2445,7 +2848,7 @@ class RomanNumeral(harmony.Harmony):
 
         return correctSemitones
 
-    def _matchAccidentalsToQuality(self, impliedQuality):
+    def _matchAccidentalsToQuality(self, impliedQuality: str) -> None:
         '''
         Fixes notes that should be out of the scale
         based on what the chord "impliedQuality" (major, minor, augmented,
@@ -2476,7 +2879,7 @@ class RomanNumeral(harmony.Harmony):
         >>> ' '.join([p.name for p in r.pitches])
         'C E- G- B--'
         '''
-        def correctFaultyPitch(faultyPitch, inner_correctedSemis):
+        def correctFaultyPitch(faultyPitch: pitch.Pitch, inner_correctedSemis: int):
             if inner_correctedSemis >= 6:
                 inner_correctedSemis = -1 * (12 - inner_correctedSemis)
             elif inner_correctedSemis <= -6:
@@ -2486,7 +2889,7 @@ class RomanNumeral(harmony.Harmony):
                 faultyPitch.accidental = pitch.Accidental(inner_correctedSemis)
             else:
                 acc = faultyPitch.accidental
-                inner_correctedSemis += acc.alter
+                inner_correctedSemis += int(acc.alter)  # no quarter tones here.
                 if inner_correctedSemis >= 6:
                     inner_correctedSemis = -1 * (12 - inner_correctedSemis)
                 elif inner_correctedSemis <= -6:
@@ -2494,7 +2897,7 @@ class RomanNumeral(harmony.Harmony):
 
                 acc.set(inner_correctedSemis)
 
-        def shouldSkipThisChordStep(chordStep) -> bool:
+        def shouldSkipThisChordStep(chordStep: int) -> bool:
             '''
             Skip adjusting chordSteps with explicit accidentals.
 
@@ -2513,11 +2916,9 @@ class RomanNumeral(harmony.Harmony):
         chordStepsToExamine = (3, 5, 7)
         # newPitches = []
 
-        for i in range(len(correctSemitones)):  # 3, 5, possibly 7
-            thisChordStep = chordStepsToExamine[i]
+        for thisChordStep, thisCorrect in zip(chordStepsToExamine, correctSemitones):
             if shouldSkipThisChordStep(thisChordStep):
                 continue
-            thisCorrect = correctSemitones[i]
             thisSemis = self.semitonesFromChordStep(thisChordStep)
             if thisSemis is None:  # no chord step
                 continue
@@ -2525,18 +2926,26 @@ class RomanNumeral(harmony.Harmony):
                 continue
 
             correctedSemis = thisCorrect - thisSemis
-            correctFaultyPitch(self.getChordStep(thisChordStep), correctedSemis)
+            chordStepNotNone = self.getChordStep(thisChordStep)
+            if t.TYPE_CHECKING:
+                assert chordStepNotNone is not None
+            correctFaultyPitch(chordStepNotNone, correctedSemis)
 
         if len(correctSemitones) == 2 and len(self.figuresNotationObj.figures) >= 3:
             # special cases for chords whose 7th does not necessarily match the scale.
             if self.impliedQuality == 'minor' and self.semitonesFromChordStep(7) == 11:
                 # i7 or iv7 chord or their inversions, in a major context.
-                # check first that this isn't on purpose...
+                # check first that this isn't on purpose
                 if not shouldSkipThisChordStep(7):
-                    correctFaultyPitch(self.seventh, -1)
+                    seventhPitch = t.cast(pitch.Pitch, self.seventh)
+                    correctFaultyPitch(seventhPitch, -1)
 
 
-    def _correctForSecondaryRomanNumeral(self, useScale, figure=None):
+    def _correctForSecondaryRomanNumeral(
+        self,
+        useScale: key.Key|scale.ConcreteScale,
+        figure: str|None = None
+    ) -> tuple[str, key.Key|scale.ConcreteScale]:
         '''
         Creates .secondaryRomanNumeral object and .secondaryRomanNumeralKey Key object
         inside the RomanNumeral object (recursively in case of V/V/V/V etc.) and returns
@@ -2548,8 +2957,8 @@ class RomanNumeral(harmony.Harmony):
         If figure is None, uses newFigure.
 
         >>> k = key.Key('C')
-        >>> r = roman.RomanNumeral('I', k)  # will not be used below...
-        >>> r._correctForSecondaryRomanNumeral(k)  # uses 'I'. nothing should change...
+        >>> r = roman.RomanNumeral('I', k)  # will not be used below
+        >>> r._correctForSecondaryRomanNumeral(k)  # uses 'I'. nothing should change
         ('I', <music21.key.Key of C major>)
         >>> r.secondaryRomanNumeral is None
         True
@@ -2569,7 +2978,7 @@ class RomanNumeral(harmony.Harmony):
         >>> r.secondaryRomanNumeralKey
         <music21.key.Key of a minor>
 
-        Recursive...
+        Recursive:
 
         >>> r._correctForSecondaryRomanNumeral(k, 'V7/V/V')
         ('V7', <music21.key.Key of D major>)
@@ -2584,7 +2993,10 @@ class RomanNumeral(harmony.Harmony):
         '''
         if figure is None:
             figure = self._figure
-        match = self._secondarySlashRegex.match(figure)
+        if figure is not None:  # typing
+            match = self._secondarySlashRegex.match(figure)
+        else:
+            match = None
         if match:
             primaryFigure = match.group(1)
             secondaryFigure = match.group(2)
@@ -2605,7 +3017,7 @@ class RomanNumeral(harmony.Harmony):
             else:
                 secondaryMode = 'major'
 
-            # TODO: this should use a KeyCache...
+            # TODO: this should use a KeyCache
             # but lower priority since secondaries are relatively rare
             self.secondaryRomanNumeralKey = key.Key(
                 secondaryRomanNumeral.root().name,
@@ -2618,7 +3030,7 @@ class RomanNumeral(harmony.Harmony):
 
         return (workingFigure, useScale)
 
-    def _parseOmittedSteps(self, workingFigure):
+    def _parseOmittedSteps(self, workingFigure: str) -> str:
         '''
         Remove omitted steps from a working figure and return the remaining figure,
         setting self.omittedSteps to the omitted parts
@@ -2636,7 +3048,6 @@ class RomanNumeral(harmony.Harmony):
         '13b3'
         >>> rn.omittedSteps
         [4, 2, 7]
-
         '''
         omittedSteps = []
         match = self._omittedStepsRegex.search(workingFigure)
@@ -2650,7 +3061,7 @@ class RomanNumeral(harmony.Harmony):
         self.omittedSteps = omittedSteps
         return workingFigure
 
-    def _parseAddedSteps(self, workingFigure):
+    def _parseAddedSteps(self, workingFigure: str) -> str:
         '''
         Remove added steps from a working figure and return the remaining figure,
         setting self.addedSteps to a list of tuples of alteration and number
@@ -2681,7 +3092,7 @@ class RomanNumeral(harmony.Harmony):
         self.addedSteps = addedSteps
         return workingFigure
 
-    def _parseBracketedAlterations(self, workingFigure):
+    def _parseBracketedAlterations(self, workingFigure: str) -> str:
         '''
         remove bracketed alterations from a figure and store them in `.bracketedAlterations`
 
@@ -2690,7 +3101,6 @@ class RomanNumeral(harmony.Harmony):
         '7'
         >>> rn.bracketedAlterations
         [('#', 5), ('b', 3)]
-
         '''
         matches = self._bracketedAlterationRegex.finditer(workingFigure)
         for m in matches:
@@ -2701,7 +3111,7 @@ class RomanNumeral(harmony.Harmony):
         workingFigure = self._bracketedAlterationRegex.sub('', workingFigure)
         return workingFigure
 
-    def _parseFrontAlterations(self, workingFigure):
+    def _parseFrontAlterations(self, workingFigure: str) -> str:
         '''
         removes front alterations from a workingFigure and sets
         `.frontAlterationString`, `.frontAlterationTransposeInterval`
@@ -2728,7 +3138,7 @@ class RomanNumeral(harmony.Harmony):
             group = match.group()
             alteration = len(group)
             if group[0] in ('b', '-'):
-                alteration *= -1  # else sharp...
+                alteration *= -1  # else sharp
             frontAlterationTransposeInterval = interval.intervalFromGenericAndChromatic(
                 interval.GenericInterval(1),
                 interval.ChromaticInterval(alteration),
@@ -2742,7 +3152,11 @@ class RomanNumeral(harmony.Harmony):
 
         return workingFigure
 
-    def _parseRNAloneAmidstAug6(self, workingFigure, useScale):
+    def _parseRNAloneAmidstAug6(
+        self,
+        workingFigure: str,
+        useScale: key.Key|scale.ConcreteScale,
+    ) -> tuple[str, key.Key|scale.ConcreteScale]:
         # noinspection PyShadowingNames
         '''
         Sets and removes from workingFigure the roman numeral alone, possibly
@@ -2767,7 +3181,6 @@ class RomanNumeral(harmony.Harmony):
         >>> rn.scaleDegreeWithAlteration
         (4, <music21.pitch.Accidental sharp>)
 
-
         Working figures might be changed to defaults:
 
         >>> rn = roman.RomanNumeral()
@@ -2787,14 +3200,16 @@ class RomanNumeral(harmony.Harmony):
         romanNormalMatch = self._romanNumeralAloneRegex.match(workingFigure)
         aug6Match = self._augmentedSixthRegex.match(workingFigure)  # 250ns not worth short-circuit
 
-        if not romanNormalMatch and not aug6Match:
-            raise RomanException(f'No roman numeral found in {workingFigure!r}')  # pragma: no cover
+        if not romanNormalMatch and not aug6Match:  # pragma: no cover
+            raise RomanNumeralException(f'No roman numeral found in {workingFigure!r}')
 
         if aug6Match:
             # NB -- could be Key or Scale
             if ((isinstance(useScale, key.Key) and useScale.mode == 'major')
-                    or ('DiatonicScale' in useScale.classes and useScale.type == 'major')):
-                useScale = key.Key(useScale.tonic, 'minor')
+                    or (isinstance(useScale, scale.DiatonicScale)
+                        and useScale.type == 'major'
+                        and useScale.tonic is not None)):
+                useScale = key.Key(useScale.tonic, 'minor')  # type: ignore  # just said not None
                 self.impliedScale = useScale
                 self.useImpliedScale = True
 
@@ -2803,7 +3218,7 @@ class RomanNumeral(harmony.Harmony):
                     secondary_tonic = self.secondaryRomanNumeralKey.tonic
                     self.secondaryRomanNumeralKey = key.Key(secondary_tonic, 'minor')
 
-            aug6type: t.Literal['It', 'Ger', 'Fr', 'Sw'] = aug6Match.group(1)
+            aug6type: t.Literal['It', 'Ger', 'Fr', 'Sw'] = aug6Match.group(1)  # type: ignore
 
             if aug6type in ('It', 'Ger'):
                 self.scaleDegree = 4
@@ -2824,7 +3239,7 @@ class RomanNumeral(harmony.Harmony):
                   and aug6type != 'It'
                   and workingFigure[0] == '6'
                   and (len(workingFigure) < 2
-                        or not workingFigure[1].isdigit())):
+                       or not workingFigure[1].isdigit())):
                 # Fr6 => Fr43
                 workingFigure = self._aug6defaultInversions[aug6type] + workingFigure[1:]
 
@@ -2836,14 +3251,21 @@ class RomanNumeral(harmony.Harmony):
                 fixTuple = ('#', 3)
                 self.bracketedAlterations.append(fixTuple)
         else:
+            if t.TYPE_CHECKING:
+                assert romanNormalMatch is not None
             romanNumeralAlone = romanNormalMatch.group(1)
+            workingFigure = workingFigure[romanNormalMatch.end():]
+            if workingFigure[:1] in ('I', 'V', 'X', 'i', 'v'):
+                raise RomanNumeralException(f'Invalid figure: {self.figure}')
             self.scaleDegree = common.fromRoman(romanNumeralAlone)
-            workingFigure = self._romanNumeralAloneRegex.sub('', workingFigure)
             self.romanNumeralAlone = romanNumeralAlone
 
         return workingFigure, useScale
 
-    def adjustMinorVIandVIIByQuality(self, useScale):
+    def adjustMinorVIandVIIByQuality(
+        self,
+        useScale: key.Key|scale.ConcreteScale
+    ) -> None:
         '''
         Fix minor vi and vii to always be #vi and #vii if `.caseMatters`.
 
@@ -2857,7 +3279,6 @@ class RomanNumeral(harmony.Harmony):
         >>> rn.frontAlterationAccidental
         <music21.pitch.Accidental sharp>
 
-
         >>> rn = roman.RomanNumeral()
         >>> rn.scaleDegree = 6
         >>> rn.impliedQuality = 'major'
@@ -2867,16 +3288,20 @@ class RomanNumeral(harmony.Harmony):
         >>> rn.frontAlterationAccidental is None
         True
 
-        Changed in v.6.4: public function became hook to private function having the actual guts
+        Note that this function is not called in parsing, but a private function having the
+        guts of this function is called.
+
+        * Changed in v6.5: public function became hook to private function having the actual guts.
         '''
         unused_workingFigure = self._adjustMinorVIandVIIByQuality('', useScale)
 
-    def _adjustMinorVIandVIIByQuality(self, workingFigure, useScale) -> str:
+    def _adjustMinorVIandVIIByQuality(
+        self,
+        workingFigure: str,
+        useScale: key.Key|scale.ConcreteScale
+    ) -> str:
         '''
         Fix minor vi and vii to always be #vi and #vii if `.caseMatters`.
-
-        Made private in v.6.4 when `workingFigure` was added to the signature
-        and returned.
 
         Altering `workingFigure` became necessary to handle these chromatic figures:
         https://github.com/cuthbertLab/music21/issues/437
@@ -2896,9 +3321,17 @@ class RomanNumeral(harmony.Harmony):
         >>> rn = roman.RomanNumeral('viio##853', 'a')
         >>> ' '.join([p.name for p in rn.pitches])
         'G# B D G##'
+
+        * Changed in v6.5: Made private when `workingFigure`
+          was added to the signature and returned.
         '''
-        def sharpen(wFig):
+        def sharpen(wFig: str) -> str:
             changeFrontAlteration(interval.Interval('A1'), 1)
+
+            # changing the working figure is important if the private function is called
+            # on its own (as happens in parse figure).  It doesn't have any effect if
+            # calling the public adjustMinorVIandVIIByQuality.
+
             # If root is in the figure, lower the root to avoid double-sharpening
             if '##' in wFig:
                 wFig = wFig.replace('##8', '#8')
@@ -2915,13 +3348,17 @@ class RomanNumeral(harmony.Harmony):
         # def flatten():
         #    changeFrontAlteration(interval.Interval('-A1'), -1)
 
-        def changeFrontAlteration(intV, alter):
+        def changeFrontAlteration(intV: interval.Interval, alter: int):
             # fati = front alteration transpose interval
             fati = self.frontAlterationTransposeInterval
             if fati:
                 newFati = interval.add([fati, intV])
                 self.frontAlterationTransposeInterval = newFati
-                self.frontAlterationAccidental.alter = self.frontAlterationAccidental.alter + alter
+                if self.frontAlterationAccidental is None:  # pragma: no check
+                    raise TypeError(
+                        'Cannot have a RN with frontAlterationTransposeInterval and no accidental'
+                    )
+                self.frontAlterationAccidental.alter += alter
                 if self.frontAlterationAccidental.alter == 0:
                     self.frontAlterationTransposeInterval = None
                     self.frontAlterationAccidental = None
@@ -2937,7 +3374,7 @@ class RomanNumeral(harmony.Harmony):
         if not self.caseMatters:
             return workingFigure
 
-        # THIS IS WHERE sixthMinor and seventhMinor goes...
+        # THIS IS WHERE sixthMinor and seventhMinor goes
         if self.scaleDegree == 6:
             minorDefault = self.sixthMinor
         else:
@@ -2974,16 +3411,17 @@ class RomanNumeral(harmony.Harmony):
             else:
                 return workingFigure
 
-    def _updatePitches(self):
+    def _updatePitches(self) -> None:
         '''
         Utility function to update the pitches to the new figure etc.
         '''
+        useScale: key.Key|scale.ConcreteScale
         if self.secondaryRomanNumeralKey is not None:
             useScale = self.secondaryRomanNumeralKey
-        elif not self.useImpliedScale:
-            useScale = self.key
-        else:
+        elif self.useImpliedScale and self.impliedScale is not None:
             useScale = self.impliedScale
+        else:
+            useScale = self.key
 
         # should be 7 but hey, octatonic scales, etc.
         # self.scaleCardinality = len(useScale.pitches) - 1
@@ -2993,18 +3431,19 @@ class RomanNumeral(harmony.Harmony):
             self.scaleCardinality = useScale.getDegreeMaxUnique()
 
         bassScaleDegree = self.bassScaleDegreeFromNotation(self.figuresNotationObj)
-        bassPitch = useScale.pitchFromDegree(bassScaleDegree, direction=scale.Direction.ASCENDING)
-        pitches = [bassPitch]
+        bassPitch = t.cast(pitch.Pitch, useScale.pitchFromDegree(
+            bassScaleDegree, direction=scale.Direction.ASCENDING))
+        pitches: list[pitch.Pitch] = [bassPitch]
         lastPitch = bassPitch
         numberNotes = len(self.figuresNotationObj.numbers)
 
         for j in range(numberNotes):
             i = numberNotes - j - 1
             thisScaleDegree = (bassScaleDegree
-                                + self.figuresNotationObj.numbers[i]
-                                - 1)
-            newPitch = useScale.pitchFromDegree(thisScaleDegree,
-                                                direction=scale.Direction.ASCENDING)
+                               + t.cast(int, self.figuresNotationObj.numbers[i])
+                               - 1)
+            newPitch = t.cast(pitch.Pitch, useScale.pitchFromDegree(
+                thisScaleDegree, direction=scale.Direction.ASCENDING))
             pitchName = self.figuresNotationObj.modifiers[i].modifyPitchName(newPitch.name)
             newNewPitch = pitch.Pitch(pitchName)
             newNewPitch.octave = newPitch.octave
@@ -3013,16 +3452,21 @@ class RomanNumeral(harmony.Harmony):
             pitches.append(newNewPitch)
             lastPitch = newNewPitch
 
-        if self.frontAlterationTransposeInterval:
-            newPitches = []
+        if (self.frontAlterationTransposeInterval
+                and self.frontAlterationTransposeInterval.semitones != 0):
+            chord_map = chord.tools.allChordSteps(chord.Chord(pitches))
+            non_alter = (
+                chord_map.get(7, None),
+                chord_map.get(2, None),  # 9th
+                chord_map.get(4, None),  # 11th
+                chord_map.get(6, None),  # 13th
+            )
             for thisPitch in pitches:
-                newPitch = thisPitch.transpose(self.frontAlterationTransposeInterval)
-                newPitches.append(newPitch)
-            self.pitches = newPitches
-        else:
-            self.pitches = pitches
+                if thisPitch not in non_alter:
+                    self.frontAlterationTransposeInterval.transposePitch(thisPitch, inPlace=True)
+        self.pitches = tuple(pitches)  # unnecessary tuple; mypy properties different typing bug
 
-        if self.figuresNotationObj.numbers not in FIGURES_IMPLYING_BASS:
+        if self.figuresNotationObj.numbers not in FIGURES_IMPLYING_ROOT:
             # Avoid deriving a nonsense root later
             self.root(self.bass())
 
@@ -3038,16 +3482,15 @@ class RomanNumeral(harmony.Harmony):
         if self.omittedSteps:
             omittedPitches = []
             for thisCS in self.omittedSteps:
-                # getChordStep may return False
                 p = self.getChordStep(thisCS)
-                if p not in (False, None):
+                if p is not None:
                     omittedPitches.append(p.name)
 
             newPitches = []
             for thisPitch in self.pitches:
                 if thisPitch.name not in omittedPitches:
                     newPitches.append(thisPitch)
-            self.pitches = newPitches
+            self.pitches = tuple(newPitches)
 
         if self.addedSteps:
             for addAccidental, stepNumber in self.addedSteps:
@@ -3056,14 +3499,20 @@ class RomanNumeral(harmony.Harmony):
                 else:
                     alteration = addAccidental.count('#')
                 thisScaleDegree = (self.scaleDegree + stepNumber - 1)
-                addedPitch = useScale.pitchFromDegree(thisScaleDegree,
-                                                      direction=scale.Direction.ASCENDING)
+                addedPitch = t.cast(pitch.Pitch, useScale.pitchFromDegree(
+                    thisScaleDegree, direction=scale.Direction.ASCENDING))
                 if addedPitch.accidental is not None:
                     addedPitch.accidental.alter += alteration
                 else:
                     addedPitch.accidental = pitch.Accidental(alteration)
 
                 while addedPitch.ps < bassPitch.ps:
+                    addedPitch.octave += 1
+
+                if (addedPitch.ps == bassPitch.ps
+                        and addedPitch.diatonicNoteNum < bassPitch.diatonicNoteNum):
+                    # RN('IV[add#7]', 'C') would otherwise result
+                    # in E#4 as bass, not E#5 as highest note.
                     addedPitch.octave += 1
 
                 if addedPitch not in self.pitches:
@@ -3074,24 +3523,50 @@ class RomanNumeral(harmony.Harmony):
                 f'_updatePitches() was unable to derive pitches from the figure: {self.figure!r}'
             )  # pragma: no cover
 
+    def transpose(self, value, *, inPlace=False) -> t.Self|None:
+        '''
+        Overrides :meth:`~music21.harmony.Harmony.transpose` so that `key`
+        attribute is transposed as well.
+
+        >>> rn = roman.RomanNumeral('I', 'C')
+        >>> rn
+        <music21.roman.RomanNumeral I in C major>
+        >>> rn.transpose(4)
+        <music21.roman.RomanNumeral I in E major>
+        >>> rn.transpose(-4, inPlace=True)
+        >>> rn
+        <music21.roman.RomanNumeral I in A- major>
+        '''
+        post = super().transpose(value, inPlace=inPlace)
+        if not inPlace:
+            post.key = self.key.transpose(value, inPlace=False)
+            return post
+        else:
+            self.key = self.key.transpose(value, inPlace=False)
+            return None
+
 
     # PUBLIC PROPERTIES #
 
     @property
-    def romanNumeral(self):
+    def romanNumeral(self) -> str:
         '''
-        Read-only property that returns either the romanNumeralAlone (e.g. just
-        II) or the frontAlterationAccidental.modifier (with 'b' for '-') + romanNumeralAlone
-        (e.g. #II, bII)
+        Read-only property that returns the roman numeral stripped of figures (7, 65, etc.) with
+        any frontAlterationAccidental.modifier with 'b' for '-' (but with some caveats
+        for minor that make it easier to for other parsers, see below).
 
-        >>> from music21 import roman
         >>> rn = roman.RomanNumeral('#II7')
         >>> rn.romanNumeral
         '#II'
 
-        >>> rn = roman.RomanNumeral('Ger+6')
+        Diminished and augmented symbols are removed.
+
+        >>> rn = roman.RomanNumeral('viio')
         >>> rn.romanNumeral
-        'Ger'
+        'vii'
+
+        Double flats can be written as either `bb` or `--` in instantiation,
+        but will show `bb` on output, and applied chord's tonicized goals are removed.
 
         >>> rn = roman.RomanNumeral('bbII/V')
         >>> rn.romanNumeral
@@ -3100,11 +3575,58 @@ class RomanNumeral(harmony.Harmony):
         >>> rn.romanNumeral
         'bbII'
 
+        Augmented-sixth chord symbols (German, French, etc.) are considered Roman numerals.
+        This behavior may change at a future date.
+
+        >>> rn = roman.RomanNumeral('Ger+6')
+        >>> rn.romanNumeral
+        'Ger'
+
+
+        The accidental in `.romanNumeral` is the accidental needed compared to the standard scale
+        degree in major or *natural minor*. It will resolve to the same root
+        only if sixthMinor=FLAT and seventhMinor=FLAT are both used.
+
+        For instance, in c minor, with natural-minor diatonic 6̂ = A♭,
+        RomanNumeral('vi', 'c') has root A♮ — a raised sixth degree — interpreted using QUALITY
+        since this is the only normally used minor triad on the sixth scale degree.
+        However because A♮ is raised compared to the natural minor, .romanNumeral returns '#vi'
+        even though no # was used in the construction.
+
+        >>> a_min = roman.RomanNumeral('vi', 'c')
+        >>> ' '.join(p.name for p in a_min.pitches)
+        'A C E'
+        >>> a_min.romanNumeral
+        '#vi'
+
+        On the other hand, RomanNumeral('bVI', 'c', sixthMinor=CAUTIONARY) has
+        root A♭ which is part of the natural minor scale, so .romanNumeral returns
+        'VI' even though a b *was* written in the original.
+
+        >>> ab_maj = roman.RomanNumeral('bVI', 'c',
+        ...                             sixthMinor=roman.Minor67Default.CAUTIONARY)
+        >>> ' '.join(p.name for p in ab_maj.pitches)
+        'A- C E-'
+        >>> ab_maj.romanNumeral
+        'VI'
+
+        To get back the notation as it was originally written, use
+        :attr:`~music21.roman.RomanNumeral.figure`
+        (if you also want any inversion marks, etc.) or combine
+        `frontAlterationString` with `romanNumeralAlone`:
+
+        >>> a_min.frontAlterationString + a_min.romanNumeralAlone
+        'vi'
+        >>> ab_maj.frontAlterationString + ab_maj.romanNumeralAlone
+        'bVI'
+
         OMIT_FROM_DOCS
 
         >>> rn.romanNumeral = 'V'
         Traceback (most recent call last):
         ValueError: Cannot set romanNumeral property of RomanNumeral objects
+
+        (This is in OMIT_FROM_etc.)
         '''
         if self.romanNumeralAlone in ('Ger', 'Sw', 'It', 'Fr'):
             return self.romanNumeralAlone
@@ -3115,31 +3637,51 @@ class RomanNumeral(harmony.Harmony):
                 + self.romanNumeralAlone)
 
     @romanNumeral.setter
-    def romanNumeral(self, value):
+    def romanNumeral(self, value: str):
         raise ValueError('Cannot set romanNumeral property of RomanNumeral objects')
 
     @property
-    def figure(self):
+    def figure(self) -> str:
         '''
         Gets or sets the entire figure (the whole enchilada).
         (these docs are overridden below)
         '''
-        return self._figure
+        return self._figure or ''
 
     @figure.setter
-    def figure(self, newFigure):
+    def figure(self, newFigure: str):
         self._figure = newFigure
         if self._parsingComplete:
             self.bracketedAlterations = []
+            self.secondaryRomanNumeral = None
+            self.secondaryRomanNumeralKey = None
+            self._setImpliedScaleFromKey()
+            self._overrides.pop('root', None)
             self._parseFigure()
             self._updatePitches()
 
+    def _setImpliedScaleFromKey(self) -> None:
+        '''
+        Sets `.useImpliedScale` and `.impliedScale` from the key or scale:
+        with no key, or with an abstract scale, the numeral is spelled in
+        that scale on C.
+        '''
+        keyOrScale = self._scale
+        if keyOrScale is None:
+            self.useImpliedScale = True
+            self.impliedScale = scale.MajorScale('C')
+        elif hasattr(keyOrScale, 'isConcrete') and not keyOrScale.isConcrete:
+            self.useImpliedScale = True
+            self.impliedScale = keyOrScale.derive(1, 'C')
+        else:
+            self.useImpliedScale = False
+            self.impliedScale = None
+
     @property
-    def figureAndKey(self):
+    def figureAndKey(self) -> str:
         '''
         Returns the figure and the key and mode as a string
 
-        >>> from music21 import roman
         >>> rn = roman.RomanNumeral('V65/V', 'e')
         >>> rn.figureAndKey
         'V65/V in e minor'
@@ -3178,7 +3720,6 @@ class RomanNumeral(harmony.Harmony):
 
         If a new key is set, then the pitches will probably change:
 
-        >>> from music21 import roman
         >>> r1 = roman.RomanNumeral('V')
 
         (No key means an implicit C-major)
@@ -3217,7 +3758,7 @@ class RomanNumeral(harmony.Harmony):
         existing figure.
         '''
         if keyOrScale == self._scale and keyOrScale is not None:
-            return  # skip...
+            return  # skip
 
         # try to get Scale or Key object from cache: this will offer
         # performance boost as Scale stores cached pitch segments
@@ -3227,20 +3768,30 @@ class RomanNumeral(harmony.Harmony):
             # environLocal.printDebug(['got keyOrScale', keyOrScale])
             try:
                 keyClasses = keyOrScale.classes
-            except:  # pragma: no cover
+            except AttributeError:  # pragma: no cover
                 raise RomanNumeralException(
-                    'Cannot call classes on object {0!r}, send only Key '
-                    'or Scale Music21Objects'.format(keyOrScale))
+                    'Cannot call classes on object '
+                    f'{keyOrScale!r}, send only Key '
+                    'or Scale Music21Objects'
+                )
             if 'Key' in keyClasses:
-                # good to go...
-                if keyOrScale.tonicPitchNameWithCase not in _keyCache:
+                # good to go
+                cacheKey = _keyCacheKey(keyOrScale)
+                if cacheKey not in _keyCache:
                     # store for later
-                    _keyCache[keyOrScale.tonicPitchNameWithCase] = keyOrScale
+                    _keyCache[cacheKey] = keyOrScale
             elif 'Scale' in keyClasses:
-                if keyOrScale.name in _scaleCache:
-                    keyOrScale = _scaleCache[keyOrScale.name]
+                # Need unique 'hash' for each scale. Names is not enough as there are
+                # multiple scales with the same name but different pitches.
+                scaleHash = keyOrScale.name
+                if getattr(keyOrScale, 'isConcrete', False):
+                    scaleHash += '_'.join(
+                        [p.nameWithOctave for p in keyOrScale.pitches]
+                    )
+                if scaleHash in _scaleCache:
+                    keyOrScale = _scaleCache[scaleHash]
                 else:
-                    _scaleCache[keyOrScale.name] = keyOrScale
+                    _scaleCache[scaleHash] = keyOrScale
             else:
                 raise RomanNumeralException(
                     f'Cannot get a key from this object {keyOrScale!r}, send only '
@@ -3250,16 +3801,7 @@ class RomanNumeral(harmony.Harmony):
             pass  # None
             # cache object if passed directly
         self._scale = keyOrScale
-        if (keyOrScale is None
-                or (hasattr(keyOrScale, 'isConcrete')
-                    and not keyOrScale.isConcrete)):
-            self.useImpliedScale = True
-            if self._scale is not None:
-                self.impliedScale = self._scale.derive(1, 'C')
-            else:
-                self.impliedScale = scale.MajorScale('C')
-        else:
-            self.useImpliedScale = False
+        self._setImpliedScaleFromKey()
         # need to permit object creation with no arguments, thus
         # self._figure can be None
         if self._parsingComplete:
@@ -3272,7 +3814,7 @@ class RomanNumeral(harmony.Harmony):
             #     ])
 
     @property
-    def scaleDegreeWithAlteration(self):
+    def scaleDegreeWithAlteration(self) -> tuple[int, pitch.Accidental|None]:
         '''
         Returns a two element tuple of the scale degree and the
         accidental that alters the scale degree for things such as #ii or
@@ -3294,13 +3836,15 @@ class RomanNumeral(harmony.Harmony):
         '''
         return self.scaleDegree, self.frontAlterationAccidental
 
-    def bassScaleDegreeFromNotation(self, notationObject=None):
+    def bassScaleDegreeFromNotation(
+        self,
+        notationObject: fbNotation.Notation|None = None
+    ) -> int:
         '''
         Given a notationObject from
         :class:`music21.figuredBass.notation.Notation`
         return the scaleDegree of the bass.
 
-        >>> from music21 import figuredBass, roman
         >>> fbn = figuredBass.notation.Notation('6,3')
         >>> V = roman.RomanNumeral('V')
         >>> V.bassScaleDegreeFromNotation(fbn)
@@ -3329,18 +3873,17 @@ class RomanNumeral(harmony.Harmony):
         >>> V = roman.RomanNumeral('V54')
         >>> V.bassScaleDegreeFromNotation()
         5
-
-        A bit slow (6 seconds for 1000 operations, but not the bottleneck)
         '''
+        # A bit slow (6 seconds for 1000 operations, but not the bottleneck)
         if notationObject is None:
             notationObject = self.figuresNotationObj
         c = pitch.Pitch('C3')
         cDNN = 22  # cDNN = c.diatonicNoteNum  # always 22
         pitches = [c]
-        if notationObject.numbers not in FIGURES_IMPLYING_BASS:
+        if notationObject.numbers not in FIGURES_IMPLYING_ROOT:
             return self.scaleDegree
         for i in notationObject.numbers:
-            distanceToMove = i - 1
+            distanceToMove = t.cast(int, i) - 1
             newDiatonicNumber = (cDNN + distanceToMove)
 
             newStep, newOctave = interval.convertDiatonicNumberToStep(
@@ -3354,18 +3897,17 @@ class RomanNumeral(harmony.Harmony):
         bassSD = ((self.scaleDegree - staffDistanceFromBassToRoot) %
                   self.scaleCardinality)
         if bassSD == 0:
-            bassSD = 7
+            bassSD = self.scaleCardinality
         return bassSD
 
     @property
-    def functionalityScore(self):
+    def functionalityScore(self) -> int:
         '''
         Return or set a number from 1 to 100 representing the relative
         functionality of this RN.figure (possibly given the mode, etc.).
 
         Numbers are ordinal, not cardinal.
 
-        >>> from music21 import roman
         >>> rn1 = roman.RomanNumeral('V7')
         >>> rn1.functionalityScore
         80
@@ -3397,8 +3939,8 @@ class RomanNumeral(harmony.Harmony):
             return self._functionalityScore
 
         if self.secondaryRomanNumeral:
-            figures = self.figure.split('/')  # error for half-diminished in secondary...
-            score = 100
+            figures = self.figure.split('/')  # error for half-diminished in secondary
+            score = 100.0
             for f in figures:
                 try:
                     scorePart = functionalityScores[f] / 100
@@ -3414,7 +3956,7 @@ class RomanNumeral(harmony.Harmony):
         return score
 
     @functionalityScore.setter
-    def functionalityScore(self, value):
+    def functionalityScore(self, value: int):
         self._functionalityScore = value
 
     def isNeapolitan(self,
@@ -3459,7 +4001,6 @@ class RomanNumeral(harmony.Harmony):
         >>> rn = roman.RomanNumeral('N53')
         >>> rn.isNeapolitan(require1stInversion=False)
         True
-
         '''
         if self.scaleDegree != 2:
             return False
@@ -3521,10 +4062,10 @@ class RomanNumeral(harmony.Harmony):
 
         This list is broadly consistent with (and limited to) borrowing between the major and
         natural minor, except for excluding V (G-B-D) and viio (B-D-F) in minor.
-        There are several borderline caes and this in-/exclusion is all open to debate, of course.
-        The choices here reflect this method's primarily goal to aid anthologizing and
+        There are several borderline cases and this in-/exclusion is all open to debate, of course.
+        The choices here reflect this method's primary goal to aid anthologizing and
         pointing to clear cases of mixture in common practice Classical music.
-        At least in that context, V and viio are not generally regarded as mixure.
+        At least in that context, V and viio are not generally regarded as mixture.
 
         By way of example usage, here are both major and minor versions of the
         tonic and subdominant triads in the major context.
@@ -3620,12 +4161,13 @@ class RomanNumeral(harmony.Harmony):
         >>> roman.RomanNumeral('iv', 'C').key.mode
         'major'
 
+        (This is in OMIT_FROM_etc.)
         '''
 
         if evaluateSecondaryNumeral and self.secondaryRomanNumeral:
             return self.secondaryRomanNumeral.isMixture(evaluateSecondaryNumeral=True)
 
-        if (not self.isTriad) and (not self.isSeventh):
+        if (not self.isTriad()) and (not self.isSeventh()):
             return False
 
         if not self.key or not isinstance(self.key, key.Key):
@@ -3708,7 +4250,7 @@ RomanNumeral.figure.__doc__ = '''
 
     Changing this value will not change existing pitches.
 
-    Changed in v6.5 -- empty RomanNumerals now have figure of '' not None
+    * Changed in v6.5: empty RomanNumerals now have figure of '' not None.
     '''
 
 
@@ -3718,28 +4260,9 @@ RomanNumeral.figure.__doc__ = '''
 class Test(unittest.TestCase):
 
     def testCopyAndDeepcopy(self):
-        '''Test copying all objects defined in this module.
-        '''
-        import sys
-        import types
-        for part in sys.modules[self.__module__].__dict__:
-            match = False
-            for skip in ['_', '__', 'Test', 'Exception']:
-                if part.startswith(skip) or part.endswith(skip):
-                    match = True
-            if match:
-                continue
-            name = getattr(sys.modules[self.__module__], part)
-            # noinspection PyTypeChecker
-            if callable(name) and not isinstance(name, types.FunctionType):
-                try:  # see if obj can be made w/ args
-                    obj = name()
-                except TypeError:
-                    continue
-                i = copy.copy(obj)
-                j = copy.deepcopy(obj)
-                self.assertIsNotNone(i)
-                self.assertIsNotNone(j)
+        from music21.test.commonTest import testCopyAll
+        testCopyAll(self, globals())
+
 
     def testFBN(self):
         fbn = fbNotation.Notation('6,3')
@@ -3844,9 +4367,8 @@ class Test(unittest.TestCase):
                     c.remove(e)
 
     def testScaleDegreesA(self):
-        from music21 import roman
         k = key.Key('f#')  # 3-sharps minor
-        rn = roman.RomanNumeral('V', k)
+        rn = RomanNumeral('V', k)
         self.assertEqual(str(rn.key), 'f# minor')
         self.assertEqual(
             str(rn.pitches),
@@ -3860,8 +4382,7 @@ class Test(unittest.TestCase):
         )
 
     def testNeapolitanAndHalfDiminished(self):
-        from music21 import roman
-        alteredChordHalfDim3rdInv = roman.RomanNumeral(
+        alteredChordHalfDim3rdInv = RomanNumeral(
             'bii/o42', scale.MajorScale('F'))
         self.assertEqual(
             [str(p) for p in alteredChordHalfDim3rdInv.pitches],
@@ -3873,167 +4394,200 @@ class Test(unittest.TestCase):
         self.assertEqual(cn, 'half-diminished seventh chord')
 
     def testOmittedFifth(self):
-        from music21 import roman
         c = chord.Chord('A3 E-4 G-4')
         k = key.Key('b-')
-        rnDim7 = roman.romanNumeralFromChord(c, k)
+        rnDim7 = romanNumeralFromChord(c, k)
         self.assertEqual(rnDim7.figure, 'viio7')
 
     def testAllFormsOfVII(self):
-        from music21 import roman
-
         def p(c):
             return ' '.join([x.nameWithOctave for x in c.pitches])
 
         k = key.Key('c')
-        rn = roman.RomanNumeral('viio', k)
+        rn = RomanNumeral('viio', k)
         self.assertEqual(p(rn), 'B4 D5 F5')
-        rn = roman.RomanNumeral('viio6', k)
+        rn = RomanNumeral('viio6', k)
         self.assertEqual(p(rn), 'D4 F4 B4')
-        rn = roman.RomanNumeral('viio64', k)
+        rn = RomanNumeral('viio64', k)
         self.assertEqual(p(rn), 'F4 B4 D5')
 
-        rn = roman.RomanNumeral('vii', k)
+        rn = RomanNumeral('vii', k)
         self.assertEqual(p(rn), 'B4 D5 F#5')
-        rn = roman.RomanNumeral('vii6', k)
+        rn = RomanNumeral('vii6', k)
         self.assertEqual(p(rn), 'D4 F#4 B4')
-        rn = roman.RomanNumeral('vii64', k)
+        rn = RomanNumeral('vii64', k)
         self.assertEqual(p(rn), 'F#4 B4 D5')
 
-        rn = roman.RomanNumeral('viio7', k)
+        rn = RomanNumeral('viio7', k)
         self.assertEqual(p(rn), 'B4 D5 F5 A-5')
-        rn = roman.RomanNumeral('viio65', k)
+        rn = RomanNumeral('viio65', k)
         self.assertEqual(p(rn), 'D4 F4 A-4 B4')
-        rn = roman.RomanNumeral('viio43', k)
+        rn = RomanNumeral('viio43', k)
         self.assertEqual(p(rn), 'F4 A-4 B4 D5')
-        rn = roman.RomanNumeral('viio42', k)
+        rn = RomanNumeral('viio42', k)
         self.assertEqual(p(rn), 'A-4 B4 D5 F5')
 
-        rn = roman.RomanNumeral('vii/o7', k)
+        rn = RomanNumeral('vii/o7', k)
         self.assertEqual(p(rn), 'B4 D5 F5 A5')
         # noinspection SpellCheckingInspection
-        rn = roman.RomanNumeral('viiø65', k)
+        rn = RomanNumeral('viiø65', k)
         self.assertEqual(p(rn), 'D4 F4 A4 B4')
         # noinspection SpellCheckingInspection
-        rn = roman.RomanNumeral('viiø43', k)
+        rn = RomanNumeral('viiø43', k)
         self.assertEqual(p(rn), 'F4 A4 B4 D5')
-        rn = roman.RomanNumeral('vii/o42', k)
+        rn = RomanNumeral('vii/o42', k)
         self.assertEqual(p(rn), 'A4 B4 D5 F5')
 
-        rn = roman.RomanNumeral('VII', k)
+        rn = RomanNumeral('VII', k)
         self.assertEqual(p(rn), 'B-4 D5 F5')
-        rn = roman.RomanNumeral('VII6', k)
+        rn = RomanNumeral('VII6', k)
         self.assertEqual(p(rn), 'D4 F4 B-4')
-        rn = roman.RomanNumeral('VII64', k)
+        rn = RomanNumeral('VII64', k)
         self.assertEqual(p(rn), 'F4 B-4 D5')
 
-        rn = roman.RomanNumeral('bVII', k)
+        rn = RomanNumeral('bVII', k)
         self.assertEqual(p(rn), 'B--4 D-5 F-5')
-        rn = roman.RomanNumeral('bVII6', k)
+        rn = RomanNumeral('bVII6', k)
         self.assertEqual(p(rn), 'D-4 F-4 B--4')
-        rn = roman.RomanNumeral('bVII64', k)
+        rn = RomanNumeral('bVII64', k)
         self.assertEqual(p(rn), 'F-4 B--4 D-5')
 
-        rn = roman.RomanNumeral('bvii', k)
+        rn = RomanNumeral('bvii', k)
         self.assertEqual(p(rn), 'B-4 D-5 F5')
-        rn = roman.RomanNumeral('bvii6', k)
+        rn = RomanNumeral('bvii6', k)
         self.assertEqual(p(rn), 'D-4 F4 B-4')
-        rn = roman.RomanNumeral('bvii64', k)
+        rn = RomanNumeral('bvii64', k)
         self.assertEqual(p(rn), 'F4 B-4 D-5')
 
-        rn = roman.RomanNumeral('bviio', k)
+        rn = RomanNumeral('bviio', k)
         self.assertEqual(p(rn), 'B-4 D-5 F-5')
-        rn = roman.RomanNumeral('bviio6', k)
+        rn = RomanNumeral('bviio6', k)
         self.assertEqual(p(rn), 'D-4 F-4 B-4')
-        rn = roman.RomanNumeral('bviio64', k)
+        rn = RomanNumeral('bviio64', k)
         self.assertEqual(p(rn), 'F-4 B-4 D-5')
 
-        rn = roman.RomanNumeral('#VII', k)
+        rn = RomanNumeral('#VII', k)
         self.assertEqual(p(rn), 'B4 D#5 F#5')
-        rn = roman.RomanNumeral('#vii', k)
+        rn = RomanNumeral('#vii', k)
         self.assertEqual(p(rn), 'B#4 D#5 F##5')
 
-        rn = roman.RomanNumeral('VII+', k)
+        rn = RomanNumeral('VII+', k)
         self.assertEqual(p(rn), 'B-4 D5 F#5')
 
     def testAllFormsOfVI(self):
-        from music21 import roman
-
         def p(c):
             return ' '.join([x.nameWithOctave for x in c.pitches])
 
         k = key.Key('c')
-        rn = roman.RomanNumeral('vio', k)
+        rn = RomanNumeral('vio', k)
         self.assertEqual(p(rn), 'A4 C5 E-5')
-        rn = roman.RomanNumeral('vio6', k)
+        rn = RomanNumeral('vio6', k)
         self.assertEqual(p(rn), 'C4 E-4 A4')
-        rn = roman.RomanNumeral('vio64', k)
+        rn = RomanNumeral('vio64', k)
         self.assertEqual(p(rn), 'E-4 A4 C5')
 
-        rn = roman.RomanNumeral('vi', k)
+        rn = RomanNumeral('vi', k)
         self.assertEqual(p(rn), 'A4 C5 E5')
-        rn = roman.RomanNumeral('vi6', k)
+        rn = RomanNumeral('vi6', k)
         self.assertEqual(p(rn), 'C4 E4 A4')
-        rn = roman.RomanNumeral('vi64', k)
+        rn = RomanNumeral('vi64', k)
         self.assertEqual(p(rn), 'E4 A4 C5')
 
-        rn = roman.RomanNumeral('vio7', k)
+        rn = RomanNumeral('vio7', k)
         self.assertEqual(p(rn), 'A4 C5 E-5 G-5')
-        rn = roman.RomanNumeral('vio65', k)
+        rn = RomanNumeral('vio65', k)
         self.assertEqual(p(rn), 'C4 E-4 G-4 A4')
-        rn = roman.RomanNumeral('vio43', k)
+        rn = RomanNumeral('vio43', k)
         self.assertEqual(p(rn), 'E-4 G-4 A4 C5')
-        rn = roman.RomanNumeral('vio42', k)
+        rn = RomanNumeral('vio42', k)
         self.assertEqual(p(rn), 'G-4 A4 C5 E-5')
 
-        rn = roman.RomanNumeral('viø7', k)
+        rn = RomanNumeral('viø7', k)
         self.assertEqual(p(rn), 'A4 C5 E-5 G5')
-        rn = roman.RomanNumeral('vi/o65', k)
+        rn = RomanNumeral('vi/o65', k)
         self.assertEqual(p(rn), 'C4 E-4 G4 A4')
-        rn = roman.RomanNumeral('vi/o43', k)
+        rn = RomanNumeral('vi/o43', k)
         self.assertEqual(p(rn), 'E-4 G4 A4 C5')
-        rn = roman.RomanNumeral('viø42', k)
+        rn = RomanNumeral('viø42', k)
         self.assertEqual(p(rn), 'G4 A4 C5 E-5')
 
-        rn = roman.RomanNumeral('VI', k)
+        rn = RomanNumeral('VI', k)
         self.assertEqual(p(rn), 'A-4 C5 E-5')
-        rn = roman.RomanNumeral('VI6', k)
+        rn = RomanNumeral('VI6', k)
         self.assertEqual(p(rn), 'C4 E-4 A-4')
-        rn = roman.RomanNumeral('VI64', k)
+        rn = RomanNumeral('VI64', k)
         self.assertEqual(p(rn), 'E-4 A-4 C5')
 
-        rn = roman.RomanNumeral('bVI', k)
+        rn = RomanNumeral('bVI', k)
         self.assertEqual(p(rn), 'A--4 C-5 E--5')
-        rn = roman.RomanNumeral('bVI6', k)
+        rn = RomanNumeral('bVI6', k)
         self.assertEqual(p(rn), 'C-4 E--4 A--4')
-        rn = roman.RomanNumeral('bVI64', k)
+        rn = RomanNumeral('bVI64', k)
         self.assertEqual(p(rn), 'E--4 A--4 C-5')
 
-        rn = roman.RomanNumeral('bvi', k)
+        rn = RomanNumeral('bvi', k)
         self.assertEqual(p(rn), 'A-4 C-5 E-5')
-        rn = roman.RomanNumeral('bvi6', k)
+        rn = RomanNumeral('bvi6', k)
         self.assertEqual(p(rn), 'C-4 E-4 A-4')
-        rn = roman.RomanNumeral('bvi64', k)
+        rn = RomanNumeral('bvi64', k)
         self.assertEqual(p(rn), 'E-4 A-4 C-5')
 
-        rn = roman.RomanNumeral('bvio', k)
+        rn = RomanNumeral('bvio', k)
         self.assertEqual(p(rn), 'A-4 C-5 E--5')
-        rn = roman.RomanNumeral('bvio6', k)
+        rn = RomanNumeral('bvio6', k)
         self.assertEqual(p(rn), 'C-4 E--4 A-4')
-        rn = roman.RomanNumeral('bvio64', k)
+        rn = RomanNumeral('bvio64', k)
         self.assertEqual(p(rn), 'E--4 A-4 C-5')
 
-        rn = roman.RomanNumeral('#VI', k)
+        rn = RomanNumeral('#VI', k)
         self.assertEqual(p(rn), 'A4 C#5 E5')
-        rn = roman.RomanNumeral('#vi', k)
+        rn = RomanNumeral('#vi', k)
         self.assertEqual(p(rn), 'A#4 C#5 E#5')
 
-        rn = roman.RomanNumeral('VI+', k)
+        rn = RomanNumeral('VI+', k)
         self.assertEqual(p(rn), 'A-4 C5 E5')
 
-    def testAugmented(self):
-        from music21 import roman
+    def testRomanNumeralFromChordRaised67(self):
+        '''
+        Major-quality chords on the raised sixth and seventh scale degrees of
+        a minor key keep their sharp prefix, so their figures round-trip and
+        `.romanNumeral` distinguishes them from the chords on the lowered
+        (natural minor) degrees.
+        https://github.com/cuthbertLab/music21/issues/1349
 
+        This test was AI-assisted (Claude).
+        '''
+        k = key.Key('c')
+        for pitchNames, expectedFigure, expectedRN in [
+            (('A-4', 'C5', 'E-5'), 'bVI', 'VI'),
+            (('A4', 'C#5', 'E5'), '#VI', '#VI'),
+            (('C#4', 'E4', 'A4'), '#VI6', '#VI'),
+            (('E4', 'A4', 'C#5'), '#VI64', '#VI'),
+            (('B-4', 'D5', 'F5'), 'bVII', 'VII'),
+            (('B4', 'D#5', 'F#5'), '#VII', '#VII'),
+            # unchanged: lowercase quality already implies the raised degree
+            (('A4', 'C5', 'E5'), 'vi', '#vi'),
+            (('B4', 'D5', 'F5'), 'viio', '#vii'),
+        ]:
+            with self.subTest(pitches=pitchNames):
+                c = chord.Chord(pitchNames)
+                rn = romanNumeralFromChord(c, k)
+                self.assertEqual(rn.figure, expectedFigure)
+                self.assertEqual(rn.romanNumeral, expectedRN)
+                # the figure must round-trip to the same pitch names under
+                # the convention that romanNumeralFromChord itself uses.
+                roundTrip = RomanNumeral(
+                    rn.figure,
+                    k,
+                    sixthMinor=Minor67Default.CAUTIONARY,
+                    seventhMinor=Minor67Default.CAUTIONARY,
+                )
+                self.assertEqual(
+                    [p_.name for p_ in roundTrip.pitches],
+                    [p_.name for p_ in c.pitches],
+                )
+
+    def testAugmented(self):
         def p(c):
             return ' '.join([x.nameWithOctave for x in c.pitches])
 
@@ -4043,7 +4597,7 @@ class Test(unittest.TestCase):
                     for kStr in (key_in, key_in.upper()):
                         key_obj = key.Key(kStr)
                         rn_str = country + with_plus + figure
-                        rn = roman.RomanNumeral(rn_str, key_obj)
+                        rn = RomanNumeral(rn_str, key_obj)
                         self.assertEqual(p(rn), result)
 
 
@@ -4081,7 +4635,7 @@ class Test(unittest.TestCase):
         for aug6 in augTests:
             rn = RomanNumeral(aug6, c_minor)
             ch = chord.Chord(rn.pitches)
-            # without key...
+            # without key
             rn_out = romanNumeralFromChord(ch)
             if aug6 not in ('Ger7', 'Fr7'):
                 # TODO(msc): fix these -- currently giving iø7 and Iø7 respectively
@@ -4096,7 +4650,9 @@ class Test(unittest.TestCase):
             self.assertEqual(rn.figure, rn_out.figure, f'{aug6}: {rn_out}')
 
     def testSetFigureAgain(self):
-        '''Setting the figure again doesn't double the alterations'''
+        '''
+        Setting the figure again doesn't double the alterations
+        '''
         ger = RomanNumeral('Ger7')
         pitches_before = ger.pitches
         ger.figure = 'Ger7'
@@ -4108,11 +4664,14 @@ class Test(unittest.TestCase):
         self.assertEqual(sharp_four.pitches, pitches_before)
 
     def testZeroForDiminished(self):
-        from music21 import roman
-        rn = roman.RomanNumeral('vii07', 'c')
+        rn = RomanNumeral('vii07', 'c')
         self.assertEqual([p.name for p in rn.pitches], ['B', 'D', 'F', 'A-'])
-        rn = roman.RomanNumeral('vii/07', 'c')
+        rn = RomanNumeral('vii/07', 'c')
         self.assertEqual([p.name for p in rn.pitches], ['B', 'D', 'F', 'A'])
+        # However, when there is a '10' somewhere in the figure, don't replace
+        #   the 0 (this occurs in DCML corpora)
+        rn = RomanNumeral('V7[add10]', 'c')
+        self.assertEqual([p.name for p in rn.pitches], ['G', 'B-', 'B', 'D', 'F'])
 
     def testIII7(self):
         c = chord.Chord(['E4', 'G4', 'B4', 'D5'])
@@ -4135,7 +4694,7 @@ class Test(unittest.TestCase):
     def testAugmentedOctave(self):
         c = chord.Chord(['C4', 'E5', 'G5', 'C#6'])
         k = key.Key('C')
-        f = postFigureFromChordAndKey(c, k)
+        f = _postFigureFromChordAndKey(c, k)
         self.assertEqual(f, '#853')
 
         rn = romanNumeralFromChord(c, k)
@@ -4204,6 +4763,12 @@ class Test(unittest.TestCase):
             # True, minor key:
             self.assertTrue(RomanNumeral(fig, 'a').isMixture())
 
+        # Anything that is neither a triad nor a seventh returns False early.
+        rn = romanNumeralFromChord(chord.Chord('C4 D4 E4'))
+        self.assertFalse(rn.isTriad())
+        self.assertFalse(rn.isSeventh())
+        self.assertFalse(rn.isMixture())
+
     def testMinorTonic7InMajor(self):
         rn = RomanNumeral('i7', 'C')
         pitchStrings = [p.name for p in rn.pitches]
@@ -4265,12 +4830,179 @@ class Test(unittest.TestCase):
         rn3 = romanNumeralFromChord(ch3, 'g')
         self.assertEqual(rn3.figure, 'iv43[#7]')
         new_fig_equals_old_figure(rn3, 'g')
-        # except third-inversion...
+        # except third-inversion
         ch4 = chord.Chord('B4 C5 E-5 G5')
         rn4 = romanNumeralFromChord(ch4, 'g')
         self.assertEqual(rn4.figure, 'iv42[#7]')
         new_fig_equals_old_figure(rn4, 'g')
 
+    def test_addedPitch_sharp7(self):
+        '''
+        Fixes issue #1369
+        '''
+        rn = RomanNumeral('IV[add#7]', 'C')
+        self.assertEqual(rn.bass().nameWithOctave, 'F4')
+        self.assertEqual([p.nameWithOctave for p in rn.pitches],
+                         ['F4', 'A4', 'C5', 'E#5'])
+
+    def test_sevenths_on_alteration(self):
+        rn = RomanNumeral('bII7', 'c')
+        self.assertEqual(rn.seventh.name, 'C')
+        rn = RomanNumeral('bII65', 'c')
+        self.assertEqual(rn.seventh.name, 'C')
+
+        # make sure that it works around octave breaks too.
+        rn = RomanNumeral('bII65', 'b')
+        self.assertEqual(rn.seventh.name, 'B')
+
+        rn = RomanNumeral('bVII7', 'c', seventhMinor=Minor67Default.CAUTIONARY)
+        self.assertEqual(rn.seventh.name, 'A-')
+        rn = RomanNumeral('bVII7', 'C', seventhMinor=Minor67Default.CAUTIONARY)
+        self.assertEqual(rn.seventh.name, 'A')
+
+    def test_int_figure_case_matters(self):
+        '''
+        Fix for https://github.com/cuthbertLab/music21/issues/1450
+        '''
+        minorKeyObj = key.Key('c')
+        rn = RomanNumeral(2, minorKeyObj)
+        self.assertEqual(rn.figure, 'ii')
+        rn = RomanNumeral(2, minorKeyObj, caseMatters=False)
+        self.assertEqual(rn.figure, 'II')
+
+        rn = RomanNumeral(4, 'c')
+        self.assertEqual(rn.figure, 'iv')
+
+        rn = RomanNumeral(6, scale.MajorScale('c'))
+        self.assertEqual(rn.figure, 'vi')
+
+        # Major still works
+        rn = RomanNumeral(4, 'C')
+        self.assertEqual(rn.figure, 'IV')
+
+    def test_scale_caching(self):
+        mcs = scale.ConcreteScale('c', pitches=('C', 'D', 'E', 'F', 'G', 'A', 'B'))
+        rn = mcs.romanNumeral('IV7')
+        self.assertEqual([p.unicodeName for p in rn.pitches], ['F', 'A', 'C', 'E'])
+        mcs = scale.ConcreteScale('c', pitches=('C', 'D', 'E-', 'F', 'G', 'A', 'B'))
+        rn = mcs.romanNumeral('IV7')
+        self.assertEqual([p.unicodeName for p in rn.pitches], ['F', 'A', 'C', 'E♭'])
+
+    def test_key_cache_mode_not_just_name(self):
+        '''
+        Regression test: the Key cache must distinguish modes that share a
+        tonic name (like C major and C lydian), not just upper/lower case.
+        '''
+        # lydian requested first, then major
+        _keyCache.clear()
+        _scaleCache.clear()
+        lydianFirst = RomanNumeral('I', key.Key('C', 'lydian'))
+        self.assertEqual(lydianFirst.key.mode, 'lydian')
+        majorAfter = RomanNumeral('I', 'C')
+        self.assertEqual(majorAfter.key.mode, 'major')
+        self.assertEqual([p.name for p in majorAfter.pitches], ['C', 'E', 'G'])
+
+        # major requested first, then lydian (the reverse order)
+        _keyCache.clear()
+        _scaleCache.clear()
+        majorFirst = RomanNumeral('I', 'C')
+        self.assertEqual(majorFirst.key.mode, 'major')
+        lydianAfter = RomanNumeral('I', key.Key('C', 'lydian'))
+        self.assertEqual(lydianAfter.key.mode, 'lydian')
+
+        # both modes can be cached simultaneously without clobbering each other
+        _keyCache.clear()
+        _scaleCache.clear()
+        cLydian = RomanNumeral('I', key.Key('C', 'lydian'))
+        cMajor = RomanNumeral('I', key.Key('C', 'major'))
+        cMinor = RomanNumeral('i', key.Key('c', 'minor'))
+        self.assertEqual(cLydian.key.mode, 'lydian')
+        self.assertEqual(cMajor.key.mode, 'major')
+        self.assertEqual(cMinor.key.mode, 'minor')
+
+        # all three live under distinct cache keys; the mode-qualified 'C lydian'
+        # entry does not clobber the case-only 'C' (major) / 'c' (minor) entries
+        self.assertEqual(set(_keyCache), {'C', 'c', 'C lydian'})
+        self.assertEqual(_keyCache['C'].mode, 'major')
+        self.assertEqual(_keyCache['c'].mode, 'minor')
+        self.assertEqual(_keyCache['C lydian'].mode, 'lydian')
+
+    def test_get_key_from_cache_mode(self):
+        '''
+        Test that `_getKeyFromCache` is
+        not polluted by exotic-mode Keys stored under the bare tonic name.
+        '''
+        _keyCache.clear()
+        # populate the cache with a non-major/minor mode keyed on tonic 'C'
+        _keyCache[_keyCacheKey(key.Key('C', 'lydian'))] = key.Key('C', 'lydian')
+        self.assertEqual(_getKeyFromCache('C').mode, 'major')
+        self.assertEqual(_getKeyFromCache('c').mode, 'minor')
+
+    def testXYZAreNotFigures(self):
+        for fig in ('Ix', 'Iy', 'Iz', 'V7/ix'):
+            with self.subTest(figure=fig):
+                with self.assertRaises(RomanNumeralException):
+                    RomanNumeral(fig, 'C')
+
+    def testPreferSecondaryDominantsSkipsDiatonicChords(self):
+        # https://github.com/cuthbertLab/music21/issues/2053
+        # in minor, the raised sixth and seventh count as diatonic
+        for chordString, keyString, plainFigure, preferredFigure in (
+            ('C4 E4 G4', 'C', 'I', 'I'),
+            ('E-4 G4 B-4', 'c', 'III', 'III'),
+            ('F4 A4 C5', 'c', 'IV', 'IV'),
+            ('D4 F#4 A4', 'C', 'II', 'V/V'),
+            ('F4 A4 C5', 'f', 'I', 'V/iv'),
+        ):
+            with self.subTest(chord=chordString, key=keyString):
+                cObj = chord.Chord(chordString)
+                plain = romanNumeralFromChord(cObj, keyString)
+                self.assertEqual(plain.figure, plainFigure)
+                preferred = romanNumeralFromChord(cObj,
+                                                  keyString,
+                                                  preferSecondaryDominants=True)
+                self.assertEqual(preferred.figure, preferredFigure)
+
+    def testNumeralsPastSevenAreNotFigures(self):
+        for fig in ('VIII', 'viii7', 'IX', 'bVIII', 'V/VIII', 'Vv'):
+            with self.subTest(figure=fig):
+                with self.assertRaises(RomanNumeralException):
+                    RomanNumeral(fig, 'C')
+
+    def testAddedStepsLongDigitRunFailsFast(self):
+        # CodeQL py/redos: (\d+)+ backtracked exponentially on a long unclosed digit run.
+        rn = RomanNumeral()
+        figure = '7[add' + '0' * 40 + 'x]'
+        self.assertEqual(rn._parseAddedSteps(figure), figure)
+        self.assertEqual(rn.addedSteps, [])
+
+    def testSetFigureReparsesSecondaryAndAugmentedSixth(self):
+        '''
+        AI-assisted (Claude).
+        '''
+        def pitchNames(rn: RomanNumeral) -> list[str]:
+            return [p.nameWithOctave for p in rn.pitches]
+
+        for oldFigure, newFigure in [
+            ('V/V', 'V'),
+            ('V7/IV', 'V7/ii'),
+            ('Ger65/V', 'V'),
+            ('Ger65', 'III'),
+            ('It6', 'iii'),
+            ('Fr43', 'bVI'),
+            ('V', 'Ger65'),
+        ]:
+            for keyString in ('C', None):
+                with self.subTest(old=oldFigure, new=newFigure, key=keyString):
+                    rn = RomanNumeral(oldFigure, keyString)
+                    rn.figure = newFigure
+                    fresh = RomanNumeral(newFigure, keyString)
+                    self.assertEqual(pitchNames(rn), pitchNames(fresh))
+                    self.assertEqual(rn.secondaryRomanNumeral, fresh.secondaryRomanNumeral)
+                    self.assertEqual(rn.secondaryRomanNumeralKey,
+                                     fresh.secondaryRomanNumeralKey)
+                    self.assertEqual(rn.useImpliedScale, fresh.useImpliedScale)
+                    self.assertEqual(rn.impliedScale, fresh.impliedScale)
 
 
 class TestExternal(unittest.TestCase):

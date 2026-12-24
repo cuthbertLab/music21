@@ -1,11 +1,10 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         converter/qmConverter.py
-# Purpose:      Example of subclassing Subconverter to parse a new format
+# Purpose:      Example of subclassing SubConverter to parse a new format
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2015 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2015-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -19,13 +18,24 @@ by spaces:
 and turns each of them into a quarter note in octave 4 in 4/4.
 
 Consult the code to see how it works.  To use, call
-`converter.registerSubconverter(converter.qmConverter.QMConverter)`
+`converter.registerSubConverter(converter.qmConverter.QMConverter)`
 then `myStream = converter.parse('quarterMusic: C E G D F')`
-
 '''
-from music21 import converter, note, stream, meter, environment
+from __future__ import annotations
 
-environLocal = environment.Environment()
+from io import IOBase
+import pathlib
+import typing as t
+
+from music21 import converter
+from music21 import meter
+from music21 import note
+from music21 import stream
+
+if t.TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from music21 import base
 
 
 class QMConverter(converter.subConverters.SubConverter):
@@ -33,7 +43,11 @@ class QMConverter(converter.subConverters.SubConverter):
     registerInputExtensions = ('qm',)
     registerOutputExtensions = ('qm',)
 
-    def parseData(self, strData, number=None):
+    def parseData(  # type: ignore[override]
+        self,
+        dataString: str,
+        number: int|None = None,
+    ) -> None:
         '''
         Parse the data.  The number attribute is not used.
 
@@ -53,8 +67,8 @@ class QMConverter(converter.subConverters.SubConverter):
             {0.0} <music21.note.Note C>
             {1.0} <music21.bar.Barline type=final>
         '''
-        strDataList = strData.split()
-        s = stream.Part()
+        strDataList = dataString.split()
+        s: stream.Part = stream.Part()
         m = meter.TimeSignature('4/4')
         s.insert(0, m)
 
@@ -65,7 +79,12 @@ class QMConverter(converter.subConverters.SubConverter):
 
         self.stream = s.makeMeasures()
 
-    def parseFile(self, filePath, number=None, **keywords):
+    def parseFile(
+        self,
+        filePath: str|pathlib.Path,
+        number: int|None = None,
+        **keywords
+    ) -> None:
         '''
         parse a file from disk.  If QMConverter is registered, then any
         file ending in .qm will automatically be parsed.
@@ -95,19 +114,23 @@ class QMConverter(converter.subConverters.SubConverter):
         with open(filePath, 'r', encoding='utf-8') as f:
             self.parseData(f.read())
 
-    def write(self, obj, fmt, fp=None, subformats=None, **keywords):  # pragma: no cover
-        music = ''
-        if fp is None:
-            fp = environLocal.getTempFile('.qm')
+    def write(
+        self,
+        obj: base.Music21Object,
+        fmt: str|None,
+        fp: str|pathlib.Path|IOBase|None = None,
+        subformats: Iterable[str] = (),
+        **keywords
+    ) -> pathlib.Path:  # pragma: no cover
+        if not isinstance(obj, stream.Stream):
+            obj = stream.Stream(obj)
 
-        for n in obj.flatten().notes:
+        music = ''
+        for n in obj[note.Note]:
             music = music + n.name + ' '
         music += '\n'
 
-        with open(fp, 'w', encoding='utf-8') as f:
-            f.write(music)
-
-        return fp
+        return self.writeDataStream(fp, music)
 
 
 if __name__ == '__main__':
@@ -115,7 +138,7 @@ if __name__ == '__main__':
     music21.mainTest()
 #     from music21 import common
 #
-#     converter.registerSubconverter(QMConverter)
+#     converter.registerSubConverter(QMConverter)
 #
 #     print('\nFILE')
 #     print('+++++++++++++++++++++++++')

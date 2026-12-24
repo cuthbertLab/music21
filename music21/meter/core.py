@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         meter.core.py
 # Purpose:      Component objects for meters
@@ -6,113 +5,117 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2022 Michael Scott Asato Cuthbert
-#               and the music21 Project
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
 This module defines two component objects for defining nested metrical structures:
 :class:`~music21.meter.core.MeterTerminal` and :class:`~music21.meter.core.MeterSequence`.
 '''
-import copy
+from __future__ import annotations
+
+from collections.abc import Sequence
+from functools import lru_cache
 import typing as t
 
-from music21 import prebase
-from music21.common.numberTools import opFrac
-from music21.common.objects import SlottedObjectMixin
 from music21 import common
-from music21 import duration
+from music21.common.numberTools import opFrac
+from music21.common.objects import FrozenObject
+from music21.common.types import OffsetQL, OffsetQLIn
+from music21.duration import FrozenDuration
 from music21 import environment
 from music21.exceptions21 import MeterException
 from music21.meter import tools
+from music21 import prebase
 
 environLocal = environment.Environment('meter.core')
 
+
 # -----------------------------------------------------------------------------
-
-class MeterTerminal(prebase.ProtoM21Object, SlottedObjectMixin):
+class MeterNode:
     '''
-    A MeterTerminal is a nestable primitive of rhythmic division.
+    Contains the attributes and methods that
+    :class:`~music21.meter.core.MeterTerminal` and
+    :class:`~music21.meter.core.MeterSequence` have in common: `duration`,
+    `ratioEqual`, and the `subdivide` methods.
 
-    >>> a = meter.MeterTerminal('2/4')
-    >>> a.duration.quarterLength
-    2.0
-    >>> a = meter.MeterTerminal('3/8')
-    >>> a.duration.quarterLength
-    1.5
-    >>> a = meter.MeterTerminal('5/2')
-    >>> a.duration.quarterLength
-    10.0
+    MeterNode is not to be used on its own.
     '''
+    __slots__ = ()
 
-    # CLASS VARIABLES #
+    # each subclass defines these; theyre declared here just for the type checker
+    @property
+    def numerator(self) -> int:
+        raise NotImplementedError  # pragma: no cover
 
-    __slots__ = (
-        '_denominator',
-        '_duration',
-        '_numerator',
-        '_overriddenDuration',
-        '_weight',
-    )
+    @property
+    def denominator(self) -> int:
+        raise NotImplementedError  # pragma: no cover
 
-    # INITIALIZER #
-    def __init__(self, slashNotation: t.Optional[str] = None, weight=1):
-        # because of how they are copied, MeterTerminals must not have any
-        # initialization parameters without defaults
-        self._duration = None
-        self._numerator = 0
-        self._denominator = 1
-        self._weight = None
-        self._overriddenDuration = None
+    @property
+    def weight(self) -> float:
+        raise NotImplementedError  # pragma: no cover
 
-        if slashNotation is not None:
-            # assign directly to values, not properties, to avoid
-            # calling _ratioChanged more than necessary
-            values = tools.slashToTuple(slashNotation)  # raise MeterException early if problem.
-            self._numerator = values.numerator
-            self._denominator = values.denominator
-
-        self._ratioChanged()  # sets self._duration
-
-        # this will set the underlying weight attribute directly for data checking
-        # explicitly calling base class method to avoid problems
-        # in the derived class MeterSequence
-        self._weight = weight
-
-    # SPECIAL METHODS #
-
-    def __deepcopy__(self, memo=None):
+    @staticmethod
+    @lru_cache(1024)
+    def _durationFromNumeratorDenominator(
+        numerator: int,
+        denominator: int,
+    ) -> FrozenDuration:
         '''
-        Helper method to for the deepcopy function in copy.py.
+        Return the FrozenDuration for a numerator and denominator: 3/8 is a dotted
+        quarter.
 
-        Do not call this directly.
+        Cached, since the same few (1/4, 1/8, 3/8, ...) come up constantly.
 
-        Defining a custom __deepcopy__ here is a performance boost,
-        particularly in not copying _duration, directly assigning _weight, and
-        other benefits.
+        >>> meter.core.MeterTerminal._durationFromNumeratorDenominator(3, 8)
+        <music21.duration.FrozenDuration 1.5>
         '''
-        # call class to get a new, empty instance
-        new = self.__class__()
-        # for name in dir(self):
-        new._numerator = self._numerator
-        new._denominator = self._denominator
-        new._ratioChanged()  # faster than copying dur
-        # new._duration = copy.deepcopy(self._duration, memo)
-        new._weight = self._weight  # these are numbers
-        return new
+        # NOTE: this is a performance critical method.
+        try:
+            return FrozenDuration(quarterLength=(4.0 * numerator) / denominator)
+        except ZeroDivisionError:  # empty MeterSequence
+            return FrozenDuration(quarterLength=0.0)
 
-    def _reprInternal(self):
-        return str(self)
+    @property
+    def duration(self) -> FrozenDuration:
+        '''
+        Returns a :class:`~music21.duration.FrozenDuration` that represents
+        the same length of musical time as this meter terminal
+        (or meter sequence):
 
-    def __str__(self):
-        return str(int(self.numerator)) + '/' + str(int(self.denominator))
+        >>> a = meter.MeterTerminal('3/8')
+        >>> a.duration
+        <music21.duration.FrozenDuration 1.5>
+        >>> a.duration.type
+        'quarter'
+        >>> a.duration.dots
+        1
 
-    def ratioEqual(self, other):
+        Every 3/8 terminal shares the same FrozenDuration object,
+        so changing it would be a disaster. Thus, any change raises an exception:
+
+        >>> a.duration.quarterLength = 5.0
+        Traceback (most recent call last):
+        TypeError: This FrozenDuration instance is immutable.
+
+        If you need a changeable duration, unfreeze it first, and then assign
+        that duration wherever it's needed.
+
+        >>> changeable = a.duration.unfreeze()
+        >>> changeable.quarterLength = 5.0
+        >>> changeable
+        <music21.duration.Duration 5.0>
+
+        * Changed in v11: returns a :class:`~music21.duration.FrozenDuration`.
+        '''
+        return self._durationFromNumeratorDenominator(self.numerator, self.denominator)
+
+    def ratioEqual(self, other) -> bool:
         '''
         Compare the numerator and denominator of another object.
         Note that these have to be exact matches; 3/4 is not the same as 6/8
 
-        >>> from music21 import meter
         >>> a = meter.MeterTerminal('3/4')
         >>> b = meter.MeterTerminal('6/4')
         >>> c = meter.MeterTerminal('2/4')
@@ -134,7 +137,7 @@ class MeterTerminal(prebase.ProtoM21Object, SlottedObjectMixin):
 
     # -------------------------------------------------------------------------
 
-    def subdivideByCount(self, countRequest=None):
+    def subdivideByCount(self, countRequest=None) -> MeterSequence:
         '''
         returns a MeterSequence made up of taking this MeterTerminal and
         subdividing it into the given number of parts.  Each of those parts
@@ -163,18 +166,14 @@ class MeterTerminal(prebase.ProtoM21Object, SlottedObjectMixin):
         <music21.meter.core.MeterTerminal 3/8>
 
         But what if you want to divide into 3/8+2/8 or something else?
-        for that, see the :meth:`~music21.meter.MeterSequence.load` method
+        for that, see the :meth:`~music21.meter.MeterSequence.partitioned` method
         of :class:`~music21.meter.MeterSequence`.
         '''
-        # elevate to meter sequence
-        ms = MeterSequence()
         # cannot set the weight of this MeterSequence w/o having offsets
-        # pass this MeterTerminal as an argument
-        # when subdividing, use autoWeight
-        ms.load(self, countRequest, autoWeight=True, targetWeight=self.weight)
-        return ms
+        # pass this object as an argument; when subdividing, use autoWeight
+        return _buildSequence(self, countRequest, autoWeight=True, targetWeight=self.weight)
 
-    def subdivideByList(self, numeratorList):
+    def subdivideByList(self, numeratorList) -> MeterSequence:
         '''
         Return a MeterSequence dividing this
         MeterTerminal according to the numeratorList
@@ -206,40 +205,17 @@ class MeterTerminal(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> (c[0], c[1])
         (<music21.meter.core.MeterTerminal 2/4>, <music21.meter.core.MeterTerminal 1/4>)
 
-        See :meth:`~music21.meter.MeterSequence.partitionByList` method
+        See :meth:`~music21.meter.MeterSequence.partitionedByList` method
         of :class:`~music21.meter.MeterSequence` for more details.
         '''
-        # elevate to meter sequence
-        ms = MeterSequence()
-        ms.load(self)  # do not need to autoWeight here
-        ms.partitionByList(numeratorList)  # this will split weight
-        return ms
+        # elevate to meter sequence, then partition
+        ms = _buildSequence(self)  # do not need to autoWeight here
+        return ms.partitionedByList(numeratorList)  # this will split weight
 
-    def subdivideByOther(self, other: 'music21.meter.MeterSequence'):
-        '''
-        Return a MeterSequence based on another MeterSequence
-
-        >>> a = meter.MeterSequence('1/4+1/4+1/4')
-        >>> a
-        <music21.meter.core.MeterSequence {1/4+1/4+1/4}>
-        >>> b = meter.MeterSequence('3/8+3/8')
-        >>> a.subdivideByOther(b)
-        <music21.meter.core.MeterSequence {{3/8+3/8}}>
-
-        >>> terminal = meter.MeterTerminal('1/4')
-        >>> divider = meter.MeterSequence('1/8+1/8')
-        >>> terminal.subdivideByOther(divider)
-        <music21.meter.core.MeterSequence {{1/8+1/8}}>
-        '''
-        # elevate to meter sequence
-        ms = MeterSequence()
-        if other.duration.quarterLength != self.duration.quarterLength:
-            raise MeterException(f'cannot subdivide by other: {other}')
-        ms.load(other)  # do not need to autoWeight here
-        # ms.partitionByOtherMeterSequence(other)  # this will split weight
-        return ms
-
-    def subdivide(self, value):
+    def subdivide(
+        self,
+        value: Sequence[int | str] | int
+    ) -> MeterSequence:
         '''
         Subdivision takes a MeterTerminal and, making it into a collection of MeterTerminals,
         Returns a MeterSequence.
@@ -251,119 +227,209 @@ class MeterTerminal(prebase.ProtoM21Object, SlottedObjectMixin):
         '''
         if common.isListLike(value):
             return self.subdivideByList(value)
-        elif isinstance(value, MeterSequence):
-            return self.subdivideByOther(value)
         elif common.isNum(value):
             return self.subdivideByCount(value)
         else:
             raise MeterException(f'cannot process partition argument {value}')
 
+
+# -----------------------------------------------------------------------------
+
+class MeterTerminal(prebase.ProtoM21Object, MeterNode, FrozenObject):
+    '''
+    A MeterTerminal is a nestable primitive of rhythmic division.
+
+    >>> a = meter.MeterTerminal('2/4')
+    >>> a.duration.quarterLength
+    2.0
+    >>> a = meter.MeterTerminal('3/8')
+    >>> a.duration.quarterLength
+    1.5
+    >>> a = meter.MeterTerminal('5/2')
+    >>> a.duration.quarterLength
+    10.0
+
+    A MeterTerminal cannot be changed once it is made.  To get one with a
+    different numerator, denominator, or weight, use :meth:`modify`:
+
+    >>> a.numerator = 6
+    Traceback (most recent call last):
+    TypeError: This MeterTerminal instance is immutable.
+    >>> a.modify(numerator=6)
+    <music21.meter.core.MeterTerminal 6/2>
+
+    So a deepcopy of a MeterTerminal is just the same object, and two
+    MeterTerminals with the same values are equal:
+
+    >>> import copy
+    >>> copy.deepcopy(a) is a
+    True
+    >>> meter.MeterTerminal('2/4') == meter.MeterTerminal('2/4')
+    True
+
+    * Changed in v11: cannot be changed after creation, so `mt.numerator = 2`
+      becomes `mt = mt.modify(numerator=2)`, likewise for `denominator` and
+      `weight`.  `duration` cannot be set.  A deepcopy is the same object, and
+      `==` compares values.
+    '''
+    # CLASS VARIABLES #
+
+    __slots__ = (
+        '_denominator',
+        '_numerator',
+        '_weight',
+    )
+
+    # slot type declarations (for the type checker); set via object.__setattr__
+    _numerator: int
+    _denominator: int
+    _weight: float
+
+    # INITIALIZER #
+    def __init__(self, slashNotation: str|None = None, weight: float = 1.0, *,
+                 numerator: int = 0, denominator: int = 1):
+        if slashNotation is not None:
+            # raise MeterException early if there is a problem.
+            values = tools.slashToTuple(slashNotation)
+            numerator = values.numerator
+            denominator = values.denominator
+        # we use object.__setattr__ instead of just self._numerator = numerator
+        # because FrozenObject's own __setattr__ searches the
+        # call stack on every set to see if it is inside __init__, which is slow.
+        object.__setattr__(self, '_numerator', numerator)
+        object.__setattr__(self, '_denominator', denominator)
+        object.__setattr__(self, '_weight', weight)
+
+    # SPECIAL METHODS #
+
+    def __deepcopy__(self, memo=None):
+        '''
+        Helper method for the deepcopy function in copy.py.
+
+        Do not call this directly.
+
+        A MeterTerminal cannot change, so its deepcopy returns the same object.  This
+        saves a lot of time, since copying a Stream copies its TimeSignatures.
+        '''
+        return self
+
+    def __copy__(self):
+        '''
+        A MeterTerminal is immutable, so a shallow copy is also just itself.
+        '''
+        return self
+
+    def _reprInternal(self):
+        return str(self)
+
+    def __str__(self):
+        return str(int(self.numerator)) + '/' + str(int(self.denominator))
+
+    def modify(self, **keywords) -> MeterTerminal:
+        '''
+        Return a new MeterTerminal like this one
+        but with a different ``numerator``,
+        ``denominator``, and/or ``weight``.  Anything not mentioned carries over:
+
+        >>> twoFour = meter.MeterTerminal('2/4', weight=0.5)
+        >>> threeFour = twoFour.modify(numerator=3)
+        >>> threeFour
+        <music21.meter.core.MeterTerminal 3/4>
+        >>> threeFour.weight
+        0.5
+
+        The original is unchanged:
+
+        >>> twoFour
+        <music21.meter.core.MeterTerminal 2/4>
+
+        Asking for the same values again gives the same object:
+
+        >>> twoFour.modify(numerator=3) is threeFour
+        True
+
+        Any other keyword raises a ValueError:
+
+        >>> twoFour.modify(parenthesis=True)
+        Traceback (most recent call last):
+        ValueError: MeterTerminal.modify() does not accept ['parenthesis']...
+
+        On Python 3.13 and later, ``copy.replace(twoFour, numerator=3)`` does the
+        same thing. (Import the `copy` module first.)
+        '''
+        extra = set(keywords) - {'numerator', 'denominator', 'weight'}
+        if extra:
+            raise ValueError(
+                f'MeterTerminal.modify() does not accept {sorted(extra)}; allowed '
+                'keywords are numerator, denominator, weight.')
+        denominator = keywords.get('denominator', self._denominator)
+        if denominator <= 0 or denominator & (denominator - 1):
+            raise MeterException(f'bad denominator value: {denominator}')
+        return getMeterTerminal(
+            numerator=keywords.get('numerator', self._numerator),
+            denominator=denominator,
+            weight=keywords.get('weight', self._weight),
+        )
+
+    # copy.replace() support (Python 3.13+)
+    __replace__ = modify
+
     # -------------------------------------------------------------------------
     # properties
 
     @property
-    def weight(self):
+    def weight(self) -> float:
         '''
-        Return or set the weight of a MeterTerminal
+        Return the weight of a MeterTerminal.
 
-        >>> a = meter.MeterTerminal('2/4')
-        >>> a.weight = 0.5
+        >>> a = meter.MeterTerminal('2/4', 0.5)
         >>> a.weight
         0.5
+
+        To get a MeterTerminal with a different weight, use :meth:`modify`:
+
+        >>> a.modify(weight=0.25)
+        <music21.meter.core.MeterTerminal 2/4>
+
+        * Changed in v11: weight is immutable and must be a float (not int).
         '''
         return self._weight
 
-    @weight.setter
-    def weight(self, value):
-        self._weight = value
+    @property
+    def numerator(self) -> int:
+        '''
+        Return the numerator of the MeterTerminal.
 
-    def _getNumerator(self):
+        >>> a = meter.MeterTerminal('2/4')
+        >>> a.numerator
+        2
+
+        To get a MeterTerminal with a different numerator, use :meth:`modify`:
+
+        >>> a.modify(numerator=3)
+        <music21.meter.core.MeterTerminal 3/4>
+
+        * Changed in v11: numerator is immutable.
+        '''
         return self._numerator
 
-    def _setNumerator(self, value):
+    @property
+    def denominator(self) -> int:
         '''
+        Return the denominator of the MeterTerminal.
+
         >>> a = meter.MeterTerminal('2/4')
-        >>> a.duration.quarterLength
-        2.0
-        >>> a.numerator = 11
-        >>> a.duration.quarterLength
-        11.0
+        >>> a.denominator
+        4
+
+        To get a MeterTerminal with a different denominator, use :meth:`modify`:
+
+        >>> a.modify(denominator=8)
+        <music21.meter.core.MeterTerminal 2/8>
+
+        * Changed in v11: denominator is immutable.
         '''
-        self._numerator = value
-        self._ratioChanged()
-
-    numerator = property(_getNumerator, _setNumerator)
-
-    def _getDenominator(self):
         return self._denominator
-
-    def _setDenominator(self, value):
-        '''
-
-        >>> a = meter.MeterTerminal('2/4')
-        >>> a.duration.quarterLength
-        2.0
-        >>> a.numerator = 11
-        >>> a.duration.quarterLength
-        11.0
-        '''
-        # use duration.typeFromNumDict?
-        if value not in tools.validDenominatorsSet:
-            raise MeterException(f'bad denominator value: {value}')
-        self._denominator = value
-        self._ratioChanged()
-
-    denominator = property(_getDenominator, _setDenominator)
-
-    def _ratioChanged(self):
-        '''If ratio has been changed, call this to update duration
-        '''
-        # NOTE: this is a performance critical method and should only be
-        # called when necessary
-        if self.numerator is None or self.denominator is None:
-            self._duration = None
-        else:
-            self._duration = duration.Duration()
-            try:
-                self._duration.quarterLength = (
-                    (4.0 * self.numerator) / self.denominator
-                )
-            except duration.DurationException:
-                environLocal.printDebug(
-                    ['DurationException encountered',
-                     'numerator/denominator',
-                     self.numerator,
-                     self.denominator
-                     ]
-                )
-                self._duration = None
-
-    def _getDuration(self):
-        '''
-        duration gets or sets a duration value that
-        is equal in length of the terminal.
-
-        >>> a = meter.MeterTerminal()
-        >>> a.numerator = 3
-        >>> a.denominator = 8
-        >>> d = a.duration
-        >>> d.type
-        'quarter'
-        >>> d.dots
-        1
-        >>> d.quarterLength
-        1.5
-        '''
-
-        if self._overriddenDuration:
-            return self._overriddenDuration
-        else:
-            return self._duration
-
-    def _setDuration(self, value):
-        self._overriddenDuration = value
-
-    duration = property(_getDuration, _setDuration)
 
     @property
     def depth(self):
@@ -375,92 +441,224 @@ class MeterTerminal(prebase.ProtoM21Object, SlottedObjectMixin):
 
 # -----------------------------------------------------------------------------
 
-
-class MeterSequence(MeterTerminal):
+@lru_cache(1024)
+def getMeterTerminal(numerator: int, denominator: int,
+                     weight: float = 1.0) -> MeterTerminal:
     '''
-    A meter sequence is a list of MeterTerminals, or other MeterSequences
+    Return a :class:`MeterTerminal` with these values, reusing the one from an
+    earlier call if there is one.  MeterTerminals cannot change, so every plain
+    1/4 can safely be the same object.  The 1024 most recently used are kept.
+
+    >>> quarter = meter.core.getMeterTerminal(1, 4)
+    >>> quarter
+    <music21.meter.core.MeterTerminal 1/4>
+    >>> meter.core.getMeterTerminal(1, 4) is quarter
+    True
+
+    A different weight means a different MeterTerminal:
+
+    >>> meter.core.getMeterTerminal(1, 4, weight=0.5) is quarter
+    False
+    '''
+    return MeterTerminal(numerator=numerator, denominator=denominator, weight=weight)
+
+
+# -----------------------------------------------------------------------------
+
+
+def _removedInPlaceMethod(oldName: str, newName: str):
+    '''
+    Return a method named `oldName` that raises a MeterException pointing to
+    `newName`, the method that returns a new MeterSequence instead.
+    '''
+    def removed(self, *arguments, **keywords):
+        raise MeterException(
+            f'MeterSequence is immutable, so {oldName}() cannot change it in place. '
+            f'Use the new sequence that {newName}() returns: '
+            f'ms = ms.{newName}(...), or for a TimeSignature, '
+            f'ts.beatSequence = ts.beatSequence.{newName}(...)')
+
+    removed.__name__ = oldName
+    removed.__qualname__ = f'MeterSequence.{oldName}'
+    removed.__doc__ = (f'Raises a MeterException.  Use :meth:`{newName}`, which '
+                       'returns a new MeterSequence.\n\n'
+                       '* Changed in v11: no longer changes the sequence in place.')
+    return removed
+
+
+class MeterSequence(prebase.ProtoM21Object, MeterNode, FrozenObject):
+    '''
+    A MeterSequence is a sequence of MeterTerminals or other MeterSequences.
+
+    >>> ms = meter.MeterSequence('4/4', 4)
+    >>> ms
+    <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
+
+    Like a :class:`~music21.meter.core.MeterTerminal`, it cannot be changed once
+    it is made.  Methods such as :meth:`partitioned` and :meth:`setIndex` leave it
+    alone and return a new MeterSequence, so be sure to keep the result:
+
+    >>> halves = ms.partitioned(2)
+    >>> halves
+    <music21.meter.core.MeterSequence {1/2+1/2}>
+    >>> ms
+    <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
+
+    The methods that changed a sequence in place raise an exception and name
+    the method to use instead:
+
+    >>> ms.partition(2)
+    Traceback (most recent call last):
+    music21.exceptions21.MeterException: MeterSequence is immutable, so partition()
+        cannot change it in place. Use the new sequence that partitioned() returns:
+        ms = ms.partitioned(...), or for a TimeSignature,
+        ts.beatSequence = ts.beatSequence.partitioned(...)
+
+    Since it cannot change, a deepcopy is just the same object, two MeterSequences
+    with the same contents are equal, and a MeterSequence can be a dictionary key:
+
+    >>> import copy
+    >>> copy.deepcopy(ms) is ms
+    True
+    >>> meter.MeterSequence('4/4', 4) == meter.MeterSequence('4/4', 4)
+    True
+
+    * Changed in v11: cannot be changed after creation.  `ms.partition(2)` becomes
+      `ms = ms.partitioned(2)`, and likewise for `partitionedByCount()`,
+      `partitionedByList()`, `partitionedByOtherMeterSequence()`,
+      `subdividedPartitionsEqual()`, and `subdividedNestedHierarchy()`.
+      `ms.setLevelWeight(x)` becomes `ms = ms.withLevelWeight(x)`,
+      `ms[0] = x` becomes `ms = ms.setIndex(0, x)`, `ms.weight = 1.0` becomes
+      `ms = ms.withWeight(1.0)`, and `ms.load('4/4')` becomes
+      `ms = meter.MeterSequence('4/4')`.  The old forms raise an exception.
+      Removed `subdivideByOther()`: use `meter.MeterSequence(other)`.
     '''
 
     # CLASS VARIABLES #
 
     __slots__ = (
-        '_levelListCache',
+        '_denominator',
+        '_numerator',
         '_partition',
         'parenthesis',
         'summedNumerator',
     )
 
+    # slot type declarations (for the type checker); set via object.__setattr__
+    _numerator: int
+    _denominator: int
+    _partition: tuple[MeterNode, ...]
+    parenthesis: bool
+    summedNumerator: bool
+
     # INITIALIZER #
 
-    def __init__(self, value=None, partitionRequest=None):
-        super().__init__()
+    def __init__(
+        self,
+        value: str | MeterTerminal | Sequence[MeterTerminal] | Sequence[str] | None = None,
+        partitionRequest: t.Any|None = None,
+    ):
+        # object.__setattr__ below for speed: see MeterTerminal.__init__
+        numerator, denominator, partitionList, summedNumerator = _loadData(value)
+        parenthesis = False
+        if partitionRequest is not None:
+            built = makeSequence(
+                numerator, denominator, tuple(partitionList),
+                summedNumerator=summedNumerator
+            ).partitioned(partitionRequest)
+            numerator = built._numerator
+            denominator = built._denominator
+            partitionList = list(built._partition)
+            summedNumerator = built.summedNumerator
+            parenthesis = built.parenthesis
 
-        self._numerator = None  # rationalized
-        self._denominator = None  # lowest common multiple
-        self._partition = []  # a list of terminals or MeterSequences
-        self._overriddenDuration = None
-        self._levelListCache = {}
-
-        # this attribute is only used in MeterTerminals, and note
-        # in MeterSequences; a MeterSequence's weight is based solely
-        # on the sum of its component parts.
-        # del self._weight -- no -- screws up pickling -- cannot del a slotted object
-
-        # Bool stores whether this meter was provided as a summed numerator
-        self.summedNumerator = False
-
-        # An optional parameter used only in meter display sequences.
-        # Needed in cases where a meter component is parenthetical
-        self.parenthesis = False
-
-        if value is not None:
-            self.load(value, partitionRequest)
+        object.__setattr__(self, '_numerator', numerator)
+        object.__setattr__(self, '_denominator', denominator)
+        object.__setattr__(self, '_partition', tuple(partitionList))
+        object.__setattr__(self, 'summedNumerator', summedNumerator)
+        object.__setattr__(self, 'parenthesis', parenthesis)
 
     # SPECIAL METHODS #
 
     def __deepcopy__(self, memo=None):
-        '''Helper method to copy.py's deepcopy function. Call it from there.
-
-        Defining a custom __deepcopy__ here is a performance boost,
-        particularly in not copying _duration and other benefits.
-
-        Notably, self._levelListCache is not copied,
-        which may not be needed in the copy and may be large.
-
+        '''
+        A MeterSequence cannot change, so its deepcopy is the same object.
 
         >>> from copy import deepcopy
         >>> ms1 = meter.MeterSequence('4/4+3/8')
-        >>> ms2 = deepcopy(ms1)
-        >>> ms2
-        <music21.meter.core.MeterSequence {4/4+3/8}>
+        >>> deepcopy(ms1) is ms1
+        True
         '''
-        # call class to get a new, empty instance
-        new = self.__class__()
-        # for name in dir(self):
-        new._numerator = self._numerator
-        new._denominator = self._denominator
-        # noinspection PyArgumentList
-        new._partition = copy.deepcopy(self._partition, memo)
-        new._ratioChanged()  # faster than copying dur
-        # new._duration = copy.deepcopy(self._duration, memo)
+        return self
 
-        new._overriddenDuration = self._overriddenDuration
-        new.summedNumerator = self.summedNumerator
-        new.parenthesis = self.parenthesis
+    def __copy__(self):
+        '''
+        A MeterSequence is immutable, so a shallow copy is also just itself.
+        '''
+        return self
 
-        return new
+    def modify(self, **keywords) -> MeterSequence:
+        '''
+        Return a MeterSequence like this one but with a different ``partition``,
+        ``parenthesis``, and/or ``summedNumerator``.
 
-    def __getitem__(self, key):
-        '''Get an MeterTerminal from _partition
+        >>> ms = meter.MeterSequence('4/4', 4)
+        >>> ms
+        <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
 
+        Modify so that there's a parenthesis around the whole sequence. The original
+        is unchanged.
+
+        >>> ms.parenthesis
+        False
+        >>> ms2 = ms.modify(parenthesis=True)
+        >>> ms2.parenthesis
+        True
+        >>> ms.parenthesis
+        False
+
+        The numerator, denominator, and weight come from the partition, so they
+        cannot be changed here: use :meth:`partitioned`, :meth:`setIndex`, or
+        :meth:`withWeight`.  These, like any other keyword, raise a ValueError:
+
+        >>> ms.modify(numerator=3)
+        Traceback (most recent call last):
+        ValueError: MeterSequence.modify() does not accept ['numerator']...
+        >>> ms.modify(weight=1.5)
+        Traceback (most recent call last):
+        ValueError: MeterSequence.modify() does not accept ['weight']...
+
+        On Python 3.13 and later, ``copy.replace(ms, parenthesis=True)`` does the
+        same thing.
+        '''
+        extra = set(keywords) - {'partition', 'parenthesis', 'summedNumerator'}
+        if extra:
+            raise ValueError(
+                f'MeterSequence.modify() does not accept {sorted(extra)}; allowed '
+                'keywords are partition, parenthesis, summedNumerator.')
+        partition = tuple(keywords.get('partition', self._partition))
+        numerator, denominator = _ratioFromPartition(partition)
+        return makeSequence(
+            numerator, denominator, partition,
+            parenthesis=keywords.get('parenthesis', self.parenthesis),
+            summedNumerator=keywords.get('summedNumerator', self.summedNumerator),
+        )
+
+    # copy.replace() support (Python 3.13+)
+    __replace__ = modify
+
+    def __getitem__(self, key: int) -> MeterNode:
+        '''
+        Get an MeterTerminal (or MeterSequence) from _partition
 
         >>> a = meter.MeterSequence('4/4', 4)
         >>> a[3].numerator
         1
         '''
-        if abs(key) >= len(self):
-            raise IndexError
-        return self._partition[key]
+        try:
+            return self._partition[key]
+        except IndexError as ie:
+            raise IndexError(f'MeterSequence does not have entry {key}.') from ie
 
     def __iter__(self):
         '''
@@ -486,42 +684,89 @@ class MeterSequence(MeterTerminal):
         '''
         return len(self._partition)
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key: int, value: MeterNode) -> t.NoReturn:
         '''
-        Insert items at index positions.
+        Raises a TypeError: a MeterSequence is immutable.  Use :meth:`setIndex`.
+
+        >>> a = meter.MeterSequence('4/4', 4)
+        >>> a[0] = a[0].subdivide(2)
+        Traceback (most recent call last):
+        TypeError: MeterSequence is immutable: use ms = ms.setIndex(0, value)
+
+        * Changed in v11: raises a TypeError.
+        '''
+        raise TypeError(f'MeterSequence is immutable: use ms = ms.setIndex({key}, value)')
+
+    def load(self, *arguments, **keywords) -> t.NoReturn:
+        '''
+        Raises a MeterException: a MeterSequence is immutable.  Pass the value
+        to the constructor or to :func:`getMeterSequence` instead.
+
+        >>> ms = meter.MeterSequence()
+        >>> ms.load('4/4')
+        Traceback (most recent call last):
+        music21.exceptions21.MeterException: MeterSequence is immutable, so load()
+            cannot change it: use ms = meter.MeterSequence('4/4')
+
+        * Changed in v11: no longer changes the sequence in place.
+        '''
+        value = repr(arguments[0]) if arguments else '...'
+        raise MeterException('MeterSequence is immutable, so load() cannot change it: '
+                             f'use ms = meter.MeterSequence({value})')
+
+    def setIndex(self, index: int, value: MeterNode) -> MeterSequence:
+        '''
+        Return a new MeterSequence with the element at `index` replaced by
+        `value`, which must fill the same space.
 
         >>> a = meter.MeterSequence('4/4', 4)
         >>> a
         <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
         >>> a[0]
         <music21.meter.core.MeterTerminal 1/4>
-        >>> a[0] = a[0].subdivide(2)
+        >>> a = a.setIndex(0, a[0].subdivide(2))
         >>> a
         <music21.meter.core.MeterSequence {{1/8+1/8}+1/4+1/4+1/4}>
-        >>> a[0][0] = a[0][0].subdivide(2)
+
+        To change something nested, call setIndex at each level. For instance,
+        this is how a[0][0] (which is 1/8) would become 1/16:
+
+        >>> eighthToReplace = a[0][0]
+        >>> eighthToReplace
+        <music21.meter.core.MeterTerminal 1/8>
+        >>> a = a.setIndex(0, a[0].setIndex(0, eighthToReplace.subdivide(2)))
         >>> a
         <music21.meter.core.MeterSequence {{{1/16+1/16}+1/8}+1/4+1/4+1/4}>
+
+        Two sixteenths cannot fill the space of a quarter, so trying to replace
+        a 1/4 terminal with {1/16+1/16} will raise an error:
+
         >>> a[3]
         <music21.meter.core.MeterTerminal 1/4>
-        >>> a[3] = a[0][0]
+        >>> twoSixteenths = a[0][0]
+        >>> twoSixteenths
+        <music21.meter.core.MeterSequence {1/16+1/16}>
+        >>> a.setIndex(3, twoSixteenths)
         Traceback (most recent call last):
-        ...
         music21.exceptions21.MeterException: cannot insert {1/16+1/16} into space of 1/4
+
+        * New in v11: use instead of ``ms[index] = value``.
         '''
         # comparison of numerator and denominator
-        if not isinstance(value, MeterTerminal):
+        if not isinstance(value, MeterNode):
             raise MeterException('values in MeterSequences must be MeterTerminals or '
-                                 + f'MeterSequences, not {value}')
-        if value.ratioEqual(self[key]):
-            self._partition[key] = value
-        else:
-            raise MeterException(f'cannot insert {value} into space of {self[key]}')
-
-        # clear cache
-        self._levelListCache = {}
+                                 f'MeterSequences, not {value}')
+        if not value.ratioEqual(self[index]):
+            raise MeterException(f'cannot insert {value} into space of {self[index]}')
+        newPartition = list(self._partition)
+        newPartition[index] = value
+        return self._rebuild(newPartition)
 
     def __str__(self):
         return '{' + self.partitionDisplay + '}'
+
+    def _reprInternal(self):
+        return str(self)
 
     @property
     def partitionDisplay(self):
@@ -548,37 +793,14 @@ class MeterSequence(MeterTerminal):
 
     # -------------------------------------------------------------------------
 
-    def _clearPartition(self):
+    def _rebuild(self, partition: list) -> MeterSequence:
         '''
-        This will not sync with .numerator and .denominator if called alone
+        Return a MeterSequence like this one but with a different partition.  The
+        numerator and denominator stay the same, so the partition must add up to them.
         '''
-        self._partition = []
-        # clear cache
-        self._levelListCache = {}
-
-    def _addTerminal(self, value):
-        '''
-        Add an object to the partition list. This does not update numerator and denominator.
-
-        ???: (targetWeight is the expected total Weight for this MeterSequence. This
-        would be self.weight, but often partitions are cleared before _addTerminal is called.)
-        '''
-        # NOTE: this is a performance critical method
-
-        if isinstance(value, MeterTerminal):  # may be a MeterSequence
-            mt = value
-        else:  # assume it is a string
-            mt = MeterTerminal(value)
-
-        # if isinstance(value, str):
-        #     mt = MeterTerminal(value)
-        # elif isinstance(value, MeterTerminal):  # may be a MeterSequence
-        #     mt = value
-        # else:
-        #     raise MeterException('cannot add %s to this sequence' % value)
-        self._partition.append(mt)
-        # clear cache
-        self._levelListCache = {}
+        return makeSequence(
+            self._numerator, self._denominator, tuple(partition),
+            parenthesis=self.parenthesis, summedNumerator=self.summedNumerator)
 
     def getPartitionOptions(self) -> tools.MeterOptions:
         '''
@@ -618,24 +840,23 @@ class MeterSequence(MeterTerminal):
 
     # -------------------------------------------------------------------------
 
-    def partitionByCount(self, countRequest, loadDefault=True):
+    def partitionedByCount(self, countRequest: int, loadDefault: bool = True) -> MeterSequence:
         '''
-        Divide the current MeterSequence into the requested number of parts.
+        Return a new MeterSequence dividing this one into the requested number
+        of parts.
 
         If it is not possible to divide it into the requested number, and
-        loadDefault is `True`, then give the default partition:
-
-        This will destroy any established structure in the stored partition.
+        loadDefault is `True`, then give the default partition.
 
         >>> a = meter.MeterSequence('4/4')
         >>> a
         <music21.meter.core.MeterSequence {4/4}>
-        >>> a.partitionByCount(2)
+        >>> a = a.partitionedByCount(2)
         >>> a
         <music21.meter.core.MeterSequence {1/2+1/2}>
         >>> str(a)
         '{1/2+1/2}'
-        >>> a.partitionByCount(4)
+        >>> a = a.partitionedByCount(4)
         >>> a
         <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
         >>> str(a)
@@ -645,31 +866,31 @@ class MeterSequence(MeterTerminal):
         meter is irregular:
 
         >>> b = meter.MeterSequence('5/8')
-        >>> b.partitionByCount(2)
+        >>> b = b.partitionedByCount(2)
         >>> b
          <music21.meter.core.MeterSequence {2/8+3/8}>
 
         This relies on a pre-defined exemption for partitioning 5 by 3:
 
-        >>> b.partitionByCount(3)
+        >>> b = b.partitionedByCount(3)
         >>> str(b)
         '{2/8+2/8+1/8}'
-
 
         Here we use loadDefault=True to get the default partition in case
         there is no known way to do this:
 
         >>> a = meter.MeterSequence('5/8')
-        >>> a.partitionByCount(11)
+        >>> a = a.partitionedByCount(11)
         >>> str(a)
         '{2/8+3/8}'
 
         If loadDefault is False then an error is raised:
 
-        >>> a.partitionByCount(11, loadDefault=False)
+        >>> a.partitionedByCount(11, loadDefault=False)
         Traceback (most recent call last):
         music21.exceptions21.MeterException: Cannot set partition by 11 (5/8)
 
+        * New in v11: replaces `partitionByCount()`, which changed the sequence in place.
         '''
         opts = self.getPartitionOptions()
         optMatch = None
@@ -682,86 +903,83 @@ class MeterSequence(MeterTerminal):
 
         # if no matches this method provides a default
         if optMatch is None:
-            if loadDefault:
+            if loadDefault and opts:
                 optMatch = opts[0]
             else:
-                numerator = self.numerator
-                denom = self.denominator
                 raise MeterException(
-                    f'Cannot set partition by {countRequest} ({numerator}/{denom})'
+                    f'Cannot set partition by {countRequest} ({self.numerator}/{self.denominator})'
                 )
 
         targetWeight = self.weight
-        # environLocal.printDebug(['partitionByCount, targetWeight', targetWeight])
-        self._clearPartition()  # weight will now be zero
-        for mStr in optMatch:
-            self._addTerminal(mStr)
-        self.weight = targetWeight
+        partition = [_coerceTerminal(mStr) for mStr in optMatch]
+        partition = _applyWeight(partition, self.numerator, self.denominator, targetWeight)
+        return self._rebuild(partition)
 
-        # clear cache
-        self._levelListCache = {}
-
-    def partitionByList(self, numeratorList):
+    def partitionedByList(
+        self,
+        numeratorList: Sequence[int] | Sequence[str]
+    ) -> MeterSequence:
         '''
-        Given a numerator list, partition MeterSequence into a new list
-        of MeterTerminals
+        Given a numerator list, return a new MeterSequence partitioned into a
+        list of MeterTerminals.
 
         >>> a = meter.MeterSequence('4/4')
-        >>> a.partitionByList([1, 1, 1, 1])
+        >>> a = a.partitionedByList([1, 1, 1, 1])
         >>> str(a)
         '{1/4+1/4+1/4+1/4}'
 
         This divides it into two equal parts:
 
-        >>> a.partitionByList([1, 1])
+        >>> a = a.partitionedByList([1, 1])
         >>> str(a)
         '{1/2+1/2}'
 
         And now into one big part:
 
-        >>> a.partitionByList([1])
+        >>> a = a.partitionedByList([1])
         >>> str(a)
         '{1/1}'
 
         Here we divide 4/4 very unconventionally:
 
-        >>> a.partitionByList(['3/4', '1/8', '1/8'])
+        >>> a = a.partitionedByList(['3/4', '1/8', '1/8'])
         >>> a
         <music21.meter.core.MeterSequence {3/4+1/8+1/8}>
 
-
         But the basics of the MeterSequence must be observed:
 
-        >>> a.partitionByList(['3/4', '1/8', '5/8'])
+        >>> a.partitionedByList(['3/4', '1/8', '5/8'])
         Traceback (most recent call last):
         music21.exceptions21.MeterException: Cannot set partition by ['3/4', '1/8', '5/8']
+
+        * New in v11: replaces `partitionByList()`, which changed the sequence in place.
         '''
-        optMatch = None
+        optMatch: Sequence[MeterNode] | tuple[str, ...] | None = None
 
         # assume a list of terminal definitions
         if isinstance(numeratorList[0], str):
-            test = MeterSequence()
-            for mtStr in numeratorList:
-                test._addTerminal(mtStr)
-            test._updateRatio()
+            testPartition = [_coerceTerminal(t.cast(str, mtStr)) for mtStr in numeratorList]
+            testNum, testDen = _ratioFromPartition(testPartition)
+            testDur = MeterNode._durationFromNumeratorDenominator(
+                testNum, testDen).quarterLength
             # if durations are equal, this can be used as a partition
-            if self.duration.quarterLength == test.duration.quarterLength:
-                optMatch = test
+            if self.duration.quarterLength == testDur:
+                optMatch = testPartition
             else:
                 raise MeterException(f'Cannot set partition by {numeratorList}')
 
-        elif sum(numeratorList) in [self.numerator * x for x in range(1, 9)]:
+        elif sum(t.cast('list[int]', numeratorList)) in [self.numerator * x for x in range(1, 9)]:
             for i in range(1, 9):
-                if sum(numeratorList) == self.numerator * i:
-                    optMatch = []
+                if sum(t.cast('list[int]', numeratorList)) == self.numerator * i:
+                    optMatchInner: list[str] = []
                     for n in numeratorList:
-                        optMatch.append(f'{n}/{self.denominator * i}')
+                        optMatchInner.append(f'{n}/{self.denominator * i}')
+                    optMatch = tuple(optMatchInner)
                     break
 
         # last resort: search options
         else:
             opts = self.getPartitionOptions()
-            optMatch = None
             for opt in opts:
                 # get numerators as numbers
                 nFound = [int(x.split('/')[0]) for x in opt]
@@ -774,54 +992,52 @@ class MeterSequence(MeterTerminal):
                 f'Cannot set partition by {numeratorList} ({self.numerator}/{self.denominator})'
             )
 
-        # Since we have a numerator/denominator match, set this MeterSequence
+        # Since we have a numerator/denominator match, build the new sequence
         targetWeight = self.weight
-        self._clearPartition()  # clears self.weight
-        for mStr in optMatch:
-            self._addTerminal(mStr)
-        self.weight = targetWeight
+        partition = [_coerceTerminal(mStr) for mStr in optMatch]
+        partition = _applyWeight(partition, self.numerator, self.denominator, targetWeight)
+        return self._rebuild(partition)
 
-        # clear cache
-        self._levelListCache = {}
-
-    def partitionByOtherMeterSequence(self, other):
+    def partitionedByOtherMeterSequence(self, other: MeterSequence) -> MeterSequence:
         '''
-        Set partition to that found in another
-        MeterSequence
-
+        Return a new MeterSequence with the partition found in another
+        MeterSequence.
 
         >>> a = meter.MeterSequence('4/4', 4)
         >>> str(a)
         '{1/4+1/4+1/4+1/4}'
 
         >>> b = meter.MeterSequence('4/4', 2)
-        >>> a.partitionByOtherMeterSequence(b)
+        >>> a = a.partitionedByOtherMeterSequence(b)
         >>> len(a)
         2
         >>> str(a)
         '{1/2+1/2}'
+
+        * New in v11: replaces `partitionByOtherMeterSequence()`, which changed the
+          sequence in place.
         '''
         if (self.numerator == other.numerator
                 and self.denominator == other.denominator):
             targetWeight = self.weight
-            self._clearPartition()
-            for mt in other:
-                self._addTerminal(copy.deepcopy(mt))
-            self.weight = targetWeight
+            # other's members are immutable, so they can be shared directly
+            partition = list(other._partition)
+            partition = _applyWeight(partition, self.numerator, self.denominator, targetWeight)
+            return self._rebuild(partition)
         else:
             raise MeterException('Cannot set partition for unequal MeterSequences')
 
-        # clear cache
-        self._levelListCache = {}
-
-    def partition(self, value, loadDefault=False):
+    def partitioned(
+        self,
+        value: int | Sequence[str] | Sequence[MeterTerminal] | Sequence[int] | MeterSequence,
+        loadDefault=False
+    ) -> MeterSequence:
         '''
-        Partitioning creates and sets a number of MeterTerminals
-        that make up this MeterSequence.
+        Return a new MeterSequence partitioned according to `value`.
 
         A simple way to partition based on argument time. Single integers
         are treated as beat counts; lists are treated as numerator lists;
-        MeterSequence objects are partitioned by calling partitionByOtherMeterSequence().
+        MeterSequence objects are partitioned by calling partitionedByOtherMeterSequence().
 
         >>> a = meter.MeterSequence('5/4+3/8')
         >>> len(a)
@@ -834,157 +1050,180 @@ class MeterSequence(MeterTerminal):
         1
         >>> str(b)
         '{13/8}'
-        >>> b.partition(13)
+        >>> b = b.partitioned(13)
         >>> len(b)
         13
         >>> str(b)
         '{1/8+1/8+1/8+...+1/8}'
 
-        >>> a.partition(b)
+        >>> a = a.partitioned(b)
         >>> len(a)
         13
         >>> str(a)
         '{1/8+1/8+1/8+...+1/8}'
 
-        Demo of loadDefault: if impossible, then do it another way...
+        Demo of loadDefault: if impossible, then do it another way:
 
         >>> c = meter.MeterSequence('3/128')
-        >>> c.partition(2)
+        >>> c.partitioned(2)
         Traceback (most recent call last):
         music21.exceptions21.MeterException: Cannot set partition by 2 (3/128)
 
         >>> c = meter.MeterSequence('3/128')
-        >>> c.partition(2, loadDefault=True)
+        >>> c = c.partitioned(2, loadDefault=True)
         >>> len(c)
         3
         >>> str(c)
         '{1/128+1/128+1/128}'
+
+        * Changed in v9.3: if given a list it must either be all numbers, all strings,
+          or all MeterTerminals, not a mix (which was undocumented and buggy)
+        * New in v11: replaces `partition()`, which changed the sequence in place.
         '''
         if common.isListLike(value):
-            self.partitionByList(value)
+            return self.partitionedByList(value)
         elif isinstance(value, MeterSequence):
-            self.partitionByOtherMeterSequence(value)
-        elif common.isNum(value):
-            self.partitionByCount(value, loadDefault=loadDefault)
+            return self.partitionedByOtherMeterSequence(value)
+        elif isinstance(value, int):
+            return self.partitionedByCount(value, loadDefault=loadDefault)
         else:
             raise MeterException(f'cannot process partition argument {value}')
 
-    def subdividePartitionsEqual(self, divisions=None):
+    def subdividedPartitionsEqual(self, divisions: int|None = None) -> MeterSequence:
         '''
-        Subdivide all partitions by equally-spaced divisions,
-        given a divisions value. Manipulates this MeterSequence in place.
+        Return a new MeterSequence with all partitions subdivided by
+        equally-spaced divisions, given a divisions value.
 
         Divisions value may optionally be a MeterSequence,
         from which a top-level partitioning structure is derived.
 
+        Example:  First we will do a normal partition (not subdivided partition)
+
         >>> ms = meter.MeterSequence('2/4')
-        >>> ms.partition(2)
+        >>> ms
+        <music21.meter.core.MeterSequence {2/4}>
+        >>> len(ms)
+        1
+        >>> ms[0]
+        <music21.meter.core.MeterTerminal 2/4>
+        >>> len(ms[0])
+        Traceback (most recent call last):
+        TypeError: object of type 'MeterTerminal' has no len()
+
+        Divide the Sequence into two parts, so now there are two
+        MeterTerminals of 1/4 each:
+
+        >>> ms = ms.partitioned(2)
         >>> ms
         <music21.meter.core.MeterSequence {1/4+1/4}>
-        >>> ms.subdividePartitionsEqual(2)
+        >>> len(ms)
+        2
+        >>> ms[0]
+        <music21.meter.core.MeterTerminal 1/4>
+        >>> ms[1]
+        <music21.meter.core.MeterTerminal 1/4>
+
+        But what happens if we want to divide each of those into 1/8+1/8 are replace
+        them by MeterSequences?  subdividedPartitionsEqual is what is needed.
+
+        >>> ms = ms.subdividedPartitionsEqual(2)
         >>> ms
         <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
-        >>> ms[0].subdividePartitionsEqual(2)
+
+        Length is still 2, but each of the components are now MeterSequences of their
+        own:
+
+        >>> len(ms)
+        2
+        >>> ms[0]
+        <music21.meter.core.MeterSequence {1/8+1/8}>
+        >>> ms[1]
+        <music21.meter.core.MeterSequence {1/8+1/8}>
+
+        To subdivide something nested, put the result back with :meth:`setIndex`:
+
+        >>> ms = ms.setIndex(0, ms[0].subdividedPartitionsEqual(2))
         >>> ms
         <music21.meter.core.MeterSequence {{{1/16+1/16}+{1/16+1/16}}+{1/8+1/8}}>
-        >>> ms[1].subdividePartitionsEqual(2)
+        >>> ms = ms.setIndex(1, ms[1].subdividedPartitionsEqual(2))
         >>> ms
         <music21.meter.core.MeterSequence {{{1/16+1/16}+{1/16+1/16}}+{{1/16+1/16}+{1/16+1/16}}}>
+
+        If None is given as a parameter, then it will try to find something logical.
 
         >>> ms = meter.MeterSequence('2/4+3/4')
-        >>> ms.subdividePartitionsEqual(None)
+        >>> ms = ms.subdividedPartitionsEqual(None)
         >>> ms
         <music21.meter.core.MeterSequence {{1/4+1/4}+{1/4+1/4+1/4}}>
+
+        If any partition cannot be divided by the given count, a MeterException is raised:
+
+        >>> ms = meter.MeterSequence('5/8+3/8')
+        >>> len(ms)
+        2
+        >>> ms.subdividedPartitionsEqual(5)
+        Traceback (most recent call last):
+        music21.exceptions21.MeterException: Cannot set partition by 5 (3/8)
+
+        * New in v11: replaces `subdividePartitionsEqual()`, which changed the sequence in place.
         '''
+        newPartition: list[MeterNode] = []
         for i in range(len(self)):
+            el = self[i]
             if divisions is None:  # get dynamically
-                if self[i].numerator in [1, 2, 4, 8, 16]:
+                partitionNumerator: int = el.numerator
+                if partitionNumerator in (1, 2, 4, 8, 16, 32, 64):
                     divisionsLocal = 2
-                elif self[i].numerator in [3]:
+                elif partitionNumerator == 3:
                     divisionsLocal = 3
-                elif self[i].numerator in [6, 9, 12, 15, 18]:
-                    divisionsLocal = self[i].numerator / 3
+                elif partitionNumerator in (6, 9, 12, 15, 18, 21, 24, 27):
+                    divisionsLocal = partitionNumerator // 3
                 else:
-                    divisionsLocal = self[i].numerator
+                    # TODO: get from the smallest prime number
+                    divisionsLocal = partitionNumerator
             else:
                 divisionsLocal = divisions
-            # environLocal.printDebug(['got divisions:', divisionsLocal,
-            #   'for numerator', self[i].numerator, 'denominator', self[i].denominator])
-            self[i] = self[i].subdivide(divisionsLocal)
+            newPartition.append(el.subdivide(divisionsLocal))
 
-        # clear cache
-        self._levelListCache = {}
+        return self._rebuild(newPartition)
 
-    def _subdivideNested(self, processObjList, divisions):
-        # noinspection PyShadowingNames
-        '''Recursive nested call routine. Return a reference to the newly created level.
-
-        >>> ms = meter.MeterSequence('2/4')
-        >>> ms.partition(2)
-        >>> ms
-        <music21.meter.core.MeterSequence {1/4+1/4}>
-        >>> post = ms._subdivideNested([ms], 2)
-        >>> ms
-        <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
-        >>> post = ms._subdivideNested(post, 2)  # pass post here
-        >>> ms
-        <music21.meter.core.MeterSequence {{{1/16+1/16}+{1/16+1/16}}+{{1/16+1/16}+{1/16+1/16}}}>
+    def subdividedNestedHierarchy(self, depth, firstPartitionForm=None,
+                                 normalizeDenominators=True) -> MeterSequence:
         '''
-        for obj in processObjList:
-            obj.subdividePartitionsEqual(divisions)
-        # gather references for recursive processing
-        post = []
-        for obj in processObjList:
-            for sub in obj:
-                post.append(sub)
-        # clear cache
-        self._levelListCache = {}
-        return post
-
-    def subdivideNestedHierarchy(self, depth, firstPartitionForm=None,
-                                 normalizeDenominators=True):
-        '''
-        Create nested structure down to a specified depth;
-        the first division is set to one; the second division
-        may be by 2 or 3; remaining divisions are always by 2.
-
-        This a destructive procedure that will remove
-        any existing partition structures.
+        Return a new MeterSequence with a nested structure down to a specified
+        depth; the first division is set to one; the second division may be by
+        2 or 3; remaining divisions are always by 2.
 
         `normalizeDenominators`, if True, will reduce all denominators to the same minimum level.
 
         >>> ms = meter.MeterSequence('4/4')
-        >>> ms.subdivideNestedHierarchy(1)
-        >>> ms
+        >>> ms.subdividedNestedHierarchy(1)
         <music21.meter.core.MeterSequence {{1/2+1/2}}>
-        >>> ms.subdivideNestedHierarchy(2)
-        >>> ms
+        >>> ms.subdividedNestedHierarchy(2)
         <music21.meter.core.MeterSequence {{{1/4+1/4}+{1/4+1/4}}}>
-        >>> ms.subdivideNestedHierarchy(3)
-        >>> ms
+        >>> ms.subdividedNestedHierarchy(3)
         <music21.meter.core.MeterSequence {{{{1/8+1/8}+{1/8+1/8}}+{{1/8+1/8}+{1/8+1/8}}}}>
 
-        I think you get the picture...
+        I think you get the picture!
 
-        The effects above are not cumulative.  Users can skip directly to
-        whatever level of hierarchy they want.
+        The effects above are not cumulative -- each call starts from ``ms`` --
+        so users can skip directly to whatever level of hierarchy they want.
 
         >>> ms2 = meter.MeterSequence('4/4')
-        >>> ms2.subdivideNestedHierarchy(3)
-        >>> ms2
+        >>> ms2.subdividedNestedHierarchy(3)
         <music21.meter.core.MeterSequence {{{{1/8+1/8}+{1/8+1/8}}+{{1/8+1/8}+{1/8+1/8}}}}>
+
+        * New in v11: replaces `subdivideNestedHierarchy()`, which changed the sequence in place.
         '''
         # as a hierarchical representation, zeroth subdivision must be 1
-        self.partition(1)
+        ms = self.partitioned(1)
         depthCount = 0
 
         # initial divisions are often based on numerator or are provided
         # by looking at the number of top-level beat partitions
         # thus, 6/8 will have 2, 18/4 should have 5
         if isinstance(firstPartitionForm, MeterSequence):
-            # change self in place, as we cannot re-assign to self:
-            #     self = self.subdivideByOther(firstPartitionForm.getLevel(0))
-            self.load(firstPartitionForm.getLevel(0))
+            ms = _buildSequence(firstPartitionForm.getLevel(0))
             depthCount += 1
         else:  # can be just a number
             if firstPartitionForm is None:
@@ -994,57 +1233,47 @@ class MeterSequence(MeterTerminal):
                 divFirst = 2
             elif firstPartitionForm in [3]:
                 divFirst = 3
-    #             elif firstPartitionForm in [6, 9, 12, 15, 18]:
-    #                 divFirst = firstPartitionForm / 3
             # otherwise, set the first div to the number of beats; in 18/4
             # this should be 6
             else:  # set to numerator
                 divFirst = firstPartitionForm
 
             # use partitions equal, divide by number
-            self.subdividePartitionsEqual(divFirst)
-            # self[h] = self[h].subdivide(divFirst)
+            ms = ms.subdividedPartitionsEqual(divFirst)
             depthCount += 1
 
-#         environLocal.printDebug(['subdivideNestedHierarchy(): firstPartitionForm:',
-#   firstPartitionForm, ': self: ', self])
-
-        # all other partitions are recursive; start first with list
-        post = [self[0]]
+        # all other partitions are recursive; start first with list of paths
+        post: list[tuple[int, ...]] = [(0,)]
         while depthCount < depth:
             # setting divisions to None will get either 2/3 for all components
-            post = self._subdivideNested(post, divisions=None)
+            ms, post = _subdivideNestedByPaths(ms, post, None)
             depthCount += 1
             # need to detect cases of unequal denominators
             if not normalizeDenominators:
                 continue
             while True:
                 d = []
-                for ref in post:
-                    if ref.denominator not in d:
-                        d.append(ref.denominator)
+                for p in post:
+                    den = _getAtPath(ms, p).denominator
+                    if den not in d:
+                        d.append(den)
                 # if we have more than one denominator; we need to normalize
-                # environLocal.printDebug(['subdivideNestedHierarchy():', 'd',  d,
-                #   'post', post, 'depthCount', depthCount])
                 if len(d) > 1:
-                    postNew = []
-                    for i in range(len(post)):
+                    postNew: list[tuple[int, ...]] = []
+                    minD = min(d)
+                    for p in post:
                         # if this is a lower denominator (1/4 not 1/8),
                         # process again
-                        if post[i].denominator == min(d):
-                            postNew += self._subdivideNested([post[i]],
-                                                             divisions=None)
+                        if _getAtPath(ms, p).denominator == minD:
+                            ms, childPaths = _subdivideNestedByPaths(ms, [p], None)
+                            postNew += childPaths
                         else:  # keep original if no problem
-                            postNew.append(post[i])
+                            postNew.append(p)
                     post = postNew  # reassigning to original
                 else:
                     break
 
-        # clear cache; done in self._subdivideNested and possibly not
-        # needed here
-        self._levelListCache = {}
-
-        # environLocal.printDebug(['subdivideNestedHierarchy(): post nested processing:',  self])
+        return ms
 
     # --------------------------------------------------------------------------
     @property
@@ -1078,7 +1307,6 @@ class MeterSequence(MeterTerminal):
         >>> ms.partitionStr
         '13-uple'
 
-
         Single partition:
 
         >>> ms = meter.MeterSequence('3/4', 1)
@@ -1086,7 +1314,7 @@ class MeterSequence(MeterTerminal):
         'Single'
         '''
         count = len(self)
-        countName = ('Empty',  # should not happen...
+        countName = ('Empty',  # should not happen
                      'Single',
                      'Duple', 'Triple', 'Quadruple', 'Quintuple',
                      'Sextuple', 'Septuple', 'Octuple')
@@ -1097,229 +1325,170 @@ class MeterSequence(MeterTerminal):
             return str(count) + '-uple'
 
     # --------------------------------------------------------------------------
-    # loading is always destructive
-
-    def load(self,
-             value,
-             partitionRequest=None,
-             autoWeight=False,
-             targetWeight=None):
-        '''
-        This method is called when a MeterSequence is created, or if a MeterSequence is re-set.
-
-        User can enter a list of values or an abbreviated slash notation.
-
-        autoWeight, if True, will attempt to set weights.
-        targetWeight, if given, will be used instead of self.weight
-
-        loading is a destructive operation.
-
-
-        >>> a = meter.MeterSequence()
-        >>> a.load('4/4', 4)
-        >>> str(a)
-        '{1/4+1/4+1/4+1/4}'
-
-        >>> a.load('4/4', 2)  # request 2 beats
-        >>> str(a)
-        '{1/2+1/2}'
-
-        >>> a.load('5/8', 2)  # request 2 beats
-        >>> str(a)
-        '{2/8+3/8}'
-
-        >>> a.load('5/8+4/4')
-        >>> str(a)
-        '{5/8+4/4}'
-        '''
-        # NOTE: this is a performance critical method
-        if autoWeight:
-            if targetWeight is None:
-                # get from current MeterSequence
-                targetWeight = self.weight  # store old
-        else:  # None will not set any value
-            targetWeight = None
-
-        # environLocal.printDebug(['calling load in MeterSequence, got targetWeight', targetWeight])
-        self._clearPartition()
-
-        if isinstance(value, str):
-            ratioList, self.summedNumerator = tools.slashMixedToFraction(value)
-            for n, d in ratioList:
-                slashNotation = f'{n}/{d}'
-                self._addTerminal(MeterTerminal(slashNotation))
-            self._updateRatio()
-            self.weight = targetWeight  # may be None
-
-        elif isinstance(value, MeterTerminal):
-            # if we have a single MeterTerminal and autoWeight is active
-            # set this terminal to the old weight
-            if targetWeight is not None:
-                value.weight = targetWeight
-            self._addTerminal(value)
-            self._updateRatio()
-            # do not need to set weight, as based on terminal
-            # environLocal.printDebug([
-            #    'created MeterSequence from MeterTerminal; old weight, new weight',
-            #    value.weight, self.weight])
-
-        elif common.isIterable(value):  # a list of Terminals or t.Sequence es
-            for obj in value:
-                # environLocal.printDebug('creating MeterSequence with %s' % obj)
-                self._addTerminal(obj)
-            self._updateRatio()
-            self.weight = targetWeight  # may be None
-        else:
-            raise MeterException(f'cannot create a MeterSequence with a {value!r}')
-
-        if partitionRequest is not None:
-            self.partition(partitionRequest)
-
-        # clear cache
-        self._levelListCache = {}
-
-    def _updateRatio(self):
-        '''
-        Look at _partition to determine the total
-        numerator and denominator values for this sequence
-
-        This should only be called internally, as MeterSequences
-        are supposed to be immutable (mostly)
-        '''
-        fTuple = tuple((mt.numerator, mt.denominator) for mt in self._partition)
-        # clear first to avoid partial updating
-        # can only set to private attributes
-        # self._numerator, self._denominator = None, 1
-        self._numerator, self._denominator = tools.fractionSum(fTuple)
-        # must call ratio changed directly as not using properties
-        self._ratioChanged()
-
-    # --------------------------------------------------------------------------
     # properties
     # do not permit setting of numerator/denominator
 
     @property
-    def weight(self):
+    def numerator(self) -> int:
         '''
-        Get or set the weight for each object in this MeterSequence
+        Return the numerator of what the MeterSequence adds up to: 3/4+3/8 is 9/8.
+
+        >>> meter.MeterSequence('3/4+3/8').numerator
+        9
+        '''
+        return self._numerator
+
+    @property
+    def denominator(self) -> int:
+        '''
+        Return the denominator of what the MeterSequence adds up to: 3/4+3/8 is 9/8.
+
+        >>> meter.MeterSequence('3/4+3/8').denominator
+        8
+        '''
+        return self._denominator
+
+    @property
+    def weight(self) -> float:
+        '''
+        Return the weight for the MeterSequence: the sum of the weights of each
+        object in this MeterSequence.
+
+        By default, all the partitions of a MeterSequence's weights sum to 1.0
 
         >>> a = meter.MeterSequence('3/4')
-        >>> a.partition(3)
-        >>> a.weight = 1
+        >>> a.weight
+        1.0
+        >>> a = a.partitioned(3)
+        >>> a
+        <music21.meter.core.MeterSequence {1/4+1/4+1/4}>
+        >>> a.weight
+        1.0
         >>> a[0].weight
-        0.333...
-        >>> b = meter.MeterTerminal('1/4', 0.25)
-        >>> c = meter.MeterTerminal('1/4', 0.25)
-        >>> d = meter.MeterSequence([b, c])
-        >>> d.weight
-        0.5
+        0.3333...
 
-        Assume this MeterSequence is a whole, not a part of some larger MeterSequence.
-        Thus, we cannot use numerator/denominator relationship
-        as a scalar.
+        When creating a new MeterSequence from MeterTerminals, the sequence has
+        the weight of the sum of those creating it.
+
+        >>> downbeat = meter.MeterTerminal('1/4', 0.5)
+        >>> upbeat = meter.MeterTerminal('1/4', 0.25)
+        >>> accentSequence = meter.MeterSequence([downbeat, upbeat])
+        >>> accentSequence.weight
+        0.75
         '''
-        summation = 0
+        # TODO: can this be cached if it's used a lot?
+        summation = 0.0
         for obj in self._partition:
             summation += obj.weight  # may be a MeterTerminal or MeterSequence
         return summation
 
-    @weight.setter
-    def weight(self, value):
-        # environLocal.printDebug(['calling setWeight with value', value])
+    def withWeight(self, targetWeight: float) -> MeterSequence:
+        '''
+        Return a new MeterSequence whose weights add up to ``targetWeight``.
+        Longer parts get more of it:
 
-        if value is None:
-            pass  # do nothing
-        else:
-            if not common.isNum(value):
-                raise MeterException('weight values must be numbers')
-            try:
-                totalRatio = self._numerator / self._denominator
-            except TypeError:
-                raise MeterException(
-                    'Something wrong with the type of '
-                    + 'this numerator %s %s or this denominator %s %s' %
-                    (self._numerator, type(self._numerator),
-                                      self._denominator, type(self._denominator)))
+        >>> threePlusOne = meter.MeterSequence('4/4').partitioned(['3/4', '1/4'])
+        >>> threePlusOne.getLevelWeight()
+        [0.75, 0.25]
+        >>> threePlusOne.withWeight(2.0).getLevelWeight()
+        [1.5, 0.5]
 
-            for mt in self._partition:
-                # for mt in self:
-                partRatio = mt._numerator / mt._denominator
-                mt.weight = value * (partRatio / totalRatio)
-                # mt.weight = (partRatio/totalRatio) #* totalRatio
-                # environLocal.printDebug(['setting weight based on part, total, weight',
-                #    partRatio, totalRatio, mt.weight])
-
-    @property
-    def numerator(self):
-        return self._numerator
-
-    @property
-    def denominator(self):
-        return self._denominator
+        * New in v11: use instead of ``ms.weight = x``.
+        '''
+        partition = _applyWeight(
+            self._partition, self._numerator, self._denominator, targetWeight
+        )
+        return self._rebuild(partition)
 
     def _getFlatList(self):
-        '''Return a flat version of this MeterSequence as a list of MeterTerminals.
+        '''
+        Return a flattened version of this
+        MeterSequence as a list of MeterTerminals.
 
         This return a list and not a new MeterSequence b/c MeterSequence objects
         are generally immutable and thus it does not make sense
         to concatenate them.
 
-
         >>> a = meter.MeterSequence('3/4')
-        >>> a.partition(3)
+        >>> a = a.partitioned(3)
         >>> b = a._getFlatList()
+        >>> b
+        [<music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/4>]
         >>> len(b)
         3
 
-        >>> a[1] = a[1].subdivide(4)
-        >>> a
-        <music21.meter.core.MeterSequence {1/4+{1/16+1/16+1/16+1/16}+1/4}>
+        >>> a = a.setIndex(1, a[1].subdivide(4))
         >>> len(a)
         3
+        >>> a
+        <music21.meter.core.MeterSequence {1/4+{1/16+1/16+1/16+1/16}+1/4}>
+
         >>> b = a._getFlatList()
         >>> len(b)
         6
+        >>> b
+        [<music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/16>,
+         <music21.meter.core.MeterTerminal 1/16>,
+         <music21.meter.core.MeterTerminal 1/16>,
+         <music21.meter.core.MeterTerminal 1/16>,
+         <music21.meter.core.MeterTerminal 1/4>]
 
-        >>> a[1][2] = a[1][2].subdivide(4)
+        >>> a = a.setIndex(1, a[1].setIndex(2, a[1][2].subdivide(4)))
         >>> a
         <music21.meter.core.MeterSequence {1/4+{1/16+1/16+{1/64+1/64+1/64+1/64}+1/16}+1/4}>
         >>> b = a._getFlatList()
         >>> len(b)
         9
         '''
-        mtList = []
-        for obj in self._partition:
+        # Is this the same as getLevelList(0)?
+        mtList: list[MeterNode] = []
+        for obj in self._partition:  # or for obj in self
             if not isinstance(obj, MeterSequence):
                 mtList.append(obj)
             else:  # its a meter sequence
                 mtList += obj._getFlatList()
         return mtList
 
-    @property
-    def flat(self):
+    def flatten(self) -> MeterSequence:
         '''
         Return a new MeterSequence composed of the flattened representation.
 
+        Here a sequence is already flattened:
+
         >>> ms = meter.MeterSequence('3/4', 3)
-        >>> b = ms.flat
+        >>> ms
+        <music21.meter.core.MeterSequence {1/4+1/4+1/4}>
+        >>> b = ms.flatten()
+        >>> b
+        <music21.meter.core.MeterSequence {1/4+1/4+1/4}>
         >>> len(b)
         3
 
-        >>> ms[1] = ms[1].subdivide(4)
-        >>> b = ms.flat
+        Now take a MeterSequence and subdivide the second beat into 4 parts:
+
+        >>> ms = meter.MeterSequence('3/4', 3)
+        >>> ms = ms.setIndex(1, ms[1].subdivide(4))
+        >>> ms
+        <music21.meter.core.MeterSequence {1/4+{1/16+1/16+1/16+1/16}+1/4}>
+        >>> b = ms.flatten()
         >>> len(b)
         6
+        >>> b
+        <music21.meter.core.MeterSequence {1/4+1/16+1/16+1/16+1/16+1/4}>
 
-        >>> ms[1][2] = ms[1][2].subdivide(4)
+        >>> ms = ms.setIndex(1, ms[1].setIndex(2, ms[1][2].subdivide(4)))
         >>> ms
         <music21.meter.core.MeterSequence {1/4+{1/16+1/16+{1/64+1/64+1/64+1/64}+1/16}+1/4}>
-        >>> b = ms.flat
+        >>> b = ms.flatten()
         >>> len(b)
         9
+        >>> b
+        <music21.meter.core.MeterSequence {1/4+1/16+1/16+1/64+1/64+1/64+1/64+1/16+1/4}>
         '''
-        post = MeterSequence()
-        post.load(self._getFlatList())
-        return post
+        return MeterSequence(self._getFlatList())
 
     @property
     def flatWeight(self):
@@ -1335,7 +1504,6 @@ class MeterSequence(MeterTerminal):
     def depth(self):
         '''
         Return how many unique levels deep this part is
-        This should be optimized to store values unless the structure has changed.
         '''
         depth = 0  # start with 0, will count this level
 
@@ -1361,11 +1529,11 @@ class MeterSequence(MeterTerminal):
         >>> ms = meter.MeterSequence('4/4')
         >>> ms.isUniformPartition()
         True
-        >>> ms.partition(4)
+        >>> ms = ms.partitioned(4)
         >>> ms.isUniformPartition()
         True
-        >>> ms[0] = ms[0].subdivideByCount(2)
-        >>> ms[1] = ms[1].subdivideByCount(4)
+        >>> ms = ms.setIndex(0, ms[0].subdivideByCount(2))
+        >>> ms = ms.setIndex(1, ms[1].subdivideByCount(4))
         >>> ms.isUniformPartition()
         True
         >>> ms.isUniformPartition(depth=1)
@@ -1378,11 +1546,11 @@ class MeterSequence(MeterTerminal):
         >>> ms = meter.MeterSequence('5/8', 5)
         >>> ms.isUniformPartition()
         True
-        >>> ms.partition(2)
+        >>> ms = ms.partitioned(2)
         >>> ms.isUniformPartition()
         False
 
-        Changed in v7 -- depth is keyword only
+        * Changed in v7: depth is keyword only.
         '''
         n = []
         d = []
@@ -1399,21 +1567,68 @@ class MeterSequence(MeterTerminal):
     # --------------------------------------------------------------------------
     # alternative representations
 
-    def getLevelList(self, levelCount, flat=True):
+    def getLevelList(self, levelCount: int, flat: bool = True) -> list[MeterNode]:
         '''
         Recursive utility function that gets everything at a certain level.
 
+        If flat is True, it guarantees to return a list of MeterTerminals and not
+        MeterSequences.  Otherwise, there may be Sequences in there.
+
+        Example: a Sequence representing something in 4/4 divided as
+        1 quarter, 2 eighth, 1 quarter, ((2-sixteenths) + 1 eighth).
+
         >>> b = meter.MeterSequence('4/4', 4)
-        >>> b[1] = b[1].subdivide(2)
-        >>> b[3] = b[3].subdivide(2)
-        >>> b[3][0] = b[3][0].subdivide(2)
+        >>> b = b.setIndex(1, b[1].subdivide(2))
+        >>> b = b.setIndex(3, b[3].subdivide(2))
+        >>> b = b.setIndex(3, b[3].setIndex(0, b[3][0].subdivide(2)))
         >>> b
         <music21.meter.core.MeterSequence {1/4+{1/8+1/8}+1/4+{{1/16+1/16}+1/8}}>
+
+        Get the top level of this structure, flattening everything underneath:
+
         >>> b.getLevelList(0)
         [<music21.meter.core.MeterTerminal 1/4>,
          <music21.meter.core.MeterTerminal 1/4>,
          <music21.meter.core.MeterTerminal 1/4>,
          <music21.meter.core.MeterTerminal 1/4>]
+
+        One level down:
+
+        >>> b.getLevelList(1)
+        [<music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/8>,
+         <music21.meter.core.MeterTerminal 1/8>,
+         <music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/8>,
+         <music21.meter.core.MeterTerminal 1/8>]
+
+        Without flattening, first two levels:
+
+        >>> b.getLevelList(0, flat=False)
+        [<music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterSequence {1/8+1/8}>,
+         <music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterSequence {{1/16+1/16}+1/8}>]
+
+        (Note that levelList 0, flat=False is essentially the same as iterating
+        over a MeterSequence)
+
+        >>> list(b)
+        [<music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterSequence {1/8+1/8}>,
+         <music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterSequence {{1/16+1/16}+1/8}>]
+
+        >>> b.getLevelList(1, flat=False)
+        [<music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/8>,
+         <music21.meter.core.MeterTerminal 1/8>,
+         <music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterSequence {1/16+1/16}>,
+         <music21.meter.core.MeterTerminal 1/8>]
+
+        Generally, these level lists will be converted back to MeterSequences:
+
         >>> meter.MeterSequence(b.getLevelList(0))
         <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
         >>> meter.MeterSequence(b.getLevelList(1))
@@ -1422,36 +1637,43 @@ class MeterSequence(MeterTerminal):
         <music21.meter.core.MeterSequence {1/4+1/8+1/8+1/4+1/16+1/16+1/8}>
         >>> meter.MeterSequence(b.getLevelList(3))
         <music21.meter.core.MeterSequence {1/4+1/8+1/8+1/4+1/16+1/16+1/8}>
-        '''
-        cacheKey = (levelCount, flat)
-        try:  # check in cache
-            return self._levelListCache[cacheKey]
-        except KeyError:
-            pass
 
-        mtList = []
-        for i in range(len(self._partition)):
-            # environLocal.printDebug(['getLevelList weight', i, self[i].weight])
-            if not isinstance(self._partition[i], MeterSequence):
-                mt = self[i]  # a meter terminal
-                mtList.append(mt)
-            else:  # its a sequence
+        OMIT_FROM_DOCS
+
+        Each call returns a new list, so changing it is safe:
+
+        >>> b = meter.MeterSequence('3/4', 3)
+        >>> o = b.getLevelList(0)
+        >>> o.append(meter.core.MeterTerminal('1/8'))
+        >>> len(o)
+        4
+        >>> b.getLevelList(0)
+        [<music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/4>,
+         <music21.meter.core.MeterTerminal 1/4>]
+        >>> b.getLevelList(0)[0] is o[0]
+        True
+        '''
+        mtList: list[MeterNode] = []
+        for partition_i in self._partition:
+            if not isinstance(partition_i, MeterSequence):
+                mtList.append(partition_i)  # a MeterTerminal
+            else:  # it is a MeterSequence
                 if levelCount > 0:  # retain this sequence but get lower level
                     # reduce level by 1 when recursing; do not
                     # change levelCount here
-                    mtList += self._partition[i].getLevelList(
-                        levelCount - 1, flat)
+                    mtList += partition_i.getLevelList(levelCount - 1, flat)
                 else:  # level count is at zero
                     if flat:  # make sequence into a terminal
-                        mt = MeterTerminal('%s/%s' % (
-                            self._partition[i].numerator, self._partition[i].denominator))
-                        # set weight to that of the sequence
-                        mt.weight = self._partition[i].weight
-                        mtList.append(mt)
-                    else:  # its not a terminal, its a meter sequence
-                        mtList.append(self._partition[i])
-        # store in cache
-        self._levelListCache[cacheKey] = mtList
+                        # weight matches that of the sequence it flattens
+                        mtList.append(getMeterTerminal(
+                            partition_i.numerator,
+                            partition_i.denominator,
+                            weight=partition_i.weight,
+                        ))
+                    else:  # it is not a terminal, it is a meter sequence
+                        mtList.append(partition_i)
+
         return mtList
 
     def getLevel(self, level=0, flat=True):
@@ -1461,9 +1683,9 @@ class MeterSequence(MeterTerminal):
         level. A sort of flatness with variable depth.
 
         >>> b = meter.MeterSequence('4/4', 4)
-        >>> b[1] = b[1].subdivide(2)
-        >>> b[3] = b[3].subdivide(2)
-        >>> b[3][0] = b[3][0].subdivide(2)
+        >>> b = b.setIndex(1, b[1].subdivide(2))
+        >>> b = b.setIndex(3, b[3].subdivide(2))
+        >>> b = b.setIndex(3, b[3].setIndex(0, b[3][0].subdivide(2)))
         >>> b
         <music21.meter.core.MeterSequence {1/4+{1/8+1/8}+1/4+{{1/16+1/16}+1/8}}>
         >>> b.getLevel(0)
@@ -1480,9 +1702,9 @@ class MeterSequence(MeterTerminal):
         For a given level, return the time span of each terminal or sequence
 
         >>> b = meter.MeterSequence('4/4', 4)
-        >>> b[1] = b[1].subdivide(2)
-        >>> b[3] = b[3].subdivide(2)
-        >>> b[3][0] = b[3][0].subdivide(2)
+        >>> b = b.setIndex(1, b[1].subdivide(2))
+        >>> b = b.setIndex(3, b[3].subdivide(2))
+        >>> b = b.setIndex(3, b[3].setIndex(0, b[3][0].subdivide(2)))
         >>> b
         <music21.meter.core.MeterSequence {1/4+{1/8+1/8}+1/4+{{1/16+1/16}+1/8}}>
         >>> b.getLevelSpan(0)
@@ -1516,12 +1738,12 @@ class MeterSequence(MeterTerminal):
         >>> b.getLevelWeight(0)
         [0.25, 0.25, 0.25, 0.25]
 
-        >>> b[1] = b[1].subdivide(2)
-        >>> b[3] = b[3].subdivide(2)
+        >>> b = b.setIndex(1, b[1].subdivide(2))
+        >>> b = b.setIndex(3, b[3].subdivide(2))
         >>> b.getLevelWeight(0)
         [0.25, 0.25, 0.25, 0.25]
 
-        >>> b[3][0] = b[3][0].subdivide(2)
+        >>> b = b.setIndex(3, b[3].setIndex(0, b[3][0].subdivide(2)))
         >>> b
         <music21.meter.core.MeterSequence {1/4+{1/8+1/8}+1/4+{{1/16+1/16}+1/8}}>
         >>> b.getLevelWeight(0)
@@ -1536,40 +1758,63 @@ class MeterSequence(MeterTerminal):
             post.append(mt.weight)
         return post
 
-    def setLevelWeight(self, weightList, level=0):
+    def withLevelWeight(self, weightList, level=0) -> MeterSequence:
         '''
         The `weightList` is an array of weights to be applied to a
-        single level of the MeterSequence.
+        single level of the MeterSequence.  Returns a new MeterSequence.
 
         >>> a = meter.MeterSequence('4/4', 4)
-        >>> a.setLevelWeight([1, 2, 3, 4])
+        >>> a = a.withLevelWeight([1.0, 2.0, 3.0, 4.0])
         >>> a.getLevelWeight()
-        [1, 2, 3, 4]
+        [1.0, 2.0, 3.0, 4.0]
 
         >>> b = meter.MeterSequence('4/4', 4)
-        >>> b.setLevelWeight([2, 3])
+        >>> b = b.withLevelWeight([2.0, 3.0])
         >>> b.getLevelWeight(0)
-        [2, 3, 2, 3]
+        [2.0, 3.0, 2.0, 3.0]
 
-        >>> b[1] = b[1].subdivide(2)
-        >>> b[3] = b[3].subdivide(2)
+        >>> b = b.setIndex(1, b[1].subdivide(2))
+        >>> b = b.setIndex(3, b[3].subdivide(2))
         >>> b.getLevelWeight(0)
-        [2, 3.0, 2, 3.0]
+        [2.0, 3.0, 2.0, 3.0]
 
-        >>> b[3][0] = b[3][0].subdivide(2)
+        >>> b = b.setIndex(3, b[3].setIndex(0, b[3][0].subdivide(2)))
         >>> b
         <music21.meter.core.MeterSequence {1/4+{1/8+1/8}+1/4+{{1/16+1/16}+1/8}}>
         >>> b.getLevelWeight(0)
-        [2, 3.0, 2, 3.0]
+        [2.0, 3.0, 2.0, 3.0]
         >>> b.getLevelWeight(1)
-        [2, 1.5, 1.5, 2, 1.5, 1.5]
+        [2.0, 1.5, 1.5, 2.0, 1.5, 1.5]
         >>> b.getLevelWeight(2)
-        [2, 1.5, 1.5, 2, 0.75, 0.75, 1.5]
+        [2.0, 1.5, 1.5, 2.0, 0.75, 0.75, 1.5]
+
+        * New in v11: replaces `setLevelWeight()`, which changed the sequence in place.
         '''
-        levelObjs = self.getLevelList(level)
-        for i in range(len(levelObjs)):
-            mt = levelObjs[i]
-            mt.weight = weightList[i % len(weightList)]
+        new, unused_idx = self._withLevelWeights(weightList, level, 0)
+        return new
+
+    def _withLevelWeights(self, weightList, level, startIndex=0) -> tuple[MeterSequence, int]:
+        '''
+        Set the weights at `level` from `weightList`, repeating it as needed, going
+        through the same places in the same order as :meth:`getLevelList`.  Returns
+        the new MeterSequence and how far through `weightList` it got.
+        '''
+        idx = startIndex
+        newPartition = list(self._partition)
+        for i, partition_i in enumerate(self._partition):
+            if not isinstance(partition_i, MeterSequence):
+                newWeight = weightList[idx % len(weightList)]
+                newPartition[i] = getMeterTerminal(
+                    partition_i.numerator, partition_i.denominator, weight=newWeight)
+                idx += 1
+            elif level > 0:
+                child, idx = partition_i._withLevelWeights(weightList, level - 1, idx)
+                newPartition[i] = child
+            else:
+                # getLevelList treats this whole sequence as one temporary terminal,
+                # so there is nowhere to keep a weight, but it still uses one up.
+                idx += 1
+        return self._rebuild(newPartition), idx
 
     # --------------------------------------------------------------------------
     # given a quarter note position, return the active index
@@ -1584,13 +1829,13 @@ class MeterSequence(MeterTerminal):
         0
         >>> a.offsetToIndex(3.5)
         0
-        >>> a.partition(4)
+        >>> a = a.partitioned(4)
         >>> a.offsetToIndex(0.5)
         0
         >>> a.offsetToIndex(3.5)
         3
 
-        >>> a.partition([1, 2, 1])
+        >>> a = a.partitioned([1, 2, 1])
         >>> len(a)
         3
         >>> a.offsetToIndex(2.9)
@@ -1614,10 +1859,10 @@ class MeterSequence(MeterTerminal):
         if qLenPos >= self.duration.quarterLength or qLenPos < 0:
             raise MeterException(
                 f'cannot access from qLenPos {qLenPos} '
-                + f'where total duration is {self.duration.quarterLength}'
+                f'where total duration is {self.duration.quarterLength}'
             )
 
-        qPos = 0
+        qPos: OffsetQL = 0.0
         match = -1  # no match -- will not happen.
         for i in range(len(self)):
             start = qPos
@@ -1644,7 +1889,7 @@ class MeterSequence(MeterTerminal):
         The len of the returned list also provides the depth at the specified qLen.
 
         >>> a = meter.MeterSequence('3/4', 3)
-        >>> a[1] = a[1].subdivide(4)
+        >>> a = a.setIndex(1, a[1].subdivide(4))
         >>> a
         <music21.meter.core.MeterSequence {1/4+{1/16+1/16+1/16+1/16}+1/4}>
         >>> len(a)
@@ -1673,7 +1918,7 @@ class MeterSequence(MeterTerminal):
         i = None
         for i in range(len(self)):
             start = qPos
-            end = qPos + self[i].duration.quarterLength
+            end = opFrac(qPos + self[i].duration.quarterLength)
             # if adjoining ends are permitted, first match is found
             if includeCoincidentBoundaries:
                 if start <= qLenPos <= end:
@@ -1683,13 +1928,13 @@ class MeterSequence(MeterTerminal):
                 if start <= qLenPos < end:
                     match.append(i)
                     break
-            qPos += self[i].duration.quarterLength
+            qPos = opFrac(qPos + self[i].duration.quarterLength)
 
         if i is not None and isinstance(self[i], MeterSequence):  # recurse
             # qLenPosition needs to be relative to this subdivision
             # start is our current position that this subdivision
             # starts at
-            qLenPosShift = qLenPos - start
+            qLenPosShift = opFrac(qLenPos - start)
             match += self[i].offsetToAddress(qLenPosShift,
                                              includeCoincidentBoundaries)
 
@@ -1703,7 +1948,6 @@ class MeterSequence(MeterTerminal):
         If `permitMeterModulus` is True, quarter length positions
         greater than the duration of the Meter will be accepted
         as the modulus of the total meter duration.
-
 
         >>> a = meter.MeterSequence('3/4', 3)
         >>> a.offsetToSpan(0.5)
@@ -1720,7 +1964,6 @@ class MeterSequence(MeterTerminal):
 
         >>> a.offsetToSpan(4.33333336, permitMeterModulus=True)
         (1.0, 2.0)
-
         '''
         qLenPos = opFrac(qLenPos)
         if qLenPos >= self.duration.quarterLength or qLenPos < 0:
@@ -1728,8 +1971,9 @@ class MeterSequence(MeterTerminal):
                 # environLocal.printDebug(['exceeding range:', self,
                 #   'self.duration', self.duration])
                 raise MeterException(
-                    'cannot access qLenPos %s when total duration is %s and ts is %s' % (
-                        qLenPos, self.duration.quarterLength, self))
+                    f'cannot access qLenPos {qLenPos} when total duration is '
+                    f'{self.duration.quarterLength} and ts is {self}'
+                )
 
             # environLocal.printDebug(['offsetToSpan', 'got qLenPos old', qLenPos])
             qLenPos = qLenPos % self.duration.quarterLength
@@ -1759,25 +2003,26 @@ class MeterSequence(MeterTerminal):
         Fraction(1, 3)
         >>> a.offsetToWeight(1.5)
         Fraction(1, 3)
-
-        ??? Not sure what this does...
         '''
+        # Not sure what this does!
         qLenPos = opFrac(qLenPos)
         if qLenPos >= self.duration.quarterLength or qLenPos < 0:
             raise MeterException(
-                'cannot access qLenPos %s when total duration is %s and ts is %s' % (
-                    qLenPos, self.duration.quarterLength, self))
+                f'cannot access qLenPos {qLenPos} when total duration is '
+                f'{self.duration.quarterLength} and ts is {self}'
+            )
         iMatch = self.offsetToIndex(qLenPos)
         return opFrac(self[iMatch].weight)
 
-    def offsetToDepth(self, qLenPos, align='quantize', index: t.Optional[int] = None):
+    def offsetToDepth(self, qLenPos: OffsetQLIn, align: str = 'quantize', index: int|None = None):
         '''
-        Given a qLenPos, return the maximum available depth at this position.
+        Given a qLenPos, return the maximum available depth at this position.  Align can be
+        start, quantize, or end.
 
         >>> b = meter.MeterSequence('4/4', 4)
-        >>> b[1] = b[1].subdivide(2)
-        >>> b[3] = b[3].subdivide(2)
-        >>> b[3][0] = b[3][0].subdivide(2)
+        >>> b = b.setIndex(1, b[1].subdivide(2))
+        >>> b = b.setIndex(3, b[3].subdivide(2))
+        >>> b = b.setIndex(3, b[3].setIndex(0, b[3][0].subdivide(2)))
         >>> b
         <music21.meter.core.MeterSequence {1/4+{1/8+1/8}+1/4+{{1/16+1/16}+1/8}}>
         >>> b.offsetToDepth(0)
@@ -1793,9 +2038,10 @@ class MeterSequence(MeterTerminal):
         Traceback (most recent call last):
         music21.exceptions21.MeterException: cannot access from qLenPos -1.0
 
-        Changed in v.7 -- `index` can be provided, if known, for a long
-        `MeterSequence` to improve performance.
+        * Changed in v7: `index` can be provided, if known, for a long
+          `MeterSequence` to improve performance.
         '''
+        # TODO: Change the aligns to be StrEnums.
         qLenPos = opFrac(qLenPos)
         if qLenPos >= self.duration.quarterLength or qLenPos < 0:
             raise MeterException(f'cannot access from qLenPos {qLenPos}')
@@ -1826,8 +2072,341 @@ class MeterSequence(MeterTerminal):
 
         return score
 
+    partition = _removedInPlaceMethod('partition', 'partitioned')
+    partitionByCount = _removedInPlaceMethod('partitionByCount', 'partitionedByCount')
+    partitionByList = _removedInPlaceMethod('partitionByList', 'partitionedByList')
+    partitionByOtherMeterSequence = _removedInPlaceMethod(
+        'partitionByOtherMeterSequence', 'partitionedByOtherMeterSequence')
+    subdividePartitionsEqual = _removedInPlaceMethod(
+        'subdividePartitionsEqual', 'subdividedPartitionsEqual')
+    subdivideNestedHierarchy = _removedInPlaceMethod(
+        'subdivideNestedHierarchy', 'subdividedNestedHierarchy')
+    setLevelWeight = _removedInPlaceMethod('setLevelWeight', 'withLevelWeight')
+
+
+# -----------------------------------------------------------------------------
+# functions that build MeterSequences
+
+@lru_cache(4096)
+def makeSequence(
+    numerator: int,
+    denominator: int,
+    partition: tuple,
+    *,
+    parenthesis: bool = False,
+    summedNumerator: bool = False,
+) -> MeterSequence:
+    '''
+    Return a MeterSequence from parts already worked out, reusing the one from an
+    earlier call if there is one.  The 4096 most recently used are kept.  Nothing
+    checks that `partition` adds up to `numerator` over `denominator`, so this is
+    faster than :func:`getMeterSequence`:
+
+    >>> quarter = meter.core.getMeterTerminal(1, 4)
+    >>> fourBeats = meter.core.makeSequence(4, 4, (quarter, quarter, quarter, quarter))
+    >>> fourBeats
+    <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
+    '''
+    ms = MeterSequence.__new__(MeterSequence)
+    object.__setattr__(ms, '_numerator', numerator)
+    object.__setattr__(ms, '_denominator', denominator)
+    object.__setattr__(ms, '_partition', partition)
+    object.__setattr__(ms, 'parenthesis', parenthesis)
+    object.__setattr__(ms, 'summedNumerator', summedNumerator)
+    return ms
+
+
+def getMeterSequence(
+    value: str | MeterTerminal | Sequence[MeterTerminal] | Sequence[str] | None = None,
+    partitionRequest: t.Any | None = None,
+) -> MeterSequence:
+    '''
+    Return a :class:`MeterSequence` made from the same arguments its constructor
+    takes, reusing the one from an earlier call if there is one.
+
+    >>> fourBeats = meter.core.getMeterSequence('4/4', 4)
+    >>> fourBeats
+    <music21.meter.core.MeterSequence {1/4+1/4+1/4+1/4}>
+    >>> meter.core.getMeterSequence('4/4', 4) is fourBeats
+    True
+
+    Sequences cannot change, so every plain 4/4 TimeSignature can share them:
+
+    >>> meter.TimeSignature('4/4').beatSequence is meter.TimeSignature('4/4').beatSequence
+    True
+    '''
+    built = MeterSequence(value, partitionRequest)
+    return makeSequence(
+        built._numerator, built._denominator, built._partition,
+        parenthesis=built.parenthesis, summedNumerator=built.summedNumerator)
+
+
+def _coerceTerminal(value: MeterNode | str) -> MeterNode:
+    '''
+    Turn a string into its MeterTerminal.  A MeterTerminal or MeterSequence comes
+    back as it is.
+
+    >>> meter.core._coerceTerminal('3/8')
+    <music21.meter.core.MeterTerminal 3/8>
+    '''
+    # NOTE: this is a performance critical helper
+    if isinstance(value, MeterNode):  # MeterTerminal or MeterSequence
+        return value
+    # assume it is a string
+    values = tools.slashToTuple(value)
+    return getMeterTerminal(values.numerator, values.denominator)
+
+
+def _ratioFromPartition(partition) -> tuple[int, int]:
+    '''
+    Add up the parts of a partition, returning (numerator, denominator).  The answer
+    is not reduced:
+
+    >>> threeEighths = meter.MeterTerminal('3/8')
+    >>> oneEighth = meter.MeterTerminal('1/8')
+    >>> meter.core._ratioFromPartition([threeEighths, oneEighth])
+    (4, 8)
+    '''
+    return tools.fractionSum(tuple((mt.numerator, mt.denominator) for mt in partition))
+
+
+def _applyWeight(partition, numerator: int, denominator: int, targetWeight: float) -> list:
+    '''
+    Return a new partition list whose weights add up to `targetWeight`, with longer
+    parts getting more of it.  Nested sequences are weighted the same way.
+
+    >>> parts = [meter.MeterTerminal('3/4'), meter.MeterTerminal('1/4')]
+    >>> weighted = meter.core._applyWeight(parts, 4, 4, 1.0)
+    >>> [part.weight for part in weighted]
+    [0.75, 0.25]
+    '''
+    totalRatio = numerator / denominator
+    out: list[MeterNode] = []
+    for mt in partition:
+        partRatio = mt.numerator / mt.denominator
+        newWeight = targetWeight * (partRatio / totalRatio)
+        if isinstance(mt, MeterSequence):
+            out.append(mt.withWeight(newWeight))
+        else:
+            out.append(getMeterTerminal(mt.numerator, mt.denominator, weight=newWeight))
+    return out
+
+
+def _loadData(
+    value: str | MeterTerminal | Sequence[MeterTerminal] | Sequence[str] | None = None,
+    *,
+    autoWeight: bool = False,
+    targetWeight: float | None = None,
+) -> tuple[int, int, list, bool]:
+    '''
+    Work out what a MeterSequence needs from a value, returning
+    ``(numerator, denominator, partitionList, summedNumerator)``.
+
+    >>> meter.core._loadData('3/8+2/8')
+    (5, 8, [<music21.meter.core.MeterTerminal 3/8>,
+            <music21.meter.core.MeterTerminal 2/8>], False)
+
+    If `autoWeight` is True and `targetWeight` is given, the weights of the parts
+    are set to add up to `targetWeight`.
+    '''
+    # NOTE: this is a performance critical helper
+    if not autoWeight:
+        targetWeight = None
+
+    if value is None:
+        return 1, 0, [], False
+
+    summedNumerator = False
+    partition: list[MeterNode] = []
+
+    if isinstance(value, str):
+        ratioList, summedNumerator = tools.slashMixedToFraction(value)
+        for n, d in ratioList:
+            partition.append(getMeterTerminal(n, d))
+        numerator, denominator = _ratioFromPartition(partition)
+        if targetWeight is not None:
+            partition = _applyWeight(partition, numerator, denominator, targetWeight)
+
+    elif isinstance(value, MeterNode):  # a MeterTerminal or MeterSequence
+        if targetWeight is not None:
+            if isinstance(value, MeterSequence):
+                value = value.withWeight(targetWeight)
+            else:
+                # a terminal is immutable: swap in a re-weighted cached one
+                value = getMeterTerminal(value.numerator, value.denominator,
+                                         weight=targetWeight)
+        partition.append(value)
+        numerator, denominator = _ratioFromPartition(partition)
+
+    elif common.isIterable(value):  # a list of Terminals or Sequences
+        for obj in value:
+            partition.append(_coerceTerminal(obj))
+        numerator, denominator = _ratioFromPartition(partition)
+        if targetWeight is not None:
+            partition = _applyWeight(partition, numerator, denominator, targetWeight)
+    else:
+        raise MeterException(f'cannot create a MeterSequence with a {value!r}')
+
+    return numerator, denominator, partition, summedNumerator
+
+
+def _buildSequence(
+    value=None,
+    partitionRequest=None,
+    *,
+    autoWeight: bool = False,
+    targetWeight: float | None = None,
+) -> MeterSequence:
+    '''
+    Like :func:`getMeterSequence`, but can also set the weights: see
+    :func:`_loadData` for `autoWeight` and `targetWeight`.
+
+    >>> halves = meter.core._buildSequence('4/4', 2, autoWeight=True, targetWeight=2.0)
+    >>> halves
+    <music21.meter.core.MeterSequence {1/2+1/2}>
+    >>> halves.getLevelWeight()
+    [1.0, 1.0]
+    '''
+    numerator, denominator, partition, summedNumerator = _loadData(
+        value, autoWeight=autoWeight, targetWeight=targetWeight)
+    ms = makeSequence(numerator, denominator, tuple(partition),
+                       summedNumerator=summedNumerator)
+    if partitionRequest is not None:
+        ms = ms.partitioned(partitionRequest)
+    return ms
+
+
+def _getAtPath(root: MeterSequence, path: tuple[int, ...]) -> MeterNode:
+    '''
+    Follow `path`, a tuple of indices, down from `root`: `(1, 0)` means `root[1][0]`.
+
+    >>> ms = meter.MeterSequence('2/4', 2).subdividedPartitionsEqual(2)
+    >>> ms
+    <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
+    >>> meter.core._getAtPath(ms, (1, 0))
+    <music21.meter.core.MeterTerminal 1/8>
+    '''
+    node: MeterNode = root
+    for i in path:
+        node = t.cast('MeterSequence', node)[i]
+    return node
+
+
+def _replaceAtPaths(
+    root: MeterSequence,
+    replacements: dict[tuple[int, ...], MeterNode],
+) -> MeterSequence:
+    '''
+    Return a new `root` with the node at each path in `replacements` (see
+    :func:`_getAtPath`) swapped for its value.  No path may lie inside another.
+
+    >>> ms = meter.MeterSequence('2/4', 2).subdividedPartitionsEqual(2)
+    >>> ms
+    <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
+    >>> sixteenths = meter.MeterSequence('1/8').withWeight(0.25).subdivide(2)
+    >>> sixteenths
+    <music21.meter.core.MeterSequence {1/16+1/16}>
+    >>> meter.core._replaceAtPaths(ms, {(0, 1): sixteenths, (1, 0): sixteenths})
+    <music21.meter.core.MeterSequence {{1/8+{1/16+1/16}}+{{1/16+1/16}+1/8}}>
+
+    This is a private function because it does not check that the replacements
+    are in the original MeterSequence or that they are equivalent durations
+    as the original subsequence they will replace.
+    '''
+    ancestors: set[tuple[int, ...]] = set()
+    for path in replacements:
+        for depth in range(len(path)):
+            ancestors.add(path[:depth])
+    return t.cast(
+        'MeterSequence',
+        _rebuildWithReplacements(root, replacements, ancestors, ()),
+    )
+
+
+def _rebuildWithReplacements(
+    node: MeterNode,
+    replacements: dict[tuple[int, ...], MeterNode],
+    ancestors: set[tuple[int, ...]],
+    currentPath: tuple[int, ...],
+) -> MeterNode:
+    '''
+    Recursive step of :func:`_replaceAtPaths`: return `node`, which sits at
+    `currentPath`, replaced if it is a target, rebuilt if it is in `ancestors`
+    (holds a target), otherwise unchanged.
+
+    >>> ms = meter.MeterSequence('2/4', 2).subdividedPartitionsEqual(2)
+    >>> ms
+    <music21.meter.core.MeterSequence {{1/8+1/8}+{1/8+1/8}}>
+
+    >>> sixteenths = meter.MeterSequence('1/8').withWeight(0.25).subdivide(2)
+    >>> sixteenths
+    <music21.meter.core.MeterSequence {1/16+1/16}>
+
+    We will replace the first 1/8 of the second quarter with 1/16+1/16. The
+    path to that eighth note is `(1, 0)`.
+
+    The left half of `ms`, path `(0,)` is not an ancestor of `(1, 0)` (i.e., `(1,)`),
+    so the original `ms[0]` is returned and no further searches take place:
+
+    >>> left = meter.core._rebuildWithReplacements(ms[0], {(1, 0): sixteenths}, {(1,)}, (0,))
+    >>> left
+    <music21.meter.core.MeterSequence {1/8+1/8}>
+    >>> left is ms[0]
+    True
+
+    The right half or second part of `ms`, `{1/8+1/8}`, is in `ancestors` as `(1,)`
+    and once it is the currentPath will be searched lower down to `(1, 0)` and
+    replaced in a new MeterSequence:
+
+    >>> meter.core._rebuildWithReplacements(ms[1], {(1, 0): sixteenths}, {(1,)}, (1,))
+    <music21.meter.core.MeterSequence {{1/16+1/16}+1/8}>
+
+    Note that this routine requires both the inner MeterNode/MeterSequence and the
+    path to it to be passed in; hence why it's a private function. There are no
+    checks to ensure that the path is correct or that the new Sequence has the
+    same implied duration as the original.
+    '''
+    if currentPath in replacements:
+        return replacements[currentPath]
+    if currentPath not in ancestors:
+        return node
+    # at this point, if the ancestors set has been built properly
+    # then node is definitely a MeterSequence
+    sequence = t.cast('MeterSequence', node)
+    newPartition = [
+        _rebuildWithReplacements(child, replacements, ancestors, currentPath + (i,))
+        for i, child in enumerate(sequence)
+    ]
+    return sequence._rebuild(newPartition)
+
+
+def _subdivideNestedByPaths(
+    root: MeterSequence,
+    paths: list[tuple[int, ...]],
+    divisions,
+) -> tuple[MeterSequence, list[tuple[int, ...]]]:
+    '''
+    Call :meth:`MeterSequence.subdividedPartitionsEqual` on each MeterSequence at
+    `paths`.  Returns the new root and the paths to what is now inside them, ready
+    to pass back in to go one level deeper.  No path may lie inside another.
+
+    >>> root = meter.MeterSequence('4/4').partitioned(1).subdividedPartitionsEqual(2)
+    >>> root
+    <music21.meter.core.MeterSequence {{1/2+1/2}}>
+    >>> meter.core._subdivideNestedByPaths(root, [(0,)], 2)
+    (<music21.meter.core.MeterSequence {{{1/4+1/4}+{1/4+1/4}}}>, [(0, 0), (0, 1)])
+    '''
+    replacements: dict[tuple[int, ...], MeterNode] = {}
+    newPaths: list[tuple[int, ...]] = []
+    for p in paths:
+        node = t.cast('MeterSequence', _getAtPath(root, p))
+        newNode = node.subdividedPartitionsEqual(divisions)
+        replacements[p] = newNode
+        for j in range(len(newNode)):
+            newPaths.append(p + (j,))
+    return _replaceAtPaths(root, replacements), newPaths
+
 
 if __name__ == '__main__':
     import music21
     music21.mainTest()
-

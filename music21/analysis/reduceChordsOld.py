@@ -1,20 +1,22 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         reduceChords.py
 # Purpose:      Tools for eliminating passing chords, etc.
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2013-14 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2013-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
 Automatically reduce a MeasureStack to a single chord or group of chords.
 '''
-import unittest
+from __future__ import annotations
+
 import copy
+import unittest
 
 from music21 import chord
+from music21.common.numberTools import opFrac
 from music21.common.types import DocOrder
 from music21 import clef
 from music21 import meter
@@ -51,7 +53,7 @@ class ChordReducer:
         self.positionInMeasure = None
         self.numberOfElementsInMeasure = None
 
-        # for working...
+        # for working
         self._lastPitchedObject = None
         self._lastTs = None
 
@@ -61,6 +63,7 @@ class ChordReducer:
                                weightAlgorithm=None,
                                trimBelow=0.25):
         '''
+        Takes a measure and reduces it to only one chord or `numChords` chords.
 
         >>> s = analysis.reduceChordsOld.testMeasureStream1()
         >>> cr = analysis.reduceChordsOld.ChordReducer()
@@ -84,8 +87,7 @@ class ChordReducer:
 
         chordWeights = self.computeMeasureChordWeights(mObj, weightAlgorithm)
 
-        if numChords > len(chordWeights):
-            numChords = len(chordWeights)
+        numChords = min(numChords, len(chordWeights))
 
         maxNChords = sorted(chordWeights, key=chordWeights.get, reverse=True)[:numChords]
         if not maxNChords:
@@ -109,10 +111,7 @@ class ChordReducer:
         currentGreedyChordPCs = None
         currentGreedyChordNewLength = 0.0
         for c in mObj:
-            if c.isNote:
-                p = tuple(c.pitch.pitchClass)
-            else:
-                p = tuple({x.pitchClass for x in c.pitches})
+            p = tuple(sorted({x.pitchClass for x in c.pitches}))
             if p in trimmedMaxChords and p != currentGreedyChordPCs:
                 # keep this chord
                 if currentGreedyChord is None and c.offset != 0.0:
@@ -135,7 +134,7 @@ class ChordReducer:
             currentGreedyChord.quarterLength = currentGreedyChordNewLength
             currentGreedyChordNewLength = 0.0
 
-        # even chord lengths...
+        # even chord lengths
         for i in range(1, len(mObj)):
             c = mObj[i]
             cOffsetCurrent = c.offset
@@ -156,39 +155,38 @@ class ChordReducer:
 
     def computeMeasureChordWeights(self, measureObj, weightAlgorithm=None):
         '''
-
         >>> s = analysis.reduceChordsOld.testMeasureStream1().notes
         >>> cr = analysis.reduceChordsOld.ChordReducer()
         >>> cws = cr.computeMeasureChordWeights(s)
         >>> for pcs in sorted(cws):
-        ...     print("%18r  %2.1f" % (pcs, cws[pcs]))
-             (0, 4, 7)  3.0
-         (0, 11, 4, 5)  1.0
+        ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
+        (0, 4, 5, 11)  1.0
+        (0, 4, 7)  3.0
 
         Add beatStrength:
 
         >>> cws = cr.computeMeasureChordWeights(s, weightAlgorithm=cr.quarterLengthBeatStrength)
         >>> for pcs in sorted(cws):
-        ...     print("%18r  %2.1f" % (pcs, cws[pcs]))
-             (0, 4, 7)  2.2
-         (0, 11, 4, 5)  0.5
+        ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
+        (0, 4, 5, 11)  0.5
+        (0, 4, 7)  2.2
 
         Give extra weight to the last element in a measure:
 
         >>> cws = cr.computeMeasureChordWeights(s,
         ...              weightAlgorithm=cr.quarterLengthBeatStrengthMeasurePosition)
         >>> for pcs in sorted(cws):
-        ...     print("%18r  %2.1f" % (pcs, cws[pcs]))
-             (0, 4, 7)  3.0
-         (0, 11, 4, 5)  0.5
+        ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
+        (0, 4, 5, 11)  0.5
+        (0, 4, 7)  3.0
 
         Make consonance count a lot:
 
         >>> cws = cr.computeMeasureChordWeights(s, weightAlgorithm=cr.qlbsmpConsonance)
         >>> for pcs in sorted(cws):
-        ...     print("%18r  %2.1f" % (pcs, cws[pcs]))
-                 (0, 4, 7)  3.0
-             (0, 11, 4, 5)  0.5
+        ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
+        (0, 4, 5, 11)  0.5
+        (0, 4, 7)  3.0
         '''
         if weightAlgorithm is None:
             weightAlgorithm = self.quarterLengthOnly
@@ -199,10 +197,7 @@ class ChordReducer:
 
         for i, c in enumerate(measureObj):
             self.positionInMeasure = i
-            if c.isNote:
-                p = tuple(c.pitch.pitchClass)
-            else:
-                p = tuple({x.pitchClass for x in c.pitches})
+            p = tuple(sorted({x.pitchClass for x in c.pitches}))
             if p not in presentPCs:
                 presentPCs[p] = 0.0
             presentPCs[p] += weightAlgorithm(c)
@@ -293,14 +288,13 @@ class ChordReducer:
                 if round(newOffset - cLastEnd, 6) != 0.0:
                     cLast.quarterLength += newOffset - cLastEnd
             cLast = cElCopy
-            cLastEnd = newOffset + cElCopy.quarterLength
+            cLastEnd = opFrac(newOffset + cElCopy.quarterLength)
             m.coreInsert(newOffset, cElCopy, ignoreSort=True)
 
-        tsContext = mI.parts.first().getContextByClass(meter.TimeSignature)
-        if tsContext is not None:
-            if round(tsContext.barDuration.quarterLength - cLastEnd, 6) != 0.0:
-                cLast.quarterLength += tsContext.barDuration.quarterLength - cLastEnd
-
+        sourceMeasure = mI.parts.first().getElementsByClass(stream.Measure).first()
+        measureLength = sourceMeasure.duration.quarterLength
+        if cLast is not None and round(measureLength - cLastEnd, 6) != 0.0:
+            cLast.quarterLength += measureLength - cLastEnd
 
         m.coreElementsChanged()
 
@@ -316,11 +310,11 @@ class ChordReducer:
                     for pitchI in range(len(self._lastPitchedObject)):
                         if self._lastPitchedObject.pitches[pitchI] != firstPitched.pitches[pitchI]:
                             allSame = False
-                    if allSame is True:
+                    if allSame:
                         self._lastPitchedObject.tie = tie.Tie('start')
         self._lastPitchedObject = m[-1]
 
-        sourceMeasureTs = mI.parts.first().getElementsByClass(stream.Measure).first().timeSignature
+        sourceMeasureTs = sourceMeasure.timeSignature
         if sourceMeasureTs != self._lastTs:
             m.timeSignature = copy.deepcopy(sourceMeasureTs)
             self._lastTs = sourceMeasureTs
@@ -337,6 +331,33 @@ class Test(unittest.TestCase):
         c3 = chord.Chord('C4 E4 G4 C5')
         for c in [c1, c2, c3]:
             s.append(c)
+
+    def testSamePitchClassesInAnyOrder(self):
+        m = stream.Measure([meter.TimeSignature('4/4'),
+                            chord.Chord('B3 D#4', type='half'),
+                            chord.Chord('D#3 B3', type='half')])
+        cr = ChordReducer()
+        self.assertEqual(cr.computeMeasureChordWeights(m.notes), {(3, 11): 4.0})
+        reduced = cr.reduceMeasureToNChords(m, 2, weightAlgorithm=cr.qlbsmpConsonance)
+        self.assertEqual([c.quarterLength for c in reduced.notes], [4.0])
+
+    def testMeasureLengthsKept(self):
+        from music21 import converter
+        score = stream.Score([converter.parse('tinyNotation: 4/4 c2 r2 r1 e1'),
+                              converter.parse('tinyNotation: 4/4 C2 r2 r1 E1')])
+        reduction = ChordReducer().multiPartReduction(score, maxChords=3)
+        measures = reduction.getElementsByClass(stream.Measure)
+        self.assertEqual([m.offset for m in measures], [0.0, 4.0, 8.0])
+        self.assertEqual([m.duration.quarterLength for m in measures], [4.0, 4.0, 4.0])
+
+    def testTripletMeasureLengthsKept(self):
+        from music21 import converter
+        score = stream.Score([converter.parse('tinyNotation: 2/4 trip{c8 d8 e8} r4 trip{c4 d4 e4}'),
+                              converter.parse('tinyNotation: 2/4 trip{C8 D8 E8} r4 C2')])
+        reduction = ChordReducer().multiPartReduction(score, maxChords=3)
+        measures = reduction.getElementsByClass(stream.Measure)
+        self.assertEqual([m.offset for m in measures], [0.0, 2.0])
+        self.assertEqual([m.highestTime for m in measures], [2.0, 2.0])
 
 class TestExternal(unittest.TestCase):
     show = True

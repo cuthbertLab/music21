@@ -1,11 +1,10 @@
-# -*- coding: utf-8 -*-
 # ------------------------------------------------------------------------------
 # Name:         realizer.py
 # Purpose:      figured bass lines, consisting of notes
 #                and figures in a given key.
 # Authors:      Jose Cabal-Ugaz
 #
-# Copyright:    Copyright © 2011 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -16,7 +15,6 @@ bass line is a few lines of music21 code,
 from start to finish. See :class:`~music21.figuredBass.realizer.FiguredBassLine` for more details.
 
 >>> from music21.figuredBass import realizer
->>> from music21 import note
 >>> fbLine = realizer.FiguredBassLine()
 >>> fbLine.addElement(note.Note('C3'))
 >>> fbLine.addElement(note.Note('D3'), '4,3')
@@ -29,11 +27,9 @@ from start to finish. See :class:`~music21.figuredBass.realizer.FiguredBassLine`
     .. image:: images/figuredBass/fbRealizer_intro.*
         :width: 500
 
-
 The same can be accomplished by taking the notes and notations
 from a :class:`~music21.stream.Stream`.
 See :meth:`~music21.figuredBass.realizer.figuredBassFromStream` for more details.
-
 
 >>> s = converter.parse('tinynotation: C4 D4_4,3 C2', makeNotation=False)
 >>> fbLine = realizer.figuredBassFromStream(s)
@@ -41,31 +37,36 @@ See :meth:`~music21.figuredBass.realizer.figuredBassFromStream` for more details
 >>> allSols2.getNumSolutions()
 30
 '''
+from __future__ import annotations
+
 import collections
 import copy
 import random
 import typing as t
 import unittest
 
-
+from music21 import base
 from music21 import chord
 from music21 import clef
 from music21 import exceptions21
+from music21 import harmony
 from music21 import key
 from music21 import meter
 from music21 import note
 from music21 import pitch
+from music21 import roman
 from music21 import stream
+from music21.common.numberTools import opFrac
+from music21.common.types import OffsetQL
 from music21.figuredBass import checker
 from music21.figuredBass import notation
 from music21.figuredBass import realizerScale
 from music21.figuredBass import rules
 from music21.figuredBass import segment
+from music21.figuredBass.possibility import Possibility
 
-_MOD = 'figuredBass.realizer'
 
-
-def figuredBassFromStream(streamPart):
+def figuredBassFromStream(streamPart: stream.Stream) -> FiguredBassLine:
     # noinspection PyShadowingNames
     '''
     Takes a :class:`~music21.stream.Part` (or another :class:`~music21.stream.Stream` subclass)
@@ -90,31 +91,30 @@ def figuredBassFromStream(streamPart):
     .. image:: images/figuredBass/fbRealizer_fbStreamPart.*
         :width: 500
 
-    Changed in v7.3: multiple figures in same lyric (e.g. '64') now supported.
+    * Changed in v7.3: multiple figures in same lyric (e.g. '64') now supported.
     '''
     sf = streamPart.flatten()
-    sfn = sf.notes
-
-    keyList = sf.getElementsByClass(key.Key)
-    myKey = None
-    if not keyList:
-        keyList = sf.getElementsByClass(key.KeySignature)
-        if not keyList:
-            myKey = key.Key('C')
-        else:
-            myKey = keyList[0].asKey('major')
+    sfn = sf.getElementsByClass(note.Note)
+    myKey: key.Key
+    if firstKey := sf[key.Key].first():
+        myKey = firstKey
+    elif firstKeySignature := sf[key.KeySignature].first():
+        myKey = firstKeySignature.asKey('major')
     else:
-        myKey = keyList[0]
+        myKey = key.Key('C')
 
-    tsList = sf.getElementsByClass(meter.TimeSignature)
-    if not tsList:
+    ts: meter.TimeSignature
+    if first_ts := sf[meter.TimeSignature].first():
+        ts = first_ts
+    else:
         ts = meter.TimeSignature('4/4')
-    else:
-        ts = tsList[0]
 
     fb = FiguredBassLine(myKey, ts)
     if streamPart.hasMeasures():
-        paddingLeft = streamPart.measure(0).paddingLeft
+        m_first = streamPart.measure(0, indicesNotNumbers=True)
+        if t.TYPE_CHECKING:
+            assert m_first is not None
+        paddingLeft = m_first.paddingLeft
         if paddingLeft != 0.0:
             fb._paddingLeft = paddingLeft
 
@@ -164,14 +164,13 @@ def figuredBassFromStream(streamPart):
     return fb
 
 
-def addLyricsToBassNote(bassNote, notationString=None):
+def addLyricsToBassNote(bassNote: note.Note, notationString: str = '') -> None:
     '''
     Takes in a bassNote and a corresponding notationString as arguments.
     Adds the parsed notationString as lyrics to the bassNote, which is
     useful when displaying the figured bass in external software.
 
     >>> from music21.figuredBass import realizer
-    >>> from music21 import note
     >>> n1 = note.Note('G3')
     >>> realizer.addLyricsToBassNote(n1, '6,4')
     >>> n1.lyrics[0].text
@@ -187,10 +186,7 @@ def addLyricsToBassNote(bassNote, notationString=None):
     n = notation.Notation(notationString)
     if not n.figureStrings:
         return
-    maxLength = 0
-    for fs in n.figureStrings:
-        if len(fs) > maxLength:
-            maxLength = len(fs)
+    maxLength = max([len(fs) for fs in n.figureStrings])
     for fs in n.figureStrings:
         spacesInFront = ''
         for i in range(maxLength - len(fs)):
@@ -205,14 +201,11 @@ class FiguredBassLine:
     :attr:`~music21.note.GeneralNote.quarterLength` or duration of a realization above a bassNote
     is identical to that of the bassNote.
 
-
     `inKey` defaults to C major.
 
     `inTime` defaults to 4/4.
 
     >>> from music21.figuredBass import realizer
-    >>> from music21 import key
-    >>> from music21 import meter
     >>> fbLine = realizer.FiguredBassLine(key.Key('B'), meter.TimeSignature('3/4'))
     >>> fbLine.inKey
     <music21.key.Key of B major>
@@ -220,7 +213,7 @@ class FiguredBassLine:
     <music21.meter.TimeSignature 3/4>
     '''
     _DOC_ORDER = ['addElement', 'generateBassLine', 'realize']
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'inKey': '''
             A :class:`~music21.key.Key` which implies a scale value,
             scale mode, and key signature for a
@@ -233,7 +226,9 @@ class FiguredBassLine:
             ''',
     }
 
-    def __init__(self, inKey=None, inTime=None):
+    def __init__(self,
+                 inKey: key.Key|None = None,
+                 inTime: meter.TimeSignature|None = None) -> None:
         if inKey is None:
             inKey = key.Key('C')
         if inTime is None:
@@ -241,21 +236,24 @@ class FiguredBassLine:
 
         self.inKey = inKey
         self.inTime = inTime
-        self._paddingLeft = 0.0
+        self._paddingLeft: OffsetQL = 0.0
         self._overlaidParts = stream.Part()
-        self._fbScale = realizerScale.FiguredBassScale(inKey.pitchFromDegree(1), inKey.mode)
-        self._fbList = []
+        tonic = t.cast(pitch.Pitch, inKey.pitchFromDegree(1))
+        self._fbScale = realizerScale.FiguredBassScale(tonic, inKey.mode)
+        self._fbList: list[
+            tuple[note.Note, str|None] | harmony.ChordSymbol | roman.RomanNumeral
+        ] = []
 
-    def addElement(self, bassObject: note.Note, notationString=None):
+    def addElement(
+        self,
+        bassObject: note.Note|harmony.ChordSymbol|roman.RomanNumeral,
+        notationString: str|None = None,
+    ) -> None:
         '''
         Use this method to add (bassNote, notationString) pairs to the bass line. Elements
         are realized in the order they are added.
 
-
         >>> from music21.figuredBass import realizer
-        >>> from music21 import key
-        >>> from music21 import meter
-        >>> from music21 import note
         >>> fbLine = realizer.FiguredBassLine(key.Key('B'), meter.TimeSignature('3/4'))
         >>> fbLine.addElement(note.Note('B2'))
         >>> fbLine.addElement(note.Note('C#3'), '6')
@@ -276,26 +274,23 @@ class FiguredBassLine:
         >>> fbLine.addElement(roman.RomanNumeral('V'))
         '''
         bassObject.editorial.notationString = notationString
-        c = bassObject.classes
-        if 'Note' in c:
+        if isinstance(bassObject, note.Note):
             self._fbList.append((bassObject, notationString))  # a bass note, and a notationString
-            addLyricsToBassNote(bassObject, notationString)
+            addLyricsToBassNote(bassObject, notationString or '')
         # ---------- Added to accommodate harmony.ChordSymbol and roman.RomanNumeral objects ---
-        elif 'RomanNumeral' in c or 'ChordSymbol' in c:
+        elif isinstance(bassObject, (roman.RomanNumeral, harmony.ChordSymbol)):
             self._fbList.append(bassObject)  # a roman Numeral object
         else:
             raise FiguredBassLineException(
                 'Not a valid bassObject (only note.Note, '
-                + f'harmony.ChordSymbol, and roman.RomanNumeral supported) was {bassObject!r}')
+                f'harmony.ChordSymbol, and roman.RomanNumeral supported) was {bassObject!r}'
+            )
 
-    def generateBassLine(self):
+    def generateBassLine(self) -> stream.Part:
         '''
         Generates the bass line as a :class:`~music21.stream.Score`.
 
         >>> from music21.figuredBass import realizer
-        >>> from music21 import key
-        >>> from music21 import meter
-        >>> from music21 import note
         >>> fbLine = realizer.FiguredBassLine(key.Key('B'), meter.TimeSignature('3/4'))
         >>> fbLine.addElement(note.Note('B2'))
         >>> fbLine.addElement(note.Note('C#3'), '6')
@@ -305,8 +300,6 @@ class FiguredBassLine:
         .. image:: images/figuredBass/fbRealizer_bassLine.*
             :width: 200
 
-
-        >>> from music21 import corpus
         >>> sBach = corpus.parse('bach/bwv307')
         >>> sBach.parts.last().measure(0).show('text')
         {0.0} ...
@@ -333,7 +326,9 @@ class FiguredBassLine:
             r = note.Rest(quarterLength=self._paddingLeft)
             bassLine.append(r)
 
-        for (bassNote, unused_notationString) in self._fbList:
+        # generateBassLine is only used for note/notationString pairs, not harmony objects
+        fbPairs = t.cast('list[tuple[note.Note, str|None]]', self._fbList)
+        for (bassNote, unused_notationString) in fbPairs:
             bassLine.append(bassNote)
 
         bl2 = bassLine.makeNotation(inPlace=False, cautionaryNotImmediateRepeat=False)
@@ -343,7 +338,12 @@ class FiguredBassLine:
             m0.padAsAnacrusis()
         return bl2
 
-    def retrieveSegments(self, fbRules=None, numParts=4, maxPitch=None):
+    def retrieveSegments(
+        self,
+        fbRules: rules.Rules|None = None,
+        numParts: int = 4,
+        maxPitch: pitch.Pitch|None = None,
+    ) -> list[segment.Segment]:
         '''
         generates the segmentList from an fbList, including any overlaid Segments
 
@@ -355,7 +355,7 @@ class FiguredBassLine:
             fbRules = rules.Rules()
         if maxPitch is None:
             maxPitch = pitch.Pitch('B5')
-        segmentList = []
+        segmentList: list[segment.Segment] = []
         bassLine = self.generateBassLine()
         if len(self._overlaidParts) >= 1:
             self._overlaidParts.append(bassLine)
@@ -363,27 +363,27 @@ class FiguredBassLine:
         else:
             currentMapping = checker.createOffsetMapping(bassLine)
         allKeys = sorted(currentMapping.keys())
-        bassLine = bassLine.flatten().notes
+        bassNotes = bassLine.flatten().notes
         bassNoteIndex = 0
-        previousBassNote = bassLine[bassNoteIndex]
-        bassNote = currentMapping[allKeys[0]][-1]
+        previousBassNote = bassNotes[bassNoteIndex]
+        bassNote = t.cast(note.Note, currentMapping[allKeys[0]][-1])
         previousSegment = segment.OverlaidSegment(bassNote, bassNote.editorial.notationString,
-                                                   self._fbScale,
-                                                   fbRules, numParts, maxPitch)
+                                                  self._fbScale,
+                                                  fbRules, numParts, maxPitch)
         previousSegment.quarterLength = previousBassNote.quarterLength
         segmentList.append(previousSegment)
         for k in allKeys[1:]:
             (startTime, unused_endTime) = k
-            bassNote = currentMapping[k][-1]
+            bassNote = t.cast(note.Note, currentMapping[k][-1])
             currentSegment = segment.OverlaidSegment(bassNote, bassNote.editorial.notationString,
-                                                      self._fbScale,
-                                                      fbRules, numParts, maxPitch)
+                                                     self._fbScale,
+                                                     fbRules, numParts, maxPitch)
             for partNumber in range(1, len(currentMapping[k])):
-                upperPitch = currentMapping[k][partNumber - 1]
+                upperPitch = t.cast(note.Note, currentMapping[k][partNumber - 1])
                 currentSegment.fbRules._partPitchLimits.append((partNumber, upperPitch))
-            if startTime == previousBassNote.offset + previousBassNote.quarterLength:
+            if startTime == opFrac(previousBassNote.offset + previousBassNote.quarterLength):
                 bassNoteIndex += 1
-                previousBassNote = bassLine[bassNoteIndex]
+                previousBassNote = bassNotes[bassNoteIndex]
                 currentSegment.quarterLength = previousBassNote.quarterLength
             else:
                 for partNumber in range(len(currentMapping[k]), numParts + 1):
@@ -395,10 +395,15 @@ class FiguredBassLine:
             previousSegment = currentSegment
         return segmentList
 
-    def overlayPart(self, music21Part):
+    def overlayPart(self, music21Part: stream.Part) -> None:
         self._overlaidParts.append(music21Part)
 
-    def realize(self, fbRules=None, numParts=4, maxPitch=None):
+    def realize(
+        self,
+        fbRules: rules.Rules|None = None,
+        numParts: int = 4,
+        maxPitch: pitch.Pitch|None = None,
+    ) -> Realization:
         # noinspection PyShadowingNames
         '''
         Creates a :class:`~music21.figuredBass.segment.Segment`
@@ -422,9 +427,6 @@ class FiguredBassLine:
 
         >>> from music21.figuredBass import realizer
         >>> from music21.figuredBass import rules
-        >>> from music21 import key
-        >>> from music21 import meter
-        >>> from music21 import note
         >>> fbLine = realizer.FiguredBassLine(key.Key('B'), meter.TimeSignature('3/4'))
         >>> fbLine.addElement(note.Note('B2'))
         >>> fbLine.addElement(note.Note('C#3'), '6')
@@ -455,40 +457,38 @@ class FiguredBassLine:
         >>> r4 = fbLine4.realize()
         >>> r4.getNumSolutions()
         13
-
         '''
         if fbRules is None:
             fbRules = rules.Rules()
         if maxPitch is None:
             maxPitch = pitch.Pitch('B5')
 
-        segmentList = []
+        segmentList: list[segment.Segment] = []
 
         listOfHarmonyObjects = False
         for item in self._fbList:
-            try:
-                c = item.classes
-            except AttributeError:
+            if isinstance(item, tuple):
+                # a (bassNote, notationString) pair, not a harmony object
                 continue
-            if 'Note' in c:
-                break
             # Added to accommodate harmony.ChordSymbol and roman.RomanNumeral objects
-            if 'RomanNumeral' in c or 'ChordSymbol' in c:
+            if isinstance(item, (roman.RomanNumeral, harmony.ChordSymbol)):
                 listOfHarmonyObjects = True
                 break
 
         if listOfHarmonyObjects:
-            for harmonyObject in self._fbList:
+            harmonyObjects = t.cast(
+                'list[harmony.ChordSymbol | roman.RomanNumeral]', self._fbList)
+            for harmonyObject in harmonyObjects:
                 listOfPitchesJustNames = []
                 for thisPitch in harmonyObject.pitches:
                     listOfPitchesJustNames.append(thisPitch.name)
-                # remove duplicates just in case...
+                # remove duplicates just in case
                 d = {}
                 for x in listOfPitchesJustNames:
                     d[x] = x
                 outputList = d.values()
 
-                def g(y):
+                def g(y: float) -> float:
                     return y if y != 0.0 else 1.0
 
                 passedNote = note.Note(harmonyObject.bass().nameWithOctave,
@@ -525,7 +525,7 @@ class FiguredBassLine:
                            inTime=self.inTime, overlaidParts=self._overlaidParts[0:-1],
                            paddingLeft=self._paddingLeft)
 
-    def _trimAllMovements(self, segmentList):
+    def _trimAllMovements(self, segmentList: list[segment.Segment]) -> bool|None:
         '''
         Each :class:`~music21.figuredBass.segment.Segment` which resolves to another
         defines a list of movements, nextMovements. Keys for nextMovements are correct
@@ -540,8 +540,8 @@ class FiguredBassLine:
             return True
         elif len(segmentList) >= 3:
             segmentList.reverse()
-            # gets this wrong...  # pylint: disable=cell-var-from-loop
-            movementsAB = None
+            # gets this wrong  # pylint: disable=cell-var-from-loop
+            movementsAB: dict[Possibility, list[Possibility]] = {}
             for segmentIndex in range(1, len(segmentList) - 1):
                 movementsAB = segmentList[segmentIndex + 1].movements
                 movementsBC = segmentList[segmentIndex].movements
@@ -567,7 +567,6 @@ class Realization:
     :meth:`~music21.figuredBass.realizer.FiguredBassLine.realize`. Allows for the
     generation of realizations as a :class:`~music21.stream.Score`.
 
-
     * See the :mod:`~music21.figuredBass.examples` module for examples on the generation
       of realizations.
     * A possibility progression is a valid progression through a string of
@@ -578,7 +577,7 @@ class Realization:
                   'generateRandomRealizations', 'generateAllRealizations',
                   'getAllPossibilityProgressions', 'getRandomPossibilityProgression',
                   'generateRealizationFromPossibilityProgression']
-    _DOC_ATTR: t.Dict[str, str] = {
+    _DOC_ATTR: dict[str, str] = {
         'keyboardStyleOutput': '''
             True by default. If True, generated realizations
             are represented in keyboard style, with two staves. If False,
@@ -586,7 +585,16 @@ class Realization:
             where n is the number of parts. SATB if n = 4.''',
     }
 
-    def __init__(self, **fbLineOutputs):
+    # Populated in __init__ from FiguredBassLine.realize()'s keyword outputs.
+    # Declared here for typing; **fbLineOutputs stays untyped for Sphinx's sake.
+    _segmentList: list[segment.Segment]
+    _inKey: key.Key
+    _keySig: key.KeySignature
+    _inTime: meter.TimeSignature
+    _overlaidParts: list[base.Music21Object]
+    _paddingLeft: OffsetQL
+
+    def __init__(self, **fbLineOutputs: t.Any) -> None:
         # fbLineOutputs always will have three elements, checks are for sphinx documentation only.
         if 'realizedSegmentList' in fbLineOutputs:
             self._segmentList = fbLineOutputs['realizedSegmentList']
@@ -601,7 +609,7 @@ class Realization:
             self._paddingLeft = fbLineOutputs['paddingLeft']
         self.keyboardStyleOutput = True
 
-    def getNumSolutions(self):
+    def getNumSolutions(self) -> int:
         '''
         Returns the number of solutions (unique realizations) to a Realization by calculating
         the total number of paths through a string of :class:`~music21.figuredBass.segment.Segment`
@@ -622,10 +630,10 @@ class Realization:
             return len(self._segmentList[0].correctA)
         # What if there's only one (bassNote, notationString)?
         self._segmentList.reverse()
-        pathList = {}
+        pathList: dict[Possibility, int] = {}
         for segmentIndex in range(1, len(self._segmentList)):
             segmentA = self._segmentList[segmentIndex]
-            newPathList = {}
+            newPathList: dict[Possibility, int] = {}
             if not pathList:
                 for possibA in segmentA.movements:
                     newPathList[possibA] = len(segmentA.movements[possibA])
@@ -643,11 +651,10 @@ class Realization:
         self._segmentList.reverse()
         return numSolutions
 
-    def getAllPossibilityProgressions(self):
+    def getAllPossibilityProgressions(self) -> list[list[Possibility]]:
         '''
         Compiles each unique possibility progression, adding
         it to a master list. Returns the master list.
-
 
         .. warning:: This method is unoptimized, and may take a prohibitive amount
             of time for a Realization which has more than 200,000 solutions.
@@ -676,11 +683,11 @@ class Realization:
 
         return progressions
 
-    def getRandomPossibilityProgression(self):
+    def getRandomPossibilityProgression(self) -> list[Possibility]:
         '''
         Returns a random unique possibility progression.
         '''
-        progression = []
+        progression: list[Possibility] = []
         if len(self._segmentList) == 1:
             possibA = random.sample(self._segmentList[0].correctA, 1)[0]
             progression.append(possibA)
@@ -689,7 +696,7 @@ class Realization:
         currMovements = self._segmentList[0].movements
         if self.getNumSolutions() == 0:
             raise FiguredBassLineException('Zero solutions')
-        prevPossib = random.sample(currMovements.keys(), 1)[0]
+        prevPossib = random.sample(list(currMovements.keys()), 1)[0]
         progression.append(prevPossib)
 
         for segmentIndex in range(len(self._segmentList) - 1):
@@ -700,7 +707,10 @@ class Realization:
 
         return progression
 
-    def generateRealizationFromPossibilityProgression(self, possibilityProgression):
+    def generateRealizationFromPossibilityProgression(
+        self,
+        possibilityProgression: list[Possibility],
+    ) -> stream.Score:
         '''
         Generates a realization as a :class:`~music21.stream.Score` given a possibility progression.
         '''
@@ -724,7 +734,7 @@ class Realization:
                 possibA = possibilityProgression[segmentIndex]
                 bassNote = self._segmentList[segmentIndex].bassNote
                 bassLine.append(copy.deepcopy(bassNote))
-                rhPitches = possibA[0:-1]
+                rhPitches = [copy.deepcopy(p) for p in possibA[0:-1]]
                 rhChord = chord.Chord(rhPitches)
                 rhChord.quarterLength = self._segmentList[segmentIndex].quarterLength
                 rightHand.append(rhChord)
@@ -736,8 +746,8 @@ class Realization:
                 rightHand[0].padAsAnacrusis()
 
         else:  # Chorale-style output
-            upperParts = []
-            for partNumber in range(len(possibilityProgression[0]) - 1):
+            upperParts: list[stream.Part] = []
+            for _partNumber in range(len(possibilityProgression[0]) - 1):
                 fbPart = stream.Part()
                 sol.insert(0.0, fbPart)
                 fbPart.append([copy.deepcopy(self._keySig), copy.deepcopy(self._inTime)])
@@ -751,7 +761,7 @@ class Realization:
                 bassLine.append(copy.deepcopy(bassNote))
 
                 for partNumber in range(len(possibA) - 1):
-                    n1 = note.Note(possibA[partNumber])
+                    n1 = note.Note(copy.deepcopy(possibA[partNumber]))
                     n1.quarterLength = self._segmentList[segmentIndex].quarterLength
                     upperParts[partNumber].append(n1)
 
@@ -771,10 +781,9 @@ class Realization:
         sol.insert(0.0, bassLine)
         return sol
 
-    def generateAllRealizations(self):
+    def generateAllRealizations(self) -> stream.Score:
         '''
         Generates all unique realizations as a :class:`~music21.stream.Score`.
-
 
         .. warning:: This method is unoptimized, and may take a prohibitive amount
             of time for a Realization which has more than 100 solutions.
@@ -796,17 +805,16 @@ class Realization:
 
         return allSols
 
-    def generateRandomRealization(self):
+    def generateRandomRealization(self) -> stream.Score:
         '''
         Generates a random unique realization as a :class:`~music21.stream.Score`.
         '''
         possibilityProgression = self.getRandomPossibilityProgression()
         return self.generateRealizationFromPossibilityProgression(possibilityProgression)
 
-    def generateRandomRealizations(self, amountToGenerate=20):
+    def generateRandomRealizations(self, amountToGenerate: int = 20) -> stream.Score:
         '''
         Generates *amountToGenerate* unique realizations as a :class:`~music21.stream.Score`.
-
 
         .. warning:: This method is unoptimized, and may take a prohibitive amount
             of time if amountToGenerate is more than 100.
@@ -839,7 +847,25 @@ class FiguredBassLineException(exceptions21.Music21Exception):
 
 
 class Test(unittest.TestCase):
-    def testMultipleFiguresInLyric(self):
+    def testRealizationsCopyVoicingPitches(self) -> None:
+        fbLine = FiguredBassLine(key.Key('A'), meter.TimeSignature('3/4'))
+        for bassName, notationString in (('A2', ''), ('D3', '6'), ('E3', '7'), ('A2', '')):
+            fbLine.addElement(note.Note(bassName), notationString)
+        fbRealization = fbLine.realize()
+        progressions = fbRealization.getAllPossibilityProgressions()
+
+        fbRealization.generateRealizationFromPossibilityProgression(progressions[0])
+        self.assertEqual(fbRealization.getNumSolutions(), 77)
+
+        fbRealization.keyboardStyleOutput = False
+        for progression in progressions[:4]:
+            realization = fbRealization.generateRealizationFromPossibilityProgression(
+                progression)
+            for n in realization.recurse().notes:
+                if n.pitch.accidental is not None:
+                    self.assertIs(n.pitch.accidental.displayStatus, False)
+
+    def testMultipleFiguresInLyric(self) -> None:
         from music21 import converter
 
         s = converter.parse('tinynotation: 4/4 C4 F4 G4_64 G4 C1', makeNotation=False)
@@ -867,6 +893,36 @@ class Test(unittest.TestCase):
                 third_note.lyric = single_symbol
                 unused_fb = figuredBassFromStream(s)
                 self.assertEqual(third_note.editorial.notationString, single_symbol)
+
+    def testSegmentsAfterTriplet(self) -> None:
+        '''
+        Each segment after an eighth-note or quarter-note triplet starts
+        where the one before it ends.
+        '''
+        from fractions import Fraction
+
+        fbLine = FiguredBassLine(key.Key('C'), meter.TimeSignature('2/4'))
+        third = Fraction(1, 3)
+        fbLine.addElement(note.Note('C3', quarterLength=third))
+        fbLine.addElement(note.Note('D3', quarterLength=third), '6')
+        fbLine.addElement(note.Note('E3', quarterLength=third), '6')
+        fbLine.addElement(note.Note('F3'), '6,4')
+        fbLine.addElement(note.Note('C3', quarterLength=2.0))
+        self.assertEqual([seg.quarterLength for seg in fbLine.retrieveSegments()],
+                         [third, third, third, 1.0, 2.0])
+        self.assertGreater(fbLine.realize().getNumSolutions(), 0)
+
+        fbLine = FiguredBassLine(key.Key('C'), meter.TimeSignature('4/4'))
+        twoThirds = Fraction(2, 3)
+        fbLine.addElement(note.Note('C3', quarterLength=twoThirds))
+        fbLine.addElement(note.Note('D3', quarterLength=twoThirds), '6')
+        fbLine.addElement(note.Note('E3', quarterLength=twoThirds), '6')
+        fbLine.addElement(note.Note('F3', quarterLength=0.5), '6,4')
+        fbLine.addElement(note.Note('G3', quarterLength=0.5), '7')
+        fbLine.addElement(note.Note('C3'))
+        self.assertEqual([seg.quarterLength for seg in fbLine.retrieveSegments()],
+                         [twoThirds, twoThirds, twoThirds, 0.5, 0.5, 1.0])
+        self.assertGreater(fbLine.realize().getNumSolutions(), 0)
 
 
 if __name__ == '__main__':

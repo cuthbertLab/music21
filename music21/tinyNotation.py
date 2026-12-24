@@ -1,22 +1,20 @@
-# -*- coding: utf-8 -*-
 # -------------------------------------------------------------------------------
 # Name:         tinyNotation.py
 # Purpose:      A simple notation input format.
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2012, 2015 Michael Scott Asato Cuthbert and the music21 Project
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -------------------------------------------------------------------------------
 '''
 tinyNotation is a simple way of specifying single line melodies
-that uses a notation somewhat similar to Lilypond but with WAY fewer
+that uses a notation somewhat similar to LilyPond but with WAY fewer
 options.  It was originally developed to notate trecento (medieval Italian)
 music, but it is pretty useful for a lot of short examples, so we have
 made it a generally supported music21 format.
 
-
-N.B.: TinyNotation is not meant to expand to cover every single case.  Instead
+N.B.: TinyNotation is not meant to expand to cover every single case.  Instead,
 it is meant to be subclassable to extend to the cases *your* project needs.
 
 Here are the most important rules by default:
@@ -102,8 +100,6 @@ Changing time signatures are supported:
     {0.0} <music21.note.Note C>
     {1.0} <music21.bar.Barline type=final>
 
-
-
 Here is an equivalent way of doing the example above, but using the lower level
 :class:`music21.tinyNotation.Converter` object:
 
@@ -161,7 +157,6 @@ The supported modifiers are:
     * `(data)` (`modifierParens`, no default action)
     * `*data*` (`modifierStar`, no default action)
 
-
 Another example: TinyNotation does not support key signatures -- well, no problem! Let's
 create a new Token type and add it to the tokenMap
 
@@ -183,7 +178,6 @@ create a new Token type and add it to the tokenMap
     {0.0} <music21.key.Key of f# minor>
     {0.0} <music21.note.Note A>
     {4.0} <music21.bar.Barline type=final>
-
 
 TokenMap should be passed a string, representing a regular expression with exactly one
 group (which can be the entire expression), and a subclass of :class:`~music21.tinyNotation.Token`
@@ -226,15 +220,18 @@ and set it up once to use the mappings above.   See
 :class:`~music21.alpha.trecento.notation.TrecentoTinyConverter` (especially the code)
 for details on how to do that.
 '''
+from __future__ import annotations
+
 import collections
 import copy
+import fractions
 import re
-import typing
+import typing  # not importing as t, because of extensive preexisting use of `t` as token
 import unittest
 
 from music21 import note
 from music21 import duration
-from music21 import common
+from music21 import environment
 from music21 import exceptions21
 from music21 import stream
 from music21 import tie
@@ -242,7 +239,11 @@ from music21 import expressions
 from music21 import meter
 from music21 import pitch
 
-from music21 import environment
+
+if typing.TYPE_CHECKING:
+    from music21.base import Music21Object
+
+
 environLocal = environment.Environment('tinyNotation')
 
 
@@ -266,41 +267,47 @@ class State:
     2
     '''
     # expires after N tokens or never.
-    autoExpires: typing.Union[typing.Literal[False], int] = False
+    autoExpires: typing.Literal[False]|int = False
 
-    def __init__(self, parent=None, stateInfo=None):
-        self.affectedTokens = []
-        self.parent = common.wrapWeakref(parent)
-        self.stateInfo = stateInfo
+    def __init__(self, parent: Converter|None = None, stateInfo: str|None = None):
+        self.affectedTokens: list[Music21Object] = []
+        self.parent: Converter|None = parent
+        self.stateInfo: str|None = stateInfo
         # print('Adding state', self, parent.activeStates)
 
     def start(self):
         '''
-        called when the state is initiated
+        Called when the state is initiated.
         '''
         pass
 
-    def end(self):
+    def end(self) -> Music21Object|None:
         '''
-        called just after removing state
+        Called just after removing state.
         '''
         return None
 
-    def affectTokenBeforeParse(self, tokenStr):
+    def affectTokenBeforeParse(self, tokenStr: str) -> str:
         '''
-        called to modify the string of a token.
+        Called to modify the string of a token.
         '''
         return tokenStr
 
-    def affectTokenAfterParseBeforeModifiers(self, m21Obj):
+    def affectTokenAfterParseBeforeModifiers(
+        self,
+        m21Obj: Music21Object
+    ) -> Music21Object:
         '''
-        called after the object has been acquired but before modifiers have been applied.
+        Called after the object has been acquired but before modifiers have been applied.
         '''
         return m21Obj
 
-    def affectTokenAfterParse(self, m21Obj):
+    def affectTokenAfterParse(
+        self,
+        m21Obj: Music21Object
+    ) -> Music21Object:
         '''
-        called to modify the tokenObj after parsing
+        Called to modify the tokenObj after parsing.
 
         tokenObj may be None if another
         state has deleted it.
@@ -309,8 +316,15 @@ class State:
         if self.autoExpires is not False:
             if len(self.affectedTokens) == self.autoExpires:
                 self.end()
-                # this is a hack that should be done away with...
-                p = common.unwrapWeakref(self.parent)
+                # this is a hack that should be done away with
+                p = self.parent
+                if p is None:
+                    return m21Obj
+
+                # I thought this was potentially O(n^2) but it's actually
+                # just O(n) on activeStates and on pop() operation.
+                # most of the time, backCount will be -1 and pop(-1)
+                # is O(1).  in fact pop(-m) seems to be O(m) not O(n)!
                 for i in range(len(p.activeStates)):
                     backCount = -1 * (i + 1)
                     if p.activeStates[backCount] is self:
@@ -326,9 +340,17 @@ class TieState(State):
     '''
     autoExpires = 2
 
+    def affectTokenAfterParse(self, m21Obj):
+        '''
+        Ties only notes and rests; other tokens pass through.
+        '''
+        if not isinstance(m21Obj, note.GeneralNote):
+            return m21Obj
+        return super().affectTokenAfterParse(m21Obj)
+
     def end(self):
         '''
-        end the tie state by applying tie ties to the appropriate notes
+        End the tie state by applying tie ties to the appropriate notes.
         '''
         if self.affectedTokens[0].tie is None:
             self.affectedTokens[0].tie = tie.Tie('start')
@@ -340,7 +362,7 @@ class TieState(State):
 
 class TupletState(State):
     '''
-    a tuplet state applies tuplets to notes while parsing and sets 'start' and 'stop'
+    A tuplet state applies tuplets to notes while parsing and sets 'start' and 'stop'
     on the first and last note when end is called.
     '''
     actual = 3
@@ -348,7 +370,7 @@ class TupletState(State):
 
     def end(self):
         '''
-        end a tuplet by putting start on the first note and stop on the last.
+        End a tuplet by putting start on the first note and stop on the last.
         '''
         if not self.affectedTokens:
             return None
@@ -358,8 +380,10 @@ class TupletState(State):
 
     def affectTokenAfterParse(self, n):
         '''
-        puts a tuplet on the note
+        Puts a tuplet on a note or rest.
         '''
+        if not isinstance(n, note.GeneralNote):
+            return n
         super().affectTokenAfterParse(n)
         newTup = duration.Tuplet()
         newTup.durationActual = duration.durationTupleFromTypeDots(n.duration.type, 0)
@@ -372,7 +396,7 @@ class TupletState(State):
 
 class TripletState(TupletState):
     '''
-    a 3:2 tuplet
+    A 3:2 tuplet.
     '''
     actual = 3
     normal = 2
@@ -380,7 +404,7 @@ class TripletState(TupletState):
 
 class QuadrupletState(TupletState):
     '''
-    a 4:3 tuplet
+    A 4:3 tuplet.
     '''
     actual = 4
     normal = 3
@@ -388,26 +412,26 @@ class QuadrupletState(TupletState):
 
 class Modifier:
     '''
-    a modifier is something that changes the current
+    A modifier is something that changes the current
     token, like setting the `.id` or Lyric.
     '''
 
     def __init__(self, modifierData, modifierString, parent):
         self.modifierData = modifierData
         self.modifierString = modifierString
-        self.parent = common.wrapWeakref(parent)
+        self.parent = parent
 
     def preParse(self, tokenString):
         '''
-        called before the tokenString has been
-        turned into an object
+        Called before the tokenString has been
+        turned into an object.
         '''
         pass
 
     def postParse(self, m21Obj):
         '''
-        called after the tokenString has been
-        turned into an m21Obj.  m21Obj may be None
+        Called after the tokenString has been
+        turned into an m21Obj.  m21Obj may be None.
 
         Important: must return the m21Obj, or a different object!
         '''
@@ -416,7 +440,7 @@ class Modifier:
 
 class IdModifier(Modifier):
     '''
-    sets the .id of the m21Obj, called with = by default
+    Sets the .id of the m21Obj, called with = by default.
     '''
 
     def postParse(self, m21Obj):
@@ -426,7 +450,7 @@ class IdModifier(Modifier):
 
 class LyricModifier(Modifier):
     '''
-    sets the .lyric of the m21Obj, called with _ by default
+    Sets the .lyric of the m21Obj, called with _ by default.
     '''
 
     def postParse(self, m21Obj):
@@ -448,17 +472,16 @@ class Token:
 
     def parse(self, parent):
         '''
-        do NOT store parent -- probably
-        too slow
+        Do NOT store parent -- probably
+        too slow.
         '''
         return None
 
 
 class TimeSignatureToken(Token):
     '''
-    Represents a single time signature, like 1/4
+    Represents a single time signature, like 1/4.
     '''
-
     def parse(self, parent):
         tsObj = meter.TimeSignature(self.token)
         parent.stateDict['currentTimeSignature'] = tsObj
@@ -467,22 +490,19 @@ class TimeSignatureToken(Token):
 
 class NoteOrRestToken(Token):
     '''
-    represents a Note or Rest.  Chords are represented by Note objects
+    Represents a Note or Rest.  Chords are represented by Note objects.
     '''
-
     def __init__(self, token=''):
         super().__init__(token)
         self.durationMap = [
             (r'(\d+)', 'durationType'),
             (r'(\.+)', 'dots'),
         ]  # tie will be dealt with later.
-
-
         self.durationFound = False
 
     def applyDuration(self, n, t, parent):
         '''
-        takes the information in the string `t` and creates a Duration object for the
+        Takes the information in the string `t` and creates a Duration object for the
         note or rest `n`.
         '''
         for pm, method in self.durationMap:
@@ -507,6 +527,8 @@ class NoteOrRestToken(Token):
         self.durationFound = True
         typeNum = int(search.group(1))
         if typeNum == 0:
+            # NOTE: using 0 to mean full-bar + fermata was never fully documented.
+            #    it is considered deprecated.
             if parent.stateDict['currentTimeSignature'] is not None:
                 element.duration = copy.deepcopy(
                     parent.stateDict['currentTimeSignature'].barDuration
@@ -524,7 +546,7 @@ class NoteOrRestToken(Token):
 
     def dots(self, element, search, pm, t, parent):
         '''
-        adds the appropriate number of dots to the right place.
+        Adds the appropriate number of dots to the right place.
 
         Subclassed in TrecentoNotation where two dots has a different meaning.
         '''
@@ -537,8 +559,7 @@ class RestToken(NoteOrRestToken):
     '''
     A token starting with 'r', representing a rest.
     '''
-
-    def parse(self, parent=None):
+    def parse(self, parent: Converter|None = None):
         r = note.Rest()
         self.applyDuration(r, self.token, parent)
         return r
@@ -546,7 +567,7 @@ class RestToken(NoteOrRestToken):
 
 class NoteToken(NoteOrRestToken):
     '''
-    A NoteToken represents a single Note with pitch
+    A NoteToken represents a single Note with pitch.
 
     >>> c3 = tinyNotation.NoteToken('C')
     >>> c3
@@ -565,7 +586,6 @@ class NoteToken(NoteOrRestToken):
     <music21.note.Note B->
     >>> n.nameWithOctave
     'B-6'
-
     '''
     pitchMap = collections.OrderedDict([
         ('lowOctave', r'([A-G]+)'),
@@ -580,7 +600,7 @@ class NoteToken(NoteOrRestToken):
         super().__init__(token)
         self.isEditorial = False
 
-    def parse(self, parent=None):
+    def parse(self, parent: Converter|None = None):
         '''
         Extract the pitch from the note and then returns the Note.
         '''
@@ -594,7 +614,7 @@ class NoteToken(NoteOrRestToken):
 
     def processPitchMap(self, n, t):
         '''
-        processes the pitchMap on the object.
+        Processes the pitchMap on the object.
         '''
         for method, pm in self.pitchMap.items():
             searchSuccess = re.search(pm, t)
@@ -605,7 +625,7 @@ class NoteToken(NoteOrRestToken):
 
     def editorialAccidental(self, n, search, pm, t):
         '''
-        indicates that the accidental is in parentheses, so set it up to be stored in ficta.
+        Indicates that the accidental is in parentheses, so set it up to be stored in ficta.
         '''
         self.isEditorial = True
         t = search.group(1) + search.group(2)
@@ -614,7 +634,7 @@ class NoteToken(NoteOrRestToken):
     def _addAccidental(self, n, alter, pm, t):
         # noinspection PyShadowingNames
         r'''
-        helper function for all accidental types.
+        Helper function for all accidental types.
 
         >>> nToken = tinyNotation.NoteToken('BB--')
         >>> n = note.Note('B')
@@ -646,7 +666,7 @@ class NoteToken(NoteOrRestToken):
     def sharps(self, n, search, pm, t):
         # noinspection PyShadowingNames
         r'''
-        called when one or more sharps have been found and adds the appropriate accidental to it.
+        Called when one or more sharps have been found and adds the appropriate accidental to it.
 
         >>> import re
         >>> tStr = 'C##'
@@ -666,7 +686,7 @@ class NoteToken(NoteOrRestToken):
     def flats(self, n, search, pm, t):
         # noinspection PyShadowingNames
         '''
-        called when one or more flats have been found and calls adds
+        Called when one or more flats have been found and calls adds
         the appropriate accidental to it.
 
         >>> import re
@@ -687,7 +707,7 @@ class NoteToken(NoteOrRestToken):
     def natural(self, n, search, pm, t):
         # noinspection PyShadowingNames
         '''
-        called when an explicit natural has been found.  All pitches are natural without
+        Called when an explicit natural has been found.  All pitches are natural without
         being specified, so not needed. Adds a natural accidental to it.
 
         >>> import re
@@ -751,77 +771,72 @@ class NoteToken(NoteOrRestToken):
         return t
 
 
-def _getDefaultTokenMap() -> typing.List[
-        typing.Tuple[
-            str,
-            typing.Type[Token]
-        ]
-]:
+def _getDefaultTokenMap() -> list[tuple[str, type[Token]]]:
     '''
     Returns the default tokenMap for TinyNotation.
 
     Based on the following grammar (in Extended Backus-Naur form)
-    (https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form)
+    (https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form)::
 
-    (* Items in parentheses are grouped *)
-    (* Items in curly braces appear zero or more times *)
-    (* Items in square brackets may appear exactly zero or one time *)
-    (* Items in double quotes are literal strings *)
-    (* Items between question marks should be interpreted as English *)
-    (* Each rule is ended by a semicolon *)
+        (* Items in parentheses are grouped *)
+        (* Items in curly braces appear zero or more times *)
+        (* Items in square brackets may appear exactly zero or one time *)
+        (* Items in double quotes are literal strings *)
+        (* Items between question marks should be interpreted as English *)
+        (* Each rule is ended by a semicolon *)
 
-    TINY-NOTATION = TOKEN, { WHITESPACE, TOKEN } ;
-    WHITESPACE = ( " " | ? Carriage return ? ) , { " " | ? Carriage return ? } ;
-    TOKEN = ( TIME-SIGNATURE | TUPLET | REST | NOTE );
-    TIME-SIGNATURE = INTEGER, "/", INTEGER ;
-    INTEGER = DIGIT, { DIGIT } ;
-    DIGIT = ( "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ) ;
-    TUPLET = ( "trip" | "quad" | ALPHANUMERIC ), "{",
-        [ WHITESPACE ],
-        ( REST | NOTE ),
-        { WHITESPACE, ( REST | NOTE ) },
-        [ WHITESPACE ],
-    "}" ;
-    REST = "r", [ DURATION ], [ MODIFIER ] ;
-    DURATION = ( EVEN-NUMBER, { "." } | { "." }, EVEN-NUMBER | ".", { "." } ) ;
-    EVEN-NUMBER = { INTEGER }, ( "0" | "2" | "4" | "6" | "8" ) ;
-    NOTE = PITCH, [ DURATION ], [ TIE ], { MODIFIER } ;
-    PITCH = (
-        ( LOW-A | LOW-B | LOW-C | LOW-D | LOW-E | LOW-F | LOW-G ), [ ACCIDENTAL ] |
-        ( "a" | "b" | "c" | "d" | "e" | "f" | "g" ), [ ACCIDENTAL ], { "'" } |
-        ( "a" | "b" | "c" | "d" | "e" | "f" | "g" ), { "'" }, [ ACCIDENTAL ]
-    ) ;
-    LOW-A = "A", { "A" } ;
-    LOW-B = "B", { "B" } ;
-    LOW-C = "C", { "C" } ;
-    LOW-D = "D", { "D" } ;
-    LOW-E = "E", { "E" } ;
-    LOW-F = "F", { "F" } ;
-    LOW-G = "G", { "G" } ;
-    ACCIDENTAL = ( EDITORIAL | SHARPS | FLATS | NATURAL ) ;
-    EDITORIAL = "(", ( SHARPS | FLATS | NATURAL ), ")" ;
-    SHARPS = "#", { "#" } ;
-    FLATS = "-", { "-" } ;
-    NATURAL = "n" ;
-    TIE = "~" ;
-    MODIFIER = (
-        EQUALS-MODIFIER |
-        UNDERSCORE-MODIFIER |
-        SQUARE-MODIFIER |
-        ANGLE-MODIFIER |
-        PARENS-MODIFIER |
-        STAR-MODIFIER
-    ) ;
-    EQUALS-MODIFIER = "=", EQUALS-DATA ;
-    UNDERSCORE-MODIFIER = "_", UNDERSCORE-DATA ;
-    SQUARE-MODIFIER = "[", ALPHANUMERIC, "]" ;
-    ANGLE-MODIFIER = "<", ALPHANUMERIC, ">" ;
-    PARENS-MODIFIER = "(", ALPHANUMERIC, ")" ;
-    STAR-MODIFIER = "*", ALPHANUMERIC, "*" ;
-    (* The following is just shorthand. *)
-    ALPHANUMERIC = ? At least one alphanumeric character. So "a-z", "A-Z", or "0-9" ? ;
-    EQUALS-DATA = ? At least one non-whitespace, non-"_" character. ? ;
-    UNDERSCORE-DATA = ? At least one non-whitespace, non-"=" character. ? ;
+        TINY-NOTATION = TOKEN, { WHITESPACE, TOKEN } ;
+        WHITESPACE = ( " " | ? Carriage return ? ) , { " " | ? Carriage return ? } ;
+        TOKEN = ( TIME-SIGNATURE | TUPLET | REST | NOTE );
+        TIME-SIGNATURE = INTEGER, "/", INTEGER ;
+        INTEGER = DIGIT, { DIGIT } ;
+        DIGIT = ( "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ) ;
+        TUPLET = ( "trip" | "quad" | ALPHANUMERIC ), "{",
+            [ WHITESPACE ],
+            ( REST | NOTE ),
+            { WHITESPACE, ( REST | NOTE ) },
+            [ WHITESPACE ],
+        "}" ;
+        REST = "r", [ DURATION ], [ MODIFIER ] ;
+        DURATION = ( EVEN-NUMBER, { "." } | { "." }, EVEN-NUMBER | ".", { "." } ) ;
+        EVEN-NUMBER = { INTEGER }, ( "0" | "2" | "4" | "6" | "8" ) ;
+        NOTE = PITCH, [ DURATION ], [ TIE ], { MODIFIER } ;
+        PITCH = (
+            ( LOW-A | LOW-B | LOW-C | LOW-D | LOW-E | LOW-F | LOW-G ), [ ACCIDENTAL ] |
+            ( "a" | "b" | "c" | "d" | "e" | "f" | "g" ), [ ACCIDENTAL ], { "'" } |
+            ( "a" | "b" | "c" | "d" | "e" | "f" | "g" ), { "'" }, [ ACCIDENTAL ]
+        ) ;
+        LOW-A = "A", { "A" } ;
+        LOW-B = "B", { "B" } ;
+        LOW-C = "C", { "C" } ;
+        LOW-D = "D", { "D" } ;
+        LOW-E = "E", { "E" } ;
+        LOW-F = "F", { "F" } ;
+        LOW-G = "G", { "G" } ;
+        ACCIDENTAL = ( EDITORIAL | SHARPS | FLATS | NATURAL ) ;
+        EDITORIAL = "(", ( SHARPS | FLATS | NATURAL ), ")" ;
+        SHARPS = "#", { "#" } ;
+        FLATS = "-", { "-" } ;
+        NATURAL = "n" ;
+        TIE = "~" ;
+        MODIFIER = (
+            EQUALS-MODIFIER |
+            UNDERSCORE-MODIFIER |
+            SQUARE-MODIFIER |
+            ANGLE-MODIFIER |
+            PARENS-MODIFIER |
+            STAR-MODIFIER
+        ) ;
+        EQUALS-MODIFIER = "=", EQUALS-DATA ;
+        UNDERSCORE-MODIFIER = "_", UNDERSCORE-DATA ;
+        SQUARE-MODIFIER = "[", ALPHANUMERIC, "]" ;
+        ANGLE-MODIFIER = "<", ALPHANUMERIC, ">" ;
+        PARENS-MODIFIER = "(", ALPHANUMERIC, ")" ;
+        STAR-MODIFIER = "*", ALPHANUMERIC, "*" ;
+        (* The following is just shorthand. *)
+        ALPHANUMERIC = ? At least one alphanumeric character. So "a-z", "A-Z", or "0-9" ? ;
+        EQUALS-DATA = ? At least one non-whitespace, non-"_" character. ? ;
+        UNDERSCORE-DATA = ? At least one non-whitespace, non-"=" character. ? ;
     '''
     sharpsFlatsOrNaturalRegex = r'#+|-+|n'
     editorialRegex = fr'\((?:{sharpsFlatsOrNaturalRegex})\)'
@@ -865,7 +880,13 @@ def _getDefaultTokenMap() -> typing.List[
     ]
 
 
+_stateDictDefault = {
+    'currentTimeSignature': None,
+    'lastDuration': 1.0
+}
+
 class Converter:
+    # noinspection GrazieInspection
     '''
     Main conversion object for TinyNotation.
 
@@ -875,10 +896,38 @@ class Converter:
        measures, Clefs, etc.
     * `raiseExceptions=True` to make errors become exceptions.
 
+    Generally, users should just use the general music21 converter (lowercase c) parse
+    function and do not need to be in this module at all:
+
+    >>> part = converter.parse('4/4 C4 D4 E2 F1', format='tinyNotation')
+    >>> part.show('text')
+    {0.0} <music21.stream.Measure 1 offset=0.0>
+        {0.0} <music21.clef.BassClef>
+        {0.0} <music21.meter.TimeSignature 4/4>
+        {0.0} <music21.note.Note C>
+        {1.0} <music21.note.Note D>
+        {2.0} <music21.note.Note E>
+    {4.0} <music21.stream.Measure 2 offset=4.0>
+        {0.0} <music21.note.Note F>
+        {4.0} <music21.bar.Barline type=final>
+
+    But for advanced work, create a tinyNotation.Converter object as shown:
 
     >>> tnc = tinyNotation.Converter('4/4 C##4 D e-8 f~ f f# g4 trip{f8 e d} C2=hello')
+
+    Run the parsing routine with `.parse()`
+
     >>> tnc.parse()
     <music21.tinyNotation.Converter object at 0x10aeefbe0>
+
+    And now the `.stream` attribute of the converter object
+    has the Stream (generally Part) ready to send out:
+
+    >>> tnc.stream
+    <music21.stream.Part 0x10acee860>
+
+    And all normal Stream methods are available on it:
+
     >>> tnc.stream.show('text')
     {0.0} <music21.stream.Measure 1 offset=0.0>
         {0.0} <music21.clef.TrebleClef>
@@ -896,7 +945,6 @@ class Converter:
         {1.6667} <music21.note.Note D>
         {2.0} <music21.note.Note C>
         {4.0} <music21.bar.Barline type=final>
-
 
     Or, breaking down what Parse does bit by bit:
 
@@ -916,14 +964,20 @@ class Converter:
     ['4/4', 'C##4', 'D', 'e-8', 'f~', 'f', 'f#', 'g4', 'trip{f8', 'e', 'd}', 'C2=hello']
     >>> tnc.setupRegularExpressions()
 
-    Then we parse the time signature:
-
+    Then we parse the time signature.
     >>> tnc.parseOne(0, tnc.preTokens[0])
     >>> tnc.stream.coreElementsChanged()
     >>> tnc.stream.show('text')
     {0.0} <music21.meter.TimeSignature 4/4>
 
-    Then the first note:
+    (Note that because we are calling
+    `show()` after each note in these docs, but TinyNotation
+    uses high efficiency `stream.core` routines, we need to set the stream
+    to a stable-state by calling `coreElementsChanged` after each call.
+    You would not need to do this in your own subclasses, since that would
+    lose the `O(n)` efficiency when parsing)
+
+    Then parse the first actual note:
 
     >>> tnc.parseOne(1, tnc.preTokens[1])
     >>> tnc.stream.coreElementsChanged()
@@ -966,6 +1020,15 @@ class Converter:
     >>> tnc.activeStates[0].affectedTokens
     [<music21.note.Note F>, <music21.note.Note E>]
 
+    The :class:`~music21.tinyNotation.TripletState` state adds
+    tuplets along the way, but does not set their type.
+
+    >>> f_starts_tuplet = tnc.activeStates[0].affectedTokens[0]
+    >>> f_starts_tuplet.duration.tuplets
+    (<music21.duration.Tuplet 3/2/eighth>,)
+    >>> f_starts_tuplet.duration.tuplets[0].type is None
+    True
+
     But the next token closes the state:
 
     >>> tnc.preTokens[10]
@@ -973,6 +1036,12 @@ class Converter:
     >>> tnc.parseOne(10, tnc.preTokens[10])
     >>> tnc.activeStates
     []
+
+    And this sets the tupet types for the F and D properly:
+
+    >>> f_starts_tuplet.duration.tuplets[0].type
+    'start'
+
     >>> tnc.stream.coreElementsChanged()
     >>> tnc.stream.show('text')
     {0.0} <music21.meter.TimeSignature 4/4>
@@ -996,7 +1065,10 @@ class Converter:
     >>> tnc.stream[-1].id
     'hello'
 
-    Then calling tnc.postParse() runs the makeNotation:
+    At this point the flattened stream is ready, if Converter.makeNotation
+    is False, then not much more needs to happen, but it is True by default.
+
+    So, then calling tnc.postParse() runs the makeNotation:
 
     >>> tnc.postParse()
     >>> tnc.stream.show('text')
@@ -1017,7 +1089,9 @@ class Converter:
         {2.0} <music21.note.Note C>
         {4.0} <music21.bar.Barline type=final>
 
-    Normally invalid notes or other tokens pass freely and drop the token:
+    Let's look at edge cases. Normally, invalid notes or
+    other bad tokens pass freely by dropping the unparseable token.
+    Here `3` is not a valid duration, so `d3` will be dropped.
 
     >>> x = converter.parse('tinyNotation: 4/4 c2 d3 e2')
     >>> x.show('text')
@@ -1029,7 +1103,7 @@ class Converter:
         {4.0} <music21.bar.Barline type=final>
 
     But with the keyword 'raiseExceptions=True' a `TinyNotationException`
-    is raised:
+    is raised if any token cannot be parsed.
 
     >>> x = converter.parse('tinyNotation: 4/4 c2 d3 e2', raiseExceptions=True)
     Traceback (most recent call last):
@@ -1046,12 +1120,19 @@ class Converter:
     _modifierSquareRe = re.compile(r'\[(.*?)]')
     _modifierUnderscoreRe = re.compile(r'_(.*)')
 
-    def __init__(self, stringRep='', **keywords):
-        self.stream = None
-        self.stateDict = None
+    def __init__(
+        self,
+        stringRep: str = '',
+        *,
+        makeNotation: bool = True,
+        raiseExceptions: bool = False,
+        **_keywords
+    ):
+        self.stream = stream.Part()
+        self.stateDict = copy.copy(_stateDictDefault)
         self.stringRep = stringRep
-        self.activeStates = []
-        self.preTokens = None
+        self.activeStates: list[State] = []
+        self.preTokens: list[str] = []
 
         self.generalBracketStateRe = re.compile(r'(\w+){')
         self.tieStateRe = re.compile(r'~')
@@ -1064,20 +1145,12 @@ class Converter:
         self.modifierSquare = None
         self.modifierUnderscore = LyricModifier
 
-        self.keywords = keywords
-
-        self.makeNotation = keywords.get('makeNotation', True)
-        self.raiseExceptions = keywords.get('raiseExceptions', False)
-
-
-        self.stateDictDefault = {'currentTimeSignature': None,
-                                 'lastDuration': 1.0
-                                 }
-        self.load(stringRep)
+        self.makeNotation: bool = makeNotation
+        self.raiseExceptions = raiseExceptions
         # will be filled by self.setupRegularExpressions()
-        self._tokenMapRe = None
+        self._tokenMapRe: list[tuple[typing.Pattern, type]] = []
 
-    def load(self, stringRep):
+    def load(self, stringRep: str) -> None:
         '''
         Loads a stringRepresentation into `.stringRep`
         and resets the parsing state.
@@ -1096,11 +1169,13 @@ class Converter:
         >>> len(ns2)
         4
         '''
+        # NOTE(msc): any changes here have to be reflected in the constructor
+        #    which does not call this routine.
         self.stream = stream.Part()
-        self.stateDict = copy.copy(self.stateDictDefault)
-        self.stringRep = stringRep
+        self.stateDict = copy.copy(_stateDictDefault)
         self.activeStates = []
         self.preTokens = []
+        self.stringRep = stringRep
 
     def splitPreTokens(self):
         '''
@@ -1109,7 +1184,7 @@ class Converter:
         Right now just splits on spaces, but might be smarter to ignore spaces in
         quotes, etc. later.
         '''
-        self.preTokens = self.stringRep.split()  # do something better alter.
+        self.preTokens = self.stringRep.split()  # do something better later.
 
     def setupRegularExpressions(self):
         '''
@@ -1134,9 +1209,9 @@ class Converter:
         splitPreTokens, setupRegularExpressions, then runs
         through each preToken, and runs postParse.
         '''
-        if self.preTokens == [] and self.stringRep != '':
+        if not self.preTokens and self.stringRep != '':
             self.splitPreTokens()
-        if self._tokenMapRe is None:
+        if not self._tokenMapRe:
             self.setupRegularExpressions()
 
         for i, t in enumerate(self.preTokens):
@@ -1145,13 +1220,14 @@ class Converter:
         return self
 
 
-    def parseOne(self, i, t):
+    def parseOne(self, i: int, t: str):
         '''
-        parse a single token at position i, with
+        Parse a single token at position i, with
         text t, possibly adding it to the stream.
 
         Checks for state changes, modifiers, tokens, and end-state brackets.
         '''
+        t_orig = t
         t = self.parseStartStates(t)
         t, numberOfStatesToEnd = self.parseEndStates(t)
         t, activeModifiers = self.parseModifiers(t)
@@ -1180,10 +1256,10 @@ class Converter:
                     break
             except TinyNotationException as excep:
                 if self.raiseExceptions:
-                    raise TinyNotationException(f'Could not parse token: {t!r}') from excep
+                    raise TinyNotationException(f'Could not parse token: {t_orig!r}') from excep
 
         if not hasMatch and self.raiseExceptions:
-            raise TinyNotationException(f'Could not parse token: {t!r}')
+            raise TinyNotationException(f'Could not parse token: {t_orig!r}')
 
         if m21Obj is not None:
             for stateObj in self.activeStates[:]:  # iterate over copy so we can remove.
@@ -1200,15 +1276,23 @@ class Converter:
         if m21Obj is not None:
             self.stream.coreAppend(m21Obj)
 
+        if numberOfStatesToEnd > len(self.activeStates):
+            if self.raiseExceptions:
+                raise TinyNotationException(f'Token {t_orig!r} closes more states than are open.')
+            numberOfStatesToEnd = len(self.activeStates)
+
         for i in range(numberOfStatesToEnd):
-            stateToRemove = self.activeStates.pop()
+            stateIndex = len(self.activeStates) - 1
+            while stateIndex > 0 and self.activeStates[stateIndex].autoExpires is not False:
+                stateIndex -= 1
+            stateToRemove = self.activeStates.pop(stateIndex)
             possibleObj = stateToRemove.end()
             if possibleObj is not None:
                 self.stream.coreAppend(possibleObj)
 
 
-    def parseStartStates(self, t):
-        # noinspection PyShadowingNames
+    def parseStartStates(self, t: str) -> str:
+        # noinspection PyShadowingNames,GrazieInspection
         '''
         Changes the states in self.activeStates, and starts the state given the current data.
         Returns a newly processed token.
@@ -1237,15 +1321,12 @@ class Converter:
         >>> tieState
         <music21.tinyNotation.TieState object at 0x10afab048>
 
-        >>> tieState.parent
-        <weakref at 0x10adb31d8; to 'Converter' at 0x10adb42e8>
-        >>> tieState.parent() is tnc
+        >>> tieState.parent is tnc
         True
         >>> tieState.stateInfo
         '~'
         >>> quadState.stateInfo
         'quad{'
-
 
         Note that the affected tokens haven't yet been added:
 
@@ -1291,9 +1372,10 @@ class Converter:
 
         return t
 
-    def parseEndStates(self, t):
+    def parseEndStates(self, t: str) -> tuple[str, int]:
+        # noinspection GrazieInspection
         '''
-        Trims the endState token ('}') from the t string
+        Trims the endState token (`}`) from the t string
         and then returns a two-tuple of the new token and number
         of states to remove:
 
@@ -1339,9 +1421,9 @@ class Converter:
         '''
         Called after all the tokens have been run.
 
-        Currently runs `.makeMeasures` on `.stream` unless `.makeNotation` is `False`.
+        It currently runs `.makeMeasures()` on `.stream` unless `.makeNotation` is `False`.
         '''
-        if self.makeNotation is not False:
+        if self.makeNotation:
             self.stream.makeMeasures(inPlace=True)
 
 
@@ -1352,16 +1434,33 @@ class Test(unittest.TestCase):
         c = Converter(self.parseTest)
         c.parse()
         s = c.stream
-        sfn = s.flatten().notes
-        self.assertEqual(sfn[0].tie.type, 'start')
-        self.assertEqual(sfn[1].tie.type, 'continue')
-        self.assertEqual(sfn[2].tie.type, 'stop')
+        sfn = s.flatten().getElementsByClass(note.Note)
+        t0 = sfn[0].tie
+        t1 = sfn[1].tie
+        t2 = sfn[2].tie
+        if typing.TYPE_CHECKING:
+            assert t0 is not None
+            assert t1 is not None
+            assert t2 is not None
+
+        self.assertIsInstance(t0, tie.Tie)
+        self.assertIsInstance(t1, tie.Tie)
+        self.assertIsInstance(t2, tie.Tie)
+        self.assertEqual(t0.type, 'start')
+        self.assertEqual(t1.type, 'continue')
+        self.assertEqual(t2.type, 'stop')
         self.assertEqual(sfn[0].step, 'C')
         self.assertEqual(sfn[0].octave, 3)
         self.assertEqual(sfn[1].lyric, 'hello')
         self.assertEqual(sfn[2].id, 'mine')
-        self.assertEqual(sfn[6].pitch.accidental.alter, 1)
-        self.assertEqual(sfn[7].pitch.accidental.alter, -2)
+
+        acc6 = sfn[6].pitch.accidental
+        acc7 = sfn[7].pitch.accidental
+        if typing.TYPE_CHECKING:
+            assert acc6 is not None
+            assert acc7 is not None
+        self.assertEqual(acc6.alter, 1)
+        self.assertEqual(acc7.alter, -2)
         self.assertEqual(sfn[9].editorial.ficta.alter, 0)
         self.assertEqual(sfn[12].duration.quarterLength, 1.0)
         self.assertEqual(sfn[12].expressions[0].classes, expressions.Fermata().classes)
@@ -1432,7 +1531,7 @@ class Test(unittest.TestCase):
                 validTokenTypeCounts,
                 (
                     'Found unexpected token type in default token map:'
-                    + f'{tokenType.__class__.__name__}.'
+                    f'{tokenType.__class__.__name__}.'
                 )
             )
 
@@ -1443,8 +1542,8 @@ class Test(unittest.TestCase):
                 0,
                 (
                     'Should provide a non-empty string for the regular '
-                    + 'expression in the default token map for tokens of type '
-                    + f'{tokenType.__class__.__name__}.'
+                    'expression in the default token map for tokens of type '
+                    f'{tokenType.__class__.__name__}.'
                 )
             )
 
@@ -1458,6 +1557,46 @@ class Test(unittest.TestCase):
                 )
             )
 
+    def test_too_many_states(self):
+        c = Converter('2/4 trip{c8 d e}} f4', makeNotation=False)
+        c.parse()
+        s = c.stream
+        self.assertEqual(s.notes[-2].duration.quarterLength, fractions.Fraction(1, 3))
+        self.assertEqual(s.notes.last().duration.quarterLength, 1.0)
+
+        c = Converter('2/4 trip{c8 d e}} f4', makeNotation=False)
+        c.raiseExceptions = True
+        with self.assertRaisesRegex(
+            TinyNotationException,
+            "Token 'e}}' closes more states than are open"
+        ):
+            c.parse()
+
+    def testCloseBracketAfterTie(self):
+        c = Converter('4/4 trip{c8 d e~} e4 f2')
+        c.parse()
+        notes = list(c.stream.recurse().notes)
+        self.assertEqual([n.tie.type if n.tie else None for n in notes],
+                         [None, None, 'start', 'stop', None])
+        self.assertEqual([n.duration.quarterLength for n in notes],
+                         [fractions.Fraction(1, 3)] * 3 + [1.0, 2.0])
+        self.assertEqual(notes[2].duration.tuplets[0].type, 'stop')
+
+    def testStateDoesNotAffectTimeSignature(self):
+        c = Converter('2/4 trip{c8 d 4/4} e4 f4 g2')
+        c.parse()
+        s = c.stream
+        self.assertEqual(s[meter.TimeSignature].last().ratioString, '4/4')
+        notes = list(s.recurse().notes)
+        self.assertEqual([n.duration.quarterLength for n in notes],
+                         [fractions.Fraction(1, 3)] * 2 + [1.0, 1.0, 2.0])
+        self.assertEqual([n.duration.tuplets[0].type for n in notes[:2]], ['start', 'stop'])
+
+    def testTiePastTimeSignature(self):
+        c = Converter('4/4 c1~ 3/4 c2.')
+        c.parse()
+        notes = list(c.stream.recurse().notes)
+        self.assertEqual([n.tie.type if n.tie else None for n in notes], ['start', 'stop'])
 
 
 class TestExternal(unittest.TestCase):

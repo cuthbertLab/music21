@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # -----------------------------------------------------------------------------
 # Name:         makeNotation.py
 # Purpose:      functionality for manipulating streams
@@ -8,15 +7,16 @@
 #               Jacob Walls
 #               Evan Lynch
 #
-# Copyright:    Copyright © 2008-2022 Michael Scott Asato Cuthbert
-#               and the music21 Project
+# Copyright:    Copyright © 2008-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
+from __future__ import annotations
 
+from collections.abc import Iterable, Generator
+import contextlib
 import copy
-import unittest
 import typing as t
-from fractions import Fraction  # typing only
+import unittest
 
 from music21 import beam
 from music21 import clef
@@ -25,6 +25,7 @@ from music21 import chord
 from music21 import defaults
 from music21 import duration
 from music21 import environment
+from music21 import expressions
 from music21 import key
 from music21 import meter
 from music21 import note
@@ -34,7 +35,12 @@ from music21.common.numberTools import opFrac
 from music21.common.types import StreamType, OffsetQL
 from music21.exceptions21 import StreamException
 
-from music21.stream.iterator import StreamIterator  # type-checking only
+
+if t.TYPE_CHECKING:
+    from fractions import Fraction
+    from music21 import stream
+    from music21.stream.iterator import StreamIterator
+
 
 environLocal = environment.Environment(__file__)
 
@@ -45,10 +51,10 @@ environLocal = environment.Environment(__file__)
 def makeBeams(
     s: StreamType,
     *,
-    inPlace=False,
-    setStemDirections=True,
-    failOnNoTimeSignature=False,
-) -> t.Optional[StreamType]:
+    inPlace: bool = False,
+    setStemDirections: bool = True,
+    failOnNoTimeSignature: bool = False,
+) -> StreamType|None:
     # noinspection PyShadowingNames
     '''
     Return a new Measure, or Stream of Measures, with beams applied to all
@@ -61,9 +67,9 @@ def makeBeams(
     If `inPlace` is True, this is done in-place; if `inPlace` is False,
     this returns a modified deep copy.
 
-    .. note: Before Version 1.6, `inPlace` default was `True`; now `False`
-             like most `inPlace` options in music21.  Also, in 1.8, no tuplets are made
-             automatically.  Use makeTupletBrackets()
+    .. note:: Before Version 1.6, `inPlace` default was `True`; now `False`
+        like most `inPlace` options in music21.  Also, in 1.8, no tuplets are made
+        automatically.  Use makeTupletBrackets()
 
     See :meth:`~music21.meter.TimeSignature.getBeams` for the algorithm used.
 
@@ -80,7 +86,6 @@ def makeBeams(
     1 <music21.beam.Beams <music21.beam.Beam 1/continue>/<music21.beam.Beam 2/stop>>
     2 <music21.beam.Beams <music21.beam.Beam 1/continue>/<music21.beam.Beam 2/start>>
     3 <music21.beam.Beams <music21.beam.Beam 1/stop>/<music21.beam.Beam 2/stop>>
-
 
     This was formerly a bug -- we could not have a partial-left beam at the start of a
     beam group.  Now merges across the archetypeSpan
@@ -128,7 +133,7 @@ def makeBeams(
         returnObj = s
 
     # if s.isClass(Measure):
-    mColl: t.List[stream.Measure]
+    mColl: list[stream.Measure]
     if isinstance(returnObj, stream.Measure):
         mColl = [returnObj]  # store a list of measures for processing
     else:
@@ -189,13 +194,14 @@ def makeBeams(
 
             if durSum > barQL:
                 # environLocal.printDebug([
-                #    'attempting makeBeams with a bar that contains durations
-                #    that sum greater than bar duration (%s > %s)' %
-                #    (durSum, barQL)])
+                #     'attempting makeBeams with a bar that contains durations '
+                #     'that sum greater than bar duration '
+                #     f'({durSum} > {barQL})'
+                # ])
                 continue
 
             # getBeams
-            offset = 0.0
+            offset: float|Fraction = 0.0
             if m.paddingLeft != 0.0:
                 offset = opFrac(m.paddingLeft)
             elif m.paddingRight != 0.0:
@@ -218,8 +224,9 @@ def makeBeams(
         setStemDirectionForBeamGroups(returnObj)
 
     returnObj.streamStatus.beams = True
-    if inPlace is not True:
+    if not inPlace:
         return returnObj
+    return None
 
 
 def makeMeasures(
@@ -232,7 +239,7 @@ def makeMeasures(
     finalBarline='final',
     bestClef=False,
     inPlace=False,
-) -> t.Optional[StreamType]:
+) -> StreamType|None:
     '''
     Takes a stream and places all of its elements into
     measures (:class:`~music21.stream.Measure` objects)
@@ -395,9 +402,8 @@ def makeMeasures(
     >>> [allNotes[0].lyric, allNotes[1].lyric, allNotes[2].lyric]
     ['hi', None, None]
 
-    Changed in v6 -- all but first attribute are keyword only
-
-    Changed in v7 -- now safe to call `makeMeasures` directly on a score containing parts
+    * Changed in v6: all but first attribute are keyword only.
+    * Changed in v7: now safe to call `makeMeasures` directly on a score containing parts.
     '''
     from music21 import spanner
     from music21 import stream
@@ -516,8 +522,7 @@ def makeMeasures(
             refStreamHighestTime = refStreamOrTimeRange.highestTime
         else:  # assume it's a list
             refStreamHighestTime = max(refStreamOrTimeRange)
-        if refStreamHighestTime > oMax:
-            oMax = refStreamHighestTime
+        oMax = max(oMax, refStreamHighestTime)
 
     # create a stream of measures to contain the offsets range defined
     # create as many measures as needed to fit in oMax
@@ -525,6 +530,11 @@ def makeMeasures(
     post.derivation.origin = s
     post.derivation.method = 'makeMeasures'
 
+    longestBar = max(
+        (ts.barDuration.quarterLength
+            for ts in meterStream.getElementsByClass(meter.TimeSignature)),
+        default=0.0,
+    )
     o = 0.0  # initial position of first measure is assumed to be zero
     measureCount = 0
     lastTimeSignature = None
@@ -576,6 +586,9 @@ def makeMeasures(
         if thisTimeSignature.barDuration.quarterLength == 0:
             raise stream.StreamException(
                 f'time signature {thisTimeSignature!r} has no duration')
+        if measureCount + (oMax - o) / longestBar > defaults.maxMeasures:
+            raise stream.StreamException(
+                f'cannot make more than {defaults.maxMeasures} measures')
         post.coreInsert(o, m)  # insert measure
         # increment by meter length
         o += thisTimeSignature.barDuration.quarterLength
@@ -701,7 +714,7 @@ def makeMeasures(
         for e in postSorted:
             # may need to handle spanners; already have s as site
             s.insert(post.elementOffset(e), e)
-
+        return None
 
 def makeRests(
     s: StreamType,
@@ -711,7 +724,7 @@ def makeRests(
     timeRangeFromBarDuration=False,
     inPlace=False,
     hideRests=False,
-) -> t.Optional[StreamType]:
+) -> StreamType|None:
     '''
     Given a Stream with an offset not equal to zero,
     fill with one Rest preceding this offset.
@@ -751,7 +764,7 @@ def makeRests(
     >>> a.show('text')
     {20.0} <music21.note.Note C>
 
-    Now make some rests...
+    Now make some rests:
 
     >>> b = a.makeRests(inPlace=False)
     >>> len(b)
@@ -764,7 +777,7 @@ def makeRests(
     >>> b[0].duration.quarterLength
     20.0
 
-    Same thing, but this time, with gaps, and hidden rests...
+    Same thing, but this time, with gaps, and hidden rests:
 
     >>> a = stream.Stream()
     >>> a.insert(20, note.Note('C4'))
@@ -823,15 +836,12 @@ def makeRests(
         {1.0 - 4.0} <music21.note.Rest dotted-half>
         {4.0 - 4.0} <music21.bar.Barline type=final>
 
-    Changed in v6 -- all but first attribute are keyword only
-
-    Changed in v7:
-
-      - `inPlace` defaults False
-      - Recurses into parts, measures, voices
-      - Gave priority to `timeRangeFromBarDuration` over `refStreamOrTimeRange`
-
-    Changed in v8: scores (or other streams having parts) edited `inPlace` return `None`.
+    * Changed in v6: all but first attribute are keyword only.
+    * Changed in v7:
+      - `inPlace` defaults False.
+      - Recurses into parts, measures, voices.
+      - Gave priority to `timeRangeFromBarDuration` over `refStreamOrTimeRange`.
+    * Changed in v8: scores (or other streams having parts) edited `inPlace` return `None`.
     '''
     from music21 import stream
 
@@ -858,14 +868,14 @@ def makeRests(
             return returnObj
 
     def oHighTargetForMeasure(
-        m: t.Optional[stream.Measure] = None,
-        ts: t.Optional[meter.TimeSignature] = None
-    ) -> t.Union[float, Fraction]:
+        m: stream.Measure|None = None,
+        ts: meter.TimeSignature|None = None
+    ) -> OffsetQL:
         '''
         Needed for timeRangeFromBarDuration.
         Returns 0.0 if no meter can be found.
         '''
-        post: t.Union[float, Fraction] = 0.0
+        post: OffsetQL = 0.0
         if ts is not None:
             post = ts.barDuration.quarterLength
         elif m is not None:
@@ -874,6 +884,7 @@ def makeRests(
         if m is not None:
             post -= m.paddingLeft
             post -= m.paddingRight
+            post = opFrac(post)
         return max(post, 0.0)
 
     oLowTarget: OffsetQL = 0.0
@@ -885,16 +896,16 @@ def makeRests(
             if isinstance(refStreamOrTimeRange, stream.Measure):
                 oHighTarget = oHighTargetForMeasure(m=refStreamOrTimeRange)
             elif isinstance(refStreamOrTimeRange, meter.TimeSignature):
-                maybe_measure: t.Optional[stream.Measure] = None
+                maybe_measure: stream.Measure|None = None
                 if isinstance(returnObj.activeSite, stream.Measure):
                     maybe_measure = returnObj.activeSite
                 oHighTarget = oHighTargetForMeasure(m=maybe_measure, ts=refStreamOrTimeRange)
         elif returnObj.hasMeasures():
             # This could be optimized to save some context searches,
             # but at the cost of readability.
-            oHighTarget = sum(
+            oHighTarget = opFrac(sum(
                 m.barDuration.quarterLength for m in returnObj.getElementsByClass(stream.Measure)
-            )
+            ))
 
     # If the above search didn't run or still yielded 0.0, use refStreamOrTimeRange
     if oHighTarget == 0.0:
@@ -908,7 +919,7 @@ def makeRests(
             oLowTarget = min(refStreamOrTimeRange)
             oHighTarget = max(refStreamOrTimeRange)
 
-    bundle: t.List[StreamType]
+    bundle: list[StreamType]
     if returnObj.hasVoices():
         bundle = list(returnObj.voices)
     elif returnObj.hasMeasures():
@@ -916,7 +927,7 @@ def makeRests(
     else:
         bundle = [returnObj]
 
-    lastTimeSignature: t.Optional[meter.TimeSignature] = None
+    lastTimeSignature: meter.TimeSignature|None = None
     # bundle components may be voices, measures, or a flat Stream
     for component in bundle:
         oLow = component.lowestOffset
@@ -988,7 +999,7 @@ def makeTies(
     inPlace=False,
     displayTiedAccidentals=False,
     classFilterList=(note.GeneralNote,),
-) -> t.Optional[StreamType]:
+) -> StreamType|None:
     # noinspection PyShadowingNames
     '''
     Given a stream containing measures, examine each element in the
@@ -1080,13 +1091,11 @@ def makeTies(
     Notes: uses base.Music21Object.splitAtQuarterLength() once it has figured out
     what to split.
 
-    Changed in v. 4 -- inPlace = False by default.
-
-    Changed in v6 -- all but first attribute are keyword only
-
-    Added in v. 7 -- `classFilterList` acts as a filter on what elements will
-    be operated on (i.e. have durations split and/or ties made.)
-    The default `(note.GeneralNote,)` includes Notes, Chords, and Rests.
+    * Changed in v4: inPlace = False by default.
+    * Changed in v6: all but first attribute are keyword only.
+    * New in v7: `classFilterList` acts as a filter on what elements will
+      be operated on (i.e. have durations split and/or ties made).
+      The default `(note.GeneralNote,)` includes Notes, Chords, and Rests.
 
     Here will we split and make ties only on Notes, leaving the too-long
     rest in measure 1 alone.
@@ -1185,6 +1194,7 @@ def makeTies(
 
     # environLocal.printDebug(['calling Stream.makeTies()'])
 
+    returnObj: StreamType
     if not inPlace:  # make a copy
         returnObj = s.coreCopyAsDerivation('makeTies')
     else:
@@ -1195,7 +1205,36 @@ def makeTies(
     if not common.isIterable(classFilterList):
         classFilterList = [classFilterList]
 
-    # get measures from this stream
+    if isinstance(returnObj, stream.Opus):
+        for subScore in returnObj.scores:
+            subScore.makeTies(meterStream=meterStream,
+                              inPlace=True,
+                              displayTiedAccidentals=displayTiedAccidentals,
+                              classFilterList=classFilterList
+                              )
+        if not inPlace:
+            # mypy bug thinks returnObj is not a StreamType.
+            return t.cast(StreamType, returnObj)
+        else:
+            return None
+
+    if returnObj.hasPartLikeStreams():
+        # part-like does not necessarily mean that the next level down is a stream.Part
+        # object or that this is a stream.Score object, so do not substitute
+        # returnObj.parts for this
+        for p in returnObj.getElementsByClass(stream.Stream):
+            # already copied if necessary; edit in place
+            p.makeTies(meterStream=meterStream,
+                       inPlace=True,
+                       displayTiedAccidentals=displayTiedAccidentals,
+                       classFilterList=classFilterList
+                       )
+        if not inPlace:
+            return returnObj
+        else:
+            return None
+
+    # all remaining stream types should contain measures
     if not returnObj.hasMeasures():
         raise stream.StreamException('cannot process a stream without measures')
 
@@ -1211,6 +1250,11 @@ def makeTies(
         )
         meterStream.insert(0, ts)
 
+    longestBar = max(
+        (ts.barDuration.quarterLength
+            for ts in meterStream.getElementsByClass(meter.TimeSignature)),
+        default=0.0,
+    )
     mCount = 0
     measureList = list(returnObj.getElementsByClass(stream.Measure))
 
@@ -1274,8 +1318,13 @@ def makeTies(
                     continue  # skip elements that begin past measure boundary.
                     # TODO: put them entirely in the next measure.
                     # raise stream.StreamException(
-                    #     'element (%s) has offset %s within a measure '
-                    #     'that ends at offset %s' % (e, eOffset, mEnd))
+                    #     'element '
+                    #     f'({e}) has offset {eOffset} within a measure '
+                    #     f'that ends at offset {mEnd}'
+                    # )
+                if mCount + overshot / longestBar > defaults.maxMeasures:
+                    raise stream.StreamException(
+                        f'cannot make more than {defaults.maxMeasures} measures')
 
                 qLenWithinMeasure = mEnd - eOffset
                 e, eRemain = e.splitAtQuarterLength(
@@ -1287,20 +1336,21 @@ def makeTies(
                 # manage bridging voices
                 if mNextHasVoices:
                     if mHasVoices:  # try to match voice id
-                        if not isinstance(vId, int):
-                            dst = mNext.voices[vId]
-                        else:
-                            dst = mNext.getElementById(vId)
+                        dst = mNext.voices.getElementById(vId)
                     # src does not have voice, but dst does
                     else:  # place in top-most voice
                         dst = mNext.voices[0]
                 else:
                     # mNext has no voices but this one does
                     if mHasVoices:
-                        # internalize all components in a voice
-                        moveNotesToVoices(mNext)
-                        # place in first voice
-                        dst = mNext.voices[0]
+                        # internalize all components in a voice, once
+                        if not mNext.hasVoices():
+                            moveNotesToVoices(mNext)
+                        # place in a voice of the same id, made if missing
+                        dst = mNext.voices.getElementById(vId)
+                        if dst is None:
+                            dst = stream.Voice(id=vId)
+                            mNext.insert(0, dst)
                     else:  # no voices in either
                         dst = None
 
@@ -1322,6 +1372,7 @@ def makeTies(
                     returnObj.insert(mNext.offset, mNext)
                     # need to make sure that the new measure is processed.
                     measureList.append(mNext)
+                    mNextAdd = False
         mCount += 1
 
     for measure in returnObj.getElementsByClass(stream.Measure):
@@ -1333,13 +1384,11 @@ def makeTies(
         return None
 
 
-def makeTupletBrackets(s: StreamType, *, inPlace=False) -> t.Optional[StreamType]:
+def makeTupletBrackets(s: StreamType, *, inPlace=False) -> StreamType|None:
     # noinspection PyShadowingNames
     '''
     Given a flat Stream of mixed durations, designates the first and last tuplet of any group
     of tuplets as the start or end of the tuplet, respectively.
-
-    TODO: does not handle nested tuplets
 
     >>> n = note.Note()
     >>> n.duration.quarterLength = 1/3
@@ -1354,12 +1403,17 @@ def makeTupletBrackets(s: StreamType, *, inPlace=False) -> t.Optional[StreamType
     >>> tupletTypes
     ['start', None, 'stop', 'start', None, 'stop']
 
-    Changed in v1.8: `inPlace` is False by default
-    Changed in v7: Legacy behavior of taking in a list of durations removed.
-    '''
-    durationList: t.List[duration.Duration] = []
+    The tuplets must already be coherent.  See :class:`~music21.duration.TupletFixer`
+    for how to get that set up.
 
-    # Stream, as it should be...
+    TODO: does not handle nested tuplets
+
+    * Changed in v1.8: `inPlace` is False by default.
+    * Changed in v7: Legacy behavior of taking in a list of durations removed.
+    '''
+    durationList: list[duration.Duration] = []
+
+    # Stream, as it should be
     if not inPlace:  # make a copy
         returnObj = s.coreCopyAsDerivation('makeTupletBrackets')
     else:
@@ -1372,7 +1426,7 @@ def makeTupletBrackets(s: StreamType, *, inPlace=False) -> t.Optional[StreamType
         durationList.append(n.duration)
 
     # a list of (tuplet obj, Duration) pairs
-    tupletMap: t.List[t.Tuple[t.Optional[duration.Tuplet], duration.Duration]] = []
+    tupletMap: list[tuple[duration.Tuplet|None, duration.Duration]] = []
 
     for dur in durationList:  # all Duration objects
         tupletList = dur.tuplets
@@ -1389,16 +1443,11 @@ def makeTupletBrackets(s: StreamType, *, inPlace=False) -> t.Optional[StreamType
             tupletMap.append((tupletList[0], dur))
 
     # have a list of tuplet, Duration pairs
-    completionCount: t.Union[float, int, Fraction] = 0  # qLen currently filled
-    completionTarget: t.Union[float, int, Fraction, None] = None  # qLen necessary to fill tuplet
-    for i in range(len(tupletMap)):
-        tupletObj, dur = tupletMap[i]
+    completionCount: OffsetQL = 0.0  # qLen currently filled
+    completionTarget: OffsetQL|None = None  # qLen necessary to fill tuplet
+    tupletPrevious: duration.Tuplet|None = None
 
-        if i > 0:
-            tupletPrevious = tupletMap[i - 1][0]
-        else:
-            tupletPrevious = None
-
+    for i, (tupletObj, dur) in enumerate(tupletMap):
         if i < len(tupletMap) - 1:
             tupletNext = tupletMap[i + 1][0]
             # if tupletNext != None:
@@ -1421,7 +1470,7 @@ def makeTupletBrackets(s: StreamType, *, inPlace=False) -> t.Optional[StreamType
                 if tupletNext is None:  # single tuplet w/o tuplets either side
                     tupletObj.type = 'startStop'
                     tupletObj.bracket = False
-                    completionCount = 0  # reset
+                    completionCount = 0.0  # reset
                 else:
                     tupletObj.type = 'start'
                     # get total quarter length of this tuplet
@@ -1437,9 +1486,9 @@ def makeTupletBrackets(s: StreamType, *, inPlace=False) -> t.Optional[StreamType
             # this, below, is optional:
             # if next normal type is not the same as this one, also stop
             elif tupletNext is None or completionCount >= completionTarget:
-                tupletObj.type = 'stop'  # should be impossible once frozen...
+                tupletObj.type = 'stop'  # should be impossible once frozen
                 completionTarget = None  # reset
-                completionCount = 0  # reset
+                completionCount = 0.0  # reset
                 # environLocal.printDebug(['stopping tuplet type, value:',
                 #                          tuplet, tuplet.type])
                 # environLocal.printDebug(['completion count, target:',
@@ -1449,6 +1498,8 @@ def makeTupletBrackets(s: StreamType, *, inPlace=False) -> t.Optional[StreamType
             elif tupletPrevious is not None and tupletNext is not None:
                 # clear any previous type from prior calls
                 tupletObj.type = None
+
+        tupletPrevious = tupletObj
 
     returnObj.streamStatus.tuplets = True
 
@@ -1551,8 +1602,8 @@ def moveNotesToVoices(source: StreamType,
     source.insert(0, dst)
 
 
-def getTiePitchSet(prior: 'music21.note.NotRest') -> t.Optional[t.Set[str]]:
-    # noinspection PyShadowingNames
+def getTiePitchSet(prior: 'music21.note.NotRest') -> set[str]|None:
+    # noinspection PyShadowingNames,PyTypeChecker
     '''
     helper method for makeAccidentals to get the tie pitch set (or None)
     from the prior
@@ -1609,17 +1660,17 @@ def getTiePitchSet(prior: 'music21.note.NotRest') -> t.Optional[t.Set[str]]:
     return tiePitchSet
 
 def makeAccidentalsInMeasureStream(
-    s: t.Union[StreamType, StreamIterator],
+    s: StreamType|StreamIterator,
     *,
-    pitchPast: t.Optional[t.List[pitch.Pitch]] = None,
-    pitchPastMeasure: t.Optional[t.List[pitch.Pitch]] = None,
-    useKeySignature: t.Union[bool, key.KeySignature] = True,
-    alteredPitches: t.Optional[t.List[pitch.Pitch]] = None,
+    pitchPast: list[pitch.Pitch]|None = None,
+    pitchPastMeasure: list[pitch.Pitch]|None = None,
+    useKeySignature: bool|key.KeySignature = True,
+    alteredPitches: list[pitch.Pitch]|None = None,
     cautionaryPitchClass: bool = True,
     cautionaryAll: bool = False,
     overrideStatus: bool = False,
     cautionaryNotImmediateRepeat: bool = True,
-    tiePitchSet: t.Optional[t.Set[str]] = None
+    tiePitchSet: set[str]|None = None
 ) -> None:
     '''
     Makes accidentals in place on a stream that contains Measures.
@@ -1638,7 +1689,7 @@ def makeAccidentalsInMeasureStream(
 
     Operates on the measures in place; make a copy first if this is not desired.
 
-    Changed in v8: the Stream may have other elements besides measures and the method
+    * Changed in v8: the Stream may have other elements besides measures and the method
         will still work.
     '''
     from music21.stream import Measure, Stream
@@ -1646,28 +1697,33 @@ def makeAccidentalsInMeasureStream(
     # because we are definitely searching key signature contexts
     # only key.KeySignature values are interesting
     # but method arg is typed this way for backwards compatibility
-    ksLast: t.Union[bool, key.KeySignature] = False
-    ksLastDiatonic: t.List[str] = []
+    ksLast: bool|key.KeySignature = False
+    ksLastDiatonic: list[str] = []
 
     if isinstance(useKeySignature, key.KeySignature):
         ksLast = useKeySignature
         ksLastDiatonic = [p.name for p in ksLast.getScale().pitches]
 
-    measuresOnly: t.List[Measure] = list(s.getElementsByClass(Measure))
+    measuresOnly: list[Measure] = list(s.getElementsByClass(Measure))
     for i, m in enumerate(measuresOnly):
         # if beyond the first measure, use the pitches from the last
         # measure for context (cautionary accidentals)
         # unless this measure has a key signature object
         if i > 0:
             if m.keySignature is None:
-                pitchPastMeasure = measuresOnly[i - 1].pitches
+                pitchPastMeasure = (
+                    measuresOnly[i - 1].pitches + ornamentalPitches(measuresOnly[i - 1])
+                )
             elif ksLast:
                 # If there is any key signature object to the left,
                 # just get the chromatic pitches from previous measure
                 # G-naturals in C major following G-flats in F major need cautionary
                 # G-naturals in C major following G-flats in Db major don't
-                pitchPastMeasure = [p for p in measuresOnly[i - 1].pitches
-                                    if p.name not in ksLastDiatonic]
+                previousMeasure = measuresOnly[i - 1]
+                pitchPastMeasure = [
+                    p for p in previousMeasure.pitches + ornamentalPitches(previousMeasure)
+                    if p.name not in ksLastDiatonic
+                ]
             # Get tiePitchSet from previous measure
             try:
                 previousNoteOrChord = measuresOnly[i - 1][note.NotRest][-1]
@@ -1701,11 +1757,73 @@ def makeAccidentalsInMeasureStream(
     if isinstance(s, Stream):
         s.streamStatus.accidentals = True
 
+def ornamentalPitches(s: StreamType) -> list[pitch.Pitch]:
+    '''
+    Returns all ornamental :class:`~music21.pitch.Pitch` objects found in any
+    ornaments in notes/chords in the stream (and substreams) as a Python list.
+
+    Very much like the pitches property, except that instead of returning all
+    the pitches found in notes and chords, it returns the ornamental pitches
+    found in the ornaments on the notes and chords.
+
+    If you want a list of _all_ the pitches in a stream, including the ornamental
+    pitches, you can call s.pitches and makeNotation.ornamentalPitches(s),
+    and then combine the two resulting lists into one big list.
+    '''
+    from music21.stream import Stream
+    post = []
+    for e in s.elements:
+        if isinstance(e, Stream):
+            # recurse
+            post.extend(ornamentalPitches(e))
+        elif hasattr(e, 'expressions'):
+            for orn in e.expressions:
+                if isinstance(orn, expressions.Ornament):
+                    post.extend(orn.ornamentalPitches)
+    return post
+
+def makeOrnamentalAccidentals(
+    noteOrChord: note.Note|chord.Chord,
+    *,
+    pitchPast: list[pitch.Pitch]|None = None,
+    pitchPastMeasure: list[pitch.Pitch]|None = None,
+    otherSimultaneousPitches: list[pitch.Pitch]|None = None,
+    alteredPitches: list[pitch.Pitch]|None = None,
+    cautionaryPitchClass: bool = True,
+    cautionaryAll: bool = False,
+    overrideStatus: bool = False,
+    cautionaryNotImmediateRepeat: bool = True,
+):
+    '''
+        Makes accidentals for the ornamental pitches for any Ornaments on noteOrChord.
+        This is very similar to the processing in pitch.updateAccidentalDisplay, except
+        that there is no tie processing, since ornamental pitches cannot be tied.
+    '''
+    for orn in noteOrChord.expressions:
+        if not isinstance(orn, expressions.Ornament):
+            continue
+
+        orn.resolveOrnamentalPitches(noteOrChord)
+        if not orn.ornamentalPitches:
+            continue
+
+        orn.updateAccidentalDisplay(
+            pitchPast=pitchPast,
+            pitchPastMeasure=pitchPastMeasure,
+            alteredPitches=alteredPitches,
+            cautionaryPitchClass=cautionaryPitchClass,
+            cautionaryAll=cautionaryAll,
+            overrideStatus=overrideStatus,
+            cautionaryNotImmediateRepeat=cautionaryNotImmediateRepeat)
+
+        if pitchPast is not None:
+            pitchPast += orn.ornamentalPitches
+
 def iterateBeamGroups(
     s: StreamType,
     skipNoBeams=True,
     recurse=True
-) -> t.Generator[t.List[note.NotRest], None, None]:
+) -> Generator[list[note.NotRest], None, None]:
     '''
     Generator that yields a List of NotRest objects that fall within a beam group.
 
@@ -1747,13 +1865,13 @@ def iterateBeamGroups(
     [<music21.note.Note E>, <music21.note.Note F>]
     [<music21.note.Note B>, <music21.note.Note A>, <music21.note.Note G>]
 
-    New in v6.7.
+    * New in v6.7.
     '''
     iterator: 'music21.stream.iterator.StreamIterator' = s.recurse() if recurse else s.iter()
-    current_beam_group: t.List[note.NotRest] = []
+    current_beam_group: list[note.NotRest] = []
     in_beam_group: bool = False
     for el in iterator.notes:
-        first_el_type: t.Optional[str] = None
+        first_el_type: str|None = None
         if el.beams and el.beams.getByNumber(1):
             first_el_type = el.beams.getTypeByNumber(1)
 
@@ -1796,9 +1914,9 @@ def setStemDirectionForBeamGroups(
 
     Operates in place.  Run `copy.deepcopy(s)` beforehand for a non-inPlace version.
 
-    New in v6.7.
+    * New in v6.7.
     '''
-    beamGroup: t.List[note.NotRest]
+    beamGroup: list[note.NotRest]
     for beamGroup in iterateBeamGroups(s, skipNoBeams=True, recurse=True):
         setStemDirectionOneGroup(
             beamGroup,
@@ -1808,7 +1926,7 @@ def setStemDirectionForBeamGroups(
 
 
 def setStemDirectionOneGroup(
-    group: t.List[note.NotRest],
+    group: list[note.NotRest],
     *,
     setNewStems=True,
     overrideConsistentStemDirections=False,
@@ -1818,7 +1936,7 @@ def setStemDirectionOneGroup(
 
     See setStemDirectionForBeamGroups for detailed information.
 
-    New in v6.7.
+    * New in v6.7.
     '''
     if not group:  # pragma: no cover
         return  # should not happen
@@ -1833,12 +1951,12 @@ def setStemDirectionOneGroup(
         has_consistent_stem_directions = False
 
     # noinspection PyTypeChecker
-    optional_clef_context: t.Optional[clef.Clef] = group[0].getContextByClass(clef.Clef)
+    optional_clef_context: clef.Clef|None = group[0].getContextByClass(clef.Clef)
     if optional_clef_context is None:
         return
     clef_context: clef.Clef = optional_clef_context
 
-    pitchList: t.List[pitch.Pitch] = []
+    pitchList: list[pitch.Pitch] = []
     for n in group:
         pitchList.extend(n.pitches)
     if not pitchList:
@@ -1859,7 +1977,7 @@ def setStemDirectionOneGroup(
 
 
 def splitElementsToCompleteTuplets(
-    s: 'music21.stream.Stream',
+    s: stream.Stream,
     *,
     recurse: bool = False,
     addTies: bool = True
@@ -1874,7 +1992,7 @@ def splitElementsToCompleteTuplets(
     (Destructive edit, so make a copy first if desired.)
     Relies on :meth:`~music21.stream.base.splitAtQuarterLength`.
 
-    New in v8.
+    * New in v8.
 
     >>> from music21.stream.makeNotation import splitElementsToCompleteTuplets
     >>> s = stream.Stream(
@@ -1896,7 +2014,7 @@ def splitElementsToCompleteTuplets(
     >>> [el.quarterLength for el in p.recurse().notesAndRests]
     [Fraction(1, 6), Fraction(1, 3), Fraction(1, 3), Fraction(1, 6)]
     '''
-    iterator: t.Iterable['music21.stream.Stream']
+    iterator: Iterable[stream.Stream]
     if recurse:
         iterator = s.recurse(streamsOnly=True, includeSelf=True)
     else:
@@ -1904,8 +2022,8 @@ def splitElementsToCompleteTuplets(
 
     for container in iterator:
         general_notes = list(container.notesAndRests)
-        last_tuplet: t.Optional['music21.duration.Tuplet'] = None
-        partial_tuplet_sum = 0.0
+        last_tuplet: duration.Tuplet|None = None
+        partial_tuplet_sum: OffsetQL = 0.0
         for gn in general_notes:
             if (
                 gn.duration.tuplets
@@ -1935,7 +2053,7 @@ def splitElementsToCompleteTuplets(
 
 
 def consolidateCompletedTuplets(
-    s: 'music21.stream.Stream',
+    s: stream.Stream,
     *,
     recurse: bool = False,
     onlyIfTied: bool = True,
@@ -1949,6 +2067,7 @@ def consolidateCompletedTuplets(
         - be consecutive (with respect to :class:`~music21.note.GeneralNote` objects)
         - be all rests, or all :class:`~music21.note.NotRest`s with equal `.pitches`
         - all have :attr:`~music21.duration.Duration.expressionIsInferred` = `True`.
+        - not begin during a tuplet
         - sum to the tuplet's total length
         - if `NotRest`, all must be tied (if `onlyIfTied` is True)
 
@@ -1956,7 +2075,7 @@ def consolidateCompletedTuplets(
     and removing the subsequent elements from the stream. (Destructive edit,
     so make a copy first if desired.)
 
-    New in v8.
+    * New in v8.
 
     >>> s = stream.Stream()
     >>> r = note.Rest(quarterLength=1/6)
@@ -1967,7 +2086,7 @@ def consolidateCompletedTuplets(
     >>> [el.quarterLength for el in s.notesAndRests]
     [0.5, Fraction(1, 6), Fraction(1, 6), Fraction(1, 6)]
 
-    `mustBeTied` is `True` by default:
+    `onlyIfTied` is `True` by default:
 
     >>> s2 = stream.Stream()
     >>> n = note.Note(quarterLength=1/3)
@@ -1994,71 +2113,72 @@ def consolidateCompletedTuplets(
 
     Does nothing if there are multiple (nested) tuplets.
     '''
-    def is_reexpressible(gn: note.GeneralNote) -> bool:
-        return (
-            gn.duration.expressionIsInferred
-            and len(gn.duration.tuplets) < 2
-            and (gn.isRest or gn.tie is not None or not onlyIfTied)
-        )
-
-    iterator: t.Iterable['music21.stream.Stream']
+    search_state = duration.TupletSearchState(onlyIfTied=onlyIfTied)
+    iterator: Iterable[stream.Stream]
     if recurse:
         iterator = s.recurse(streamsOnly=True, includeSelf=True)
     else:
         iterator = [s]
     for container in iterator:
-        reexpressible = [gn for gn in container.notesAndRests if is_reexpressible(gn)]
-        to_consolidate: t.List['music21.note.GeneralNote'] = []
-        partial_tuplet_sum: OffsetQL = 0.0
-        last_tuplet: t.Optional['music21.duration.Tuplet'] = None
-        completion_target: t.Optional[OffsetQL] = None
-        for gn in reexpressible:
-            prev_gn = gn.previous(note.GeneralNote, activeSiteOnly=True)
-            if (
-                prev_gn in to_consolidate
-                and (
-                    (isinstance(gn, note.Rest) and isinstance(prev_gn, note.Rest))
-                    or (
-                        isinstance(gn, note.NotRest)
-                        and isinstance(prev_gn, note.NotRest)
-                        and gn.pitches == prev_gn.pitches
-                    )
-                )
-                and opFrac(prev_gn.offset + prev_gn.quarterLength) == gn.offset
-                and len(gn.duration.tuplets) == 1 and gn.duration.tuplets[0] == last_tuplet
-            ):
-                partial_tuplet_sum = opFrac(partial_tuplet_sum + gn.quarterLength)
-                to_consolidate.append(gn)
+        search_state.reset()
+        for gn in container.notesAndRests:
+            search_state.advance_tuplet_sum(gn)
+            if search_state.should_be_tested(gn):
+                try:
+                    search_state.append(gn)
+                except ValueError:
+                    # Not in a tuplet, keep scanning.
+                    pass
+            elif search_state.to_consolidate:
+                # Found during an incomplete tuplet, but doesn't match it.
+                search_state.mark_no_consolidation()
 
-                if partial_tuplet_sum == completion_target:
+            if search_state.partial_tuplet_sum == search_state.completion_target:
+                if consolidatableNotes := search_state.get_consolidatable_notes():
                     # set flag to remake tuplet brackets
                     container.streamStatus.tuplets = False
-                    first_note_in_group = to_consolidate[0]
-                    for other_note in to_consolidate[1:]:
+                    first_note_in_group = consolidatableNotes[0]
+                    for other_note in consolidatableNotes[1:]:
                         container.remove(other_note)
                     first_note_in_group.duration.clear()
                     first_note_in_group.duration.tuplets = ()
-                    first_note_in_group.quarterLength = completion_target
+                    first_note_in_group.quarterLength = search_state.completion_target
+                search_state.reset()
 
-                    # reset search values
-                    to_consolidate = []
-                    partial_tuplet_sum = 0.0
-                    last_tuplet = None
-                    completion_target = None
-            else:
-                # reset to current values
-                if gn.duration.tuplets:
-                    partial_tuplet_sum = gn.quarterLength
-                    last_tuplet = gn.duration.tuplets[0]
-                    if t.TYPE_CHECKING:
-                        assert last_tuplet is not None
-                    completion_target = last_tuplet.totalTupletLength()
-                    to_consolidate = [gn]
-                else:
-                    to_consolidate = []
-                    partial_tuplet_sum = 0.0
-                    last_tuplet = None
-                    completion_target = None
+
+@contextlib.contextmanager
+def saveAccidentalDisplayStatus(s) -> t.Generator[None, None, None]:
+    '''
+    Restore accidental displayStatus on a Stream after an (inPlace) operation
+    that sets accidental displayStatus (e.g. a transposition).  Note that you
+    should not do this unless you know that the displayStatus values will still
+    be valid after the operation.
+
+    >>> sc = corpus.parse('bwv66.6')
+    >>> intv = interval.Interval('P8')
+    >>> classList = (key.KeySignature, note.Note)
+    >>> with stream.makeNotation.saveAccidentalDisplayStatus(sc):
+    ...     sc.transpose(intv, inPlace=True, classFilterList=classList)
+
+    * New in v9.
+    '''
+    displayStatuses: dict[int, bool|None] = {}
+    for p in s.pitches:
+        if p.accidental is not None:
+            displayStatuses[id(p)] = p.accidental.displayStatus
+            continue
+        displayStatuses[id(p)] = False
+
+    try:
+        yield
+    finally:
+        for p in s.pitches:
+            if p.accidental is not None:
+                p.accidental.displayStatus = displayStatuses.get(id(p), None)
+                continue
+            if displayStatuses.get(id(p), False) is True:
+                p.accidental = pitch.Accidental(0)
+                p.accidental.displayStatus = True
 
 
 # -----------------------------------------------------------------------------
@@ -2093,8 +2213,8 @@ class Test(unittest.TestCase):
 
         def testDirections(group, expected):
             self.assertEqual(len(group), len(expected))
-            for j in range(len(group)):
-                self.assertEqual(group[j].stemDirection, expected[j])
+            for groupNote, expectedStemDirection in zip(group, expected):
+                self.assertEqual(groupNote.stemDirection, expectedStemDirection)
 
         testDirections(a, ['unspecified'] * 4)
         setStemDirectionOneGroup(a, setNewStems=False)
@@ -2169,7 +2289,9 @@ class Test(unittest.TestCase):
             n.stemDirection = dStems[i]
         p.makeBeams(inPlace=True)
         self.assertEqual([n.stemDirection for n in p.flatten().notes],
-                         ['up'] * 4 + ['down'] * 6 + ['up'] * 4
+                         ['up'] * 4
+                         + ['down'] * 6
+                         + ['up'] * 4
                          + ['down', 'noStem', 'double', 'down']
                          )
 
@@ -2195,11 +2317,12 @@ class Test(unittest.TestCase):
         from music21 import stream
 
         p = converter.parse('tinyNotation: 2/4 r2 d8 d8 d8 d8')
-        m2 = p[stream.Measure].last()
-        self.assertIsNone(m2.timeSignature)
+        m = p[stream.Measure].last()
+        self.assertIsNone(m.timeSignature)
+        m_n0 = m.notes.first()
+        self.assertEqual(len(m_n0.beams.beamsList), 0)
+        m2 = m.makeBeams()
         m2_n0 = m2.notes.first()
-        self.assertEqual(len(m2_n0.beams.beamsList), 0)
-        m2.makeBeams(inPlace=True)
         self.assertEqual(len(m2_n0.beams.beamsList), 1)
 
         # Failure if no TimeSignature in context
@@ -2207,7 +2330,7 @@ class Test(unittest.TestCase):
         m1.timeSignature = None
         msg = 'cannot process beams in a Measure without a time signature'
         with self.assertRaisesRegex(stream.StreamException, msg):
-            m2.makeBeams(inPlace=True, failOnNoTimeSignature=True)
+            m1.makeBeams(failOnNoTimeSignature=True)
 
     def testStreamExceptions(self):
         from music21 import converter
@@ -2216,7 +2339,7 @@ class Test(unittest.TestCase):
         with self.assertRaises(stream.StreamException) as cm:
             p.makeMeasures(meterStream=duration.Duration())
         self.assertEqual(str(cm.exception),
-            'meterStream is neither a Stream nor a TimeSignature!')
+                         'meterStream is neither a Stream nor a TimeSignature!')
 
     def testMakeTiesChangingTimeSignatures(self):
         '''
@@ -2242,9 +2365,205 @@ class Test(unittest.TestCase):
         self.assertEqual(len(pp[stream.Measure][2].notes), 1)
         self.assertEqual(pp[stream.Measure][2].notes.first().duration.quarterLength, 24.0)
 
+    def testMakeTiesVoiceIdMissingFromNextMeasure(self):
+        '''
+        A note crossing the barline in a voice whose (string) id is not
+        in the next measure goes to the measure itself, as it already
+        does for an int id, instead of raising KeyError.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import stream
+        p = stream.Part()
+        m1 = stream.Measure(number=1)
+        m1.insert(0, meter.TimeSignature('4/4'))
+        soprano = stream.Voice(id='soprano')
+        soprano.insert(3, note.Note('C4', quarterLength=2.0))
+        m1.insert(0, soprano)
+        m2 = stream.Measure(number=2)
+        m2.insert(0, stream.Voice(id='alto'))
+        p.insert(0, m1)
+        p.insert(4, m2)
+
+        p.makeTies(inPlace=True)
+        self.assertEqual(soprano.notes.first().duration.quarterLength, 1.0)
+        self.assertEqual(soprano.notes.first().tie.type, 'start')
+        remainder = m2.getElementsByClass(note.Note).first()
+        self.assertEqual(remainder.duration.quarterLength, 1.0)
+        self.assertEqual(remainder.tie.type, 'stop')
+
+    def testMakeTiesNewMeasureSharedByVoices(self):
+        '''
+        Every voice running past the last barline continues in the one
+        measure made after it.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import stream
+
+        def overrunning(voiceCount):
+            m1 = stream.Measure(number=1)
+            m1.insert(0, meter.TimeSignature('2/4'))
+            for i in range(voiceCount):
+                v = stream.Voice(id=str(i + 1))
+                v.append(note.Note(60 + 4 * i, quarterLength=4.0))
+                m1.insert(0, v)
+            return stream.Part([m1])
+
+        for voiceCount in (1, 2, 3):
+            p = overrunning(voiceCount)
+            p.makeTies(inPlace=True)
+            measures = p.getElementsByClass(stream.Measure)
+            self.assertEqual([m.number for m in measures], [1, 2])
+            self.assertEqual(measures[1].offset, 2.0)
+            remainders = measures[1].recurse().notes
+            self.assertEqual([n.tie.type for n in remainders], ['stop'] * voiceCount)
+            self.assertEqual([n.quarterLength for n in remainders], [2.0] * voiceCount)
+
+    def testMakeTiesKeepsVoicesInNextMeasure(self):
+        '''
+        Voices running into a measure that has none continue there in
+        voices of the same ids; notes the measure already holds keep a
+        voice of their own.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import stream
+
+        def tiedInto(nextMeasureNotes):
+            m1 = stream.Measure(number=1)
+            m1.insert(0, meter.TimeSignature('2/4'))
+            for voiceId, pitchName in (('1', 'C5'), ('2', 'C4')):
+                v = stream.Voice(id=voiceId)
+                v.append(note.Note(pitchName, quarterLength=4.0))
+                m1.insert(0, v)
+            m2 = stream.Measure(number=2)
+            for n in nextMeasureNotes:
+                m2.append(n)
+            p = stream.Part()
+            p.insert(0, m1)
+            p.insert(2, m2)
+            p.makeTies(inPlace=True)
+            return {v.id: [n.nameWithOctave for n in v.notes] for v in m2.voices}
+
+        self.assertEqual(tiedInto([]), {'1': ['C5'], '2': ['C4']})
+
+        kept = tiedInto([note.Note('G4', quarterLength=2.0)])
+        self.assertEqual(kept['1'], ['C5'])
+        self.assertEqual(kept['2'], ['C4'])
+        self.assertEqual(len(kept), 3)
+        self.assertIn(['G4'], kept.values())
+
+    def testConsolidateCompletedTupletsNoFalsePositive(self):
+        from fractions import Fraction
+        from music21 import converter
+
+        s = converter.parse('tinyNotation: 2/4 trip{c8 d8 e8} trip{e8 e8 r8}')
+        for el in s[note.GeneralNote]:
+            el.duration.expressionIsInferred = True
+        consolidateCompletedTuplets(s, recurse=True, onlyIfTied=False)
+
+        # Before, the 3 e8's were consolidated, breaking both tuplets.
+        self.assertEqual(
+            [gn.quarterLength for gn in s[note.GeneralNote]],
+            [Fraction(1, 3)] * 6,
+        )
+
+    def testSaveAccidentalDisplayStatus(self):
+        from music21 import interval
+        from music21 import stream
+        m = stream.Measure([key.Key('C'), note.Note('C2'), note.Note('D2')])
+        m.notes[0].pitch.accidental = 0
+        m.notes[0].pitch.accidental.displayStatus = True
+        m.notes[1].pitch.accidental = 0
+        m.notes[1].pitch.accidental.displayStatus = False
+        classList = (note.Note, chord.Chord, key.KeySignature)
+        with saveAccidentalDisplayStatus(m):
+            m.transpose(interval.Interval('m2'), inPlace=True, classFilterList=classList)
+            self.assertEqual(m.notes[0].nameWithOctave, 'D-2')
+            self.assertIsNone(m.notes[0].pitch.accidental.displayStatus)
+            self.assertEqual(m.notes[1].nameWithOctave, 'E-2')
+            self.assertIsNone(m.notes[1].pitch.accidental.displayStatus)
+
+        # After exiting the with statement, accidental displayStatus will have been restored
+        self.assertEqual(m.notes[0].nameWithOctave, 'D-2')
+        self.assertIs(m.notes[0].pitch.accidental.displayStatus, True)
+        self.assertEqual(m.notes[1].nameWithOctave, 'E-2')
+        self.assertIs(m.notes[1].pitch.accidental.displayStatus, False)
+
+    def testMakeNotationRecursive(self):
+        from music21 import stream, tie
+
+        def getScore():
+            sc = stream.Score(id='mainScore')
+            p0 = stream.Part(id='part0')
+
+            m01 = stream.Measure(number=1)
+            m01.append(meter.TimeSignature('4/4'))
+            d1 = note.Note('D', type='half', dots=1)
+            c1 = note.Note('C', type='quarter')
+            c1.tie = tie.Tie('start')
+            m01.append([d1, c1])
+            m02 = stream.Measure(number=2)
+            c2 = note.Note('C', type='quarter')
+            c2.tie = tie.Tie('stop')
+            c3 = note.Note('D', type='half')
+            m02.append([c2, c3])
+            p0.append([m01, m02])
+
+            sc.insert(0, p0)
+            return sc
+
+        s = getScore()
+        s.stripTies(inPlace=True)
+        ss = s.makeTies()
+        self.assertEqual(ss.flatten().notes[1].tie, tie.Tie('start'))
+        self.assertEqual(ss.flatten().notes[2].tie, tie.Tie('stop'))
+        self.assertIsNone(s.flatten().notes[1].tie)
+
+        s.makeTies(inPlace=True)
+        self.assertEqual(s.flatten().notes[1].tie, tie.Tie('start'))
+        self.assertEqual(s.flatten().notes[2].tie, tie.Tie('stop'))
+
+        op = stream.Opus()
+        s1 = getScore()
+        s1.id = 'score1'
+        s2 = getScore()
+        s2.id = 'score2'
+        op.insert(0, s1)
+        op.append(s2)
+        op.stripTies(inPlace=True)
+        opp = op.makeTies()
+        self.assertEqual(opp.scores.first()[note.Note][1].tie, tie.Tie('start'))
+        self.assertIsNone(op.scores.first()[note.Note][1].tie)
+        op.makeTies(inPlace=True)
+        self.assertEqual(op.scores[1][note.Note][2].tie, tie.Tie('stop'))
+
+    def testMakeMeasuresTooManyMeasures(self):
+        from music21 import stream
+        p = stream.Part()
+        p.append(note.Note(quarterLength=4 * 2000))
+        self.assertEqual(len(p.makeMeasures().getElementsByClass(stream.Measure)), 2000)
+
+        p = stream.Part()
+        p.append(note.Note(quarterLength=2 ** 28))
+        with self.assertRaisesRegex(stream.StreamException, 'more than 100000 measures'):
+            p.makeMeasures()
+
+        p = stream.Part()
+        p.append(note.Note())
+        with self.assertRaisesRegex(stream.StreamException, 'more than 100000 measures'):
+            p.makeMeasures(refStreamOrTimeRange=[0.0, 2 ** 28])
+
+    def testMakeTiesTooManyMeasures(self):
+        from music21 import stream
+        m = stream.Measure([meter.TimeSignature('4/4'), note.Note(quarterLength=2 ** 28)])
+        p = stream.Part([m])
+        with self.assertRaisesRegex(stream.StreamException, 'more than 100000 measures'):
+            p.makeTies()
+
 
 # -----------------------------------------------------------------------------
-
 if __name__ == '__main__':
     import music21
     music21.mainTest(Test)
