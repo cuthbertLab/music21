@@ -14,6 +14,7 @@ import copy
 import os
 import random
 import unittest
+import warnings
 
 import music21
 from music21.note import GeneralNote
@@ -38,6 +39,7 @@ from music21 import defaults
 from music21 import duration
 from music21 import dynamics
 from music21 import environment
+from music21.exceptions21 import Music21DeprecationWarning
 from music21 import expressions
 from music21 import instrument
 from music21 import interval
@@ -967,17 +969,17 @@ class Test(unittest.TestCase):
 
         r1 = note.Rest()
         s2 = Stream()
-        s2.insert([0.0, n1,
-                   1.0, r1,
-                   2.0, n2])
+        s2.insert([(0.0, n1),
+                   (1.0, r1),
+                   (2.0, n2)])
         l3 = s2.findConsecutiveNotes()
         self.assertIsNone(l3[1])
         l4 = s2.findConsecutiveNotes(skipRests=True)
         self.assertEqual(len(l4), 2)
         s3 = Stream()
-        s3.insert([0.0, n1,
-                   1.0, r1,
-                   10.0, n2])
+        s3.insert([(0.0, n1),
+                   (1.0, r1),
+                   (10.0, n2)])
         l5 = s3.findConsecutiveNotes(skipRests=False)
         self.assertEqual(len(l5), 3)  # not 4 because two Nones allowed in a row!
         l6 = s3.findConsecutiveNotes(skipRests=True, skipGaps=True)
@@ -986,9 +988,9 @@ class Test(unittest.TestCase):
         n1.quarterLength = 10
         n3 = note.Note('B-')
         s4 = Stream()
-        s4.insert([0.0, n1,
-                   1.0, n2,
-                   10.0, n3])
+        s4.insert([(0.0, n1),
+                   (1.0, n2),
+                   (10.0, n3)])
         l7 = s4.findConsecutiveNotes()
         self.assertEqual(len(l7), 2)  # n2 is hidden because it is in an overlap
         l8 = s4.findConsecutiveNotes(getOverlaps=True)
@@ -1003,10 +1005,10 @@ class Test(unittest.TestCase):
         n2.quarterLength = 1
 
         s5 = Stream()
-        s5.insert([0.0, n1,
-                   1.0, n2,
-                   2.0, n3,
-                   3.0, n4])
+        s5.insert([(0.0, n1),
+                   (1.0, n2),
+                   (2.0, n3),
+                   (3.0, n4)])
         l10 = s5.findConsecutiveNotes()
         self.assertEqual(len(l10), 4)
         l11 = s5.findConsecutiveNotes(skipUnisons=True)
@@ -1016,9 +1018,9 @@ class Test(unittest.TestCase):
 
         n5 = note.Note('c4')
         s6 = Stream()
-        s6.insert([0.0, n1,  # C3
-                   1.0, n5,  # C4
-                   2.0, n2])  # Chord C4, E4, G4
+        s6.insert([(0.0, n1),  # C3
+                   (1.0, n5),  # C4
+                   (2.0, n2)])  # Chord C4, E4, G4
         l12 = s6.findConsecutiveNotes(noNone=True)
         self.assertEqual(len(l12), 3)
         l13 = s6.findConsecutiveNotes(noNone=True, skipUnisons=True)
@@ -3659,6 +3661,61 @@ class Test(unittest.TestCase):
         # self.assertEqual(n2.offset, 3.5)
         # self.assertAlmostEqual(m.barDurationProportion(), 1.0, 4)
 
+    def testInsertListOfTuples(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        s = Stream()
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            s.insert([(1.0, n1), (2.0, n2)])
+        self.assertEqual([(el.offset, el) for el in s], [(1.0, n1), (2.0, n2)])
+        self.assertIs(n1.activeSite, s)
+
+        other = Stream()
+        other.insert([(5.0, n1)], setActiveSite=False)
+        self.assertEqual(n1.getOffsetBySite(other), 5.0)
+        self.assertIs(n1.activeSite, s)
+
+    def testInsertEmptyList(self):
+        s = Stream()
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            s.insert([])
+        self.assertEqual(len(s), 0)
+
+    def testInsertFlatListDeprecated(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        s = Stream()
+        with self.assertWarnsRegex(Music21DeprecationWarning, 'v12') as cm:
+            s.insert([1.0, n1, 2.0, n2])
+        self.assertEqual(cm.filename, __file__)
+        self.assertEqual(n1.getOffsetBySite(s), 1.0)
+        self.assertEqual(n2.getOffsetBySite(s), 2.0)
+
+    def testInsertAndShiftListOfTuples(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        shifted = note.Note('C')
+        s = Stream()
+        s.insert(1.0, shifted)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            s.insertAndShift([(1.0, n1), (2.0, n2)])
+            s.insertAndShift([])
+        self.assertEqual([(el.offset, el) for el in s],
+                         [(1.0, n1), (2.0, n2), (3.0, shifted)])
+
+    def testInsertAndShiftFlatListDeprecated(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        s = Stream()
+        with self.assertWarnsRegex(Music21DeprecationWarning, 'insertAndShift.*v12') as cm:
+            s.insertAndShift([1.0, n1, 2.0, n2])
+        self.assertEqual(cm.filename, __file__)
+        self.assertEqual(len(cm.warnings), 1)
+        self.assertEqual([(el.offset, el) for el in s], [(1.0, n1), (2.0, n2)])
+
     def testInsertAndShiftBasic(self):
         offsets = [0, 2, 4, 6, 8, 10, 12]
         n = note.Note()
@@ -3784,15 +3841,14 @@ class Test(unittest.TestCase):
             itemList = []
             o = insertOffset
             while o < insertOffset + qL:
-                itemList.append(o)
-                itemList.append(copy.deepcopy(nAlter))
+                itemList.append((o, copy.deepcopy(nAlter)))
                 o += 0.25
             # environLocal.printDebug(['itemList', itemList])
 
             sProc.insertAndShift(itemList)
             self.assertEqual(sProc.highestOffset, newHighOffset)
             self.assertEqual(sProc.highestTime, newHighTime)
-            self.assertEqual(len(sProc), len(s) + len(itemList) / 2)
+            self.assertEqual(len(sProc), len(s) + len(itemList))
 
     def testMetadataOnStream(self):
 
@@ -5130,9 +5186,7 @@ class Test(unittest.TestCase):
                    ])
 
         s = Score()
-        s.insert([0, p1])
-        s.insert([0, p2])
-        s.insert([0, p3])
+        s.insert([(0, p1), (0, p2), (0, p3)])
 
         post = s.flatten().chordify()
         # post.show('t')
@@ -7401,7 +7455,7 @@ class Test(unittest.TestCase):
     def testAccumulatedTimeA(self):
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=60)])
+        s.insert(0, tempo.MetronomeMark(number=60))
         mmBoundaries = s.metronomeMarkBoundaries()
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 1), 1.0)
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 2), 2.0)
@@ -7410,8 +7464,8 @@ class Test(unittest.TestCase):
         # changing in the middle of boundary
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=60),
-                  4, tempo.MetronomeMark(number=120)])
+        s.insert([(0, tempo.MetronomeMark(number=60)),
+                  (4, tempo.MetronomeMark(number=120))])
         mmBoundaries = s.metronomeMarkBoundaries()
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 4), 4.0)
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 4, 8), 2.0)
@@ -7421,9 +7475,9 @@ class Test(unittest.TestCase):
         # changing in the middle of boundary
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=60),
-                  4, tempo.MetronomeMark(number=120),
-                  6, tempo.MetronomeMark(number=240)])
+        s.insert([(0, tempo.MetronomeMark(number=60)),
+                  (4, tempo.MetronomeMark(number=120)),
+                  (6, tempo.MetronomeMark(number=240))])
         mmBoundaries = s.metronomeMarkBoundaries()
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 4), 4.0)
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 4, 6), 1.0)
@@ -7433,9 +7487,9 @@ class Test(unittest.TestCase):
     def testSecondsMapA(self):
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=90),
-                  4, tempo.MetronomeMark(number=120),
-                  6, tempo.MetronomeMark(number=240)])
+        s.insert([(0, tempo.MetronomeMark(number=90)),
+                  (4, tempo.MetronomeMark(number=120)),
+                  (6, tempo.MetronomeMark(number=240))])
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 4.0, <music21.tempo.MetronomeMark maestoso Quarter=90>), '
                          + '(4.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
@@ -7444,8 +7498,8 @@ class Test(unittest.TestCase):
         # not starting
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([4, tempo.MetronomeMark(number=120),
-                  6, tempo.MetronomeMark(number=240)])
+        s.insert([(4, tempo.MetronomeMark(number=120)),
+                  (6, tempo.MetronomeMark(number=240))])
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 4.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
                          + '(4.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
@@ -7460,7 +7514,7 @@ class Test(unittest.TestCase):
         # Change mid-stream
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([6, tempo.MetronomeMark(number=240)])
+        s.insert(6, tempo.MetronomeMark(number=240))
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
                          + '(6.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]')
@@ -7468,7 +7522,7 @@ class Test(unittest.TestCase):
         # one at the start of the stream
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([0, tempo.MetronomeMark(number=240)])
+        s.insert(0, tempo.MetronomeMark(number=240))
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]')
 
@@ -7476,7 +7530,7 @@ class Test(unittest.TestCase):
         # one start stream
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([0, tempo.MetronomeMark(number=60)])
+        s.insert(0, tempo.MetronomeMark(number=60))
 
         sMap = s._getSecondsMap()
         sMapStr = '['  # construct string from dict in fixed order
@@ -7503,7 +7557,7 @@ class Test(unittest.TestCase):
 
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([0, tempo.MetronomeMark(number=15)])
+        s.insert(0, tempo.MetronomeMark(number=15))
 
         sMap = s._getSecondsMap()
         sMapStr = '['  # construct string from dict in fixed order
@@ -7530,8 +7584,8 @@ class Test(unittest.TestCase):
 
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([0, tempo.MetronomeMark(number=15),
-                  1, tempo.MetronomeMark(number=60)])
+        s.insert([(0, tempo.MetronomeMark(number=15)),
+                  (1, tempo.MetronomeMark(number=60))])
 
         sMap = s._getSecondsMap()
         sMapStr = '['  # construct string from dict in fixed order  # TODO: use OrderedDict.
@@ -7561,8 +7615,8 @@ class Test(unittest.TestCase):
 
         s = Stream()
         s.append(note.Note(quarterLength=2.0))
-        s.insert([0, tempo.MetronomeMark(number=15),
-                  1, tempo.MetronomeMark(number=60)])
+        s.insert([(0, tempo.MetronomeMark(number=15)),
+                  (1, tempo.MetronomeMark(number=60))])
 
         sMap = s._getSecondsMap()
         sMapStr = '['  # construct string from dict in fixed order  # TODO: use OrderedDict.

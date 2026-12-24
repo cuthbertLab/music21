@@ -126,7 +126,12 @@ nested-string-quote-style = "alternating"
 
 [tool.ruff.lint]
 # Flake8, pycodestyle, flake8-quotes + pyflakes
-select = ['E', 'W', 'Q', 'F', 'B']
+select = ['E', 'W', 'Q', 'F', 'B', 'E225', 'E231']
+
+# E225 and E231 (spaces around operators and after commas) are still preview rules in Ruff;
+# explicit-preview-rules keeps the other preview rules off unless listed in select.
+preview = true
+explicit-preview-rules = true
 
 dummy-variable-rgx = "^(_.*|unused.*|i|j|counter|junk|dummy)"
 

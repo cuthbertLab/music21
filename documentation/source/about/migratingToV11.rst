@@ -360,6 +360,9 @@ For developers
     mxDir=..., totalOffset=...)`` and ``setSoundTempo(mp, ...)`` are module
     functions.
   * Noteworthy: ``NWCObject`` has no ``staffParent``.
+  * SubConverters: ``parseData()`` and ``parseFile()`` always return None.
+    Afterward read ``.stream``, or ``.data`` for Humdrum's spine parser.  The
+    first argument of every ``parseData()`` is ``dataString``.
 * ``EqualSlottedObjectMixin`` returns ``NotImplemented`` rather than False when
   compared with a different type, so the other object's ``__eq__`` gets a turn.
 * The test runners import modules the normal way, so a module's tests no
@@ -434,6 +437,8 @@ Removed and deprecated
        ``c[i].noteheadFill``, ``c[i].stemDirection``.  ``getColor`` fell back
        to ``c.style.color``; ``setColor(v)`` with no target colored the chord
        and every note; the other setters with no target changed ``c[0]``.
+   * - ``s.insert([0.0, n1, 1.0, n2])``, also ``insertAndShift``
+     - ``s.insert([(0.0, n1), (1.0, n2)])``
    * - ``c.inversion(n)``  (warns from v12, removed in v13)
      - ``c.setInversion(n, inPlace=True)``; ``transposeOnSet=`` is ``transpose=``
    * - ``roman.figureTupleSolo``
