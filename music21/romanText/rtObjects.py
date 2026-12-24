@@ -16,7 +16,6 @@ and Christopher Ariza in ISMIR 2019.
 from __future__ import annotations
 
 import fractions
-import io
 import pathlib
 import re
 import typing as t
@@ -1440,7 +1439,7 @@ class RTFile(prebase.ProtoM21Object):
         for encoding in ('utf-8', 'macintosh', 'latin-1', 'utf-16'):
             try:
                 # pylint: disable=consider-using-with
-                self.file = io.open(filename, encoding=encoding)
+                self.file = open(filename, encoding=encoding)
                 if self.file is not None:
                     break
             except UnicodeDecodeError:
@@ -1449,7 +1448,7 @@ class RTFile(prebase.ProtoM21Object):
             for encoding in ('utf-8', 'macintosh', 'latin-1', 'utf-16', None):
                 try:
                     # pylint: disable=consider-using-with
-                    self.file = io.open(filename, encoding=encoding, errors='ignore')
+                    self.file = open(filename, encoding=encoding, errors='ignore')
                     if self.file is not None:
                         break
                 except UnicodeDecodeError:

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from collections import namedtuple
 import doctest
-import io
 import os.path
 import re
 import sys
@@ -83,7 +82,7 @@ def getDocumentationFromAutoGen(fullModulePath):
         return False
 
 
-    with io.open(fullModulePath, 'r', encoding='utf-8') as f:
+    with open(fullModulePath, 'r', encoding='utf-8') as f:
         contents = f.read()
     sys.stderr = NoOutput(sys.stderr)
     doctree = publish_doctree(contents)
@@ -177,7 +176,7 @@ def getDocumentationFiles(runOne=False):
                 if not module.endswith(runOne):
                     continue
 
-            with io.open(fullModulePath, 'r', encoding='utf-8') as f:
+            with open(fullModulePath, 'r', encoding='utf-8') as f:
                 incipit = f.read(1000)
                 if 'AUTOMATICALLY GENERATED' in incipit:
                     autoGen = True

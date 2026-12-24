@@ -579,7 +579,7 @@ class NoteHash(tuple):
     <class 'music21.alpha.analysis.hasher.NoteHash'>
     '''
     def __new__(cls, tupEls):
-        return super(NoteHash, cls).__new__(cls, tuple(tupEls))
+        return super().__new__(cls, tuple(tupEls))
 
 
 class Test(unittest.TestCase):
