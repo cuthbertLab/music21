@@ -4,19 +4,26 @@
 #
 # Authors:      Chris Ariza
 #
-# Copyright:    Copyright © 2012 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2012-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 from __future__ import annotations
 
+import pathlib
 import re
+import tempfile
 import unittest
+from unittest import mock
 
 from music21 import common
 from music21 import corpus
 
 
 class Test(unittest.TestCase):
+
+    def testCorpusIsAbstract(self):
+        with self.assertRaises(TypeError):
+            corpus.corpora.Corpus()  # pylint: disable=abstract-class-instantiated
 
     def testGetPaths(self):
         for known in [
@@ -149,14 +156,35 @@ class Test(unittest.TestCase):
         searchResults = corpus.search(ks, field='keySignature')
         self.assertEqual(len(searchResults) >= 32, True, len(searchResults))
 
-    # def testSearch12(self):
-    #     # searching virtual entries
-    #     searchResults = corpus.search('coltrane', field='composer')
-    #     self.assertGreater(len(searchResults), 0)
-    #     # returns items in pairs: url and work number
-    #     self.assertEqual(searchResults[0].sourcePath,
-    #         'http://impromastering.com/uploads/transcription_file/'
-    #         + 'file/196/Giant_Steps__John_Coltrane_C.xml')
+    def testLocalCorpusCacheFileStaysInTempDir(self):
+        from music21 import environment
+        rootTempDir = environment.Environment().getRootTempDir()
+        cacheNames = set()
+        for name in ('Bach/Chorales', 'Bach\\Chorales', 'x/../../funk', 'x\\..\\funk'):
+            lc = corpus.corpora.LocalCorpus(name)
+            self.assertEqual(lc.name, name)
+            self.assertEqual(lc.cacheFilePath.parent, rootTempDir)
+            self.assertNotIn('\\', lc.cacheFilePath.name)
+            cacheNames.add(lc.cacheFilePath.name)
+        self.assertEqual(len(cacheNames), 4)
+
+        for name in ('funk', 'a new corpus', 'Vol..2', 'Prés'):
+            lc = corpus.corpora.LocalCorpus(name)
+            self.assertEqual(lc.cacheFilePath, rootTempDir / f'local-{name}.p.gz')
+
+    def testLocalCorpusCanBeNamedVirtual(self):
+        self.assertEqual(corpus.corpora.LocalCorpus('virtual').name, 'virtual')
+
+    def testNoCorpus(self):
+        with tempfile.TemporaryDirectory() as tempDir:
+            corpusPath = pathlib.Path(tempDir)
+            (corpusPath / '_metadataCache').mkdir()
+            (corpusPath / '__pycache__').mkdir()
+            (corpusPath / 'license.txt').touch()
+            with mock.patch('music21.common.getCorpusFilePath', return_value=corpusPath):
+                self.assertTrue(corpus.noCorpus())
+                (corpusPath / 'bach').mkdir()
+                self.assertFalse(corpus.noCorpus())
 
     # def testGetWorkList(self):
     #     self.assertGreaterEqual(len(corpus.corpora.CoreCorpus().getPaths('.md')), 38)

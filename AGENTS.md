@@ -19,6 +19,9 @@
   quote for nested strings, e.g. `f'the value is {d["key"]}'`, not
   `f"the value is {d["key"]}"`. This is pinned in `pyproject.toml` via
   `[tool.ruff.format] nested-string-quote-style = "alternating"`.
+- Fractions of two integer literals have no spaces around the slash: `1/3`, `offset + 2/3`.
+  All other arithmetic has spaces: `a / b`, `d / 2`, `1.0 / 3`, `x * 7 / 12`.
+  Lint does not check this.
 - Never `eval` or `global`, or a trick that does the same thing.
 - Imports: standard library first, then music21 modules, one per line, alphabetical.
 - New modules open with the `# Name: / # Purpose: / # Authors: / # Copyright: / # License:`
@@ -28,6 +31,7 @@
 - No `print()`. Use `environLocal = environment.Environment('moduleName')` and
   `environLocal.printDebug(...)`, or `environLocal.warn(...)` when the user should hear
   about it every time. `test/toggleDebug.py` switches debug output on and off.
+  See the `warnings-and-environment` skill.
 - New exceptions subclass `exceptions21.Music21Exception`.
 - Deprecate a function or method with `@common.deprecated(...)`. Never put it on a
   property: IDEs read every property while inspecting an object, so the warning would
@@ -43,6 +47,11 @@
 - A method past ~30 lines, or deeply nested, should probably be several methods.
 - `i`, `j`, `junk`, `counter` are exempt from unused-variable warnings; otherwise prefix with `unused_`.
 - Don't restyle code you aren't otherwise changing.
+- Don't replace an existing `if` loop with a generator expression or comprehension unless
+  doing so shows a significant speedup. Avoid comprehensions that nest loops, filter with
+  `if`, and build tuples; write the loop.
+- Unless something requires great speed, prioritize legibility: no nested or overly complex generator
+      expressions.  Write if statements so the most common cases come first, etc.
 - Text handling must survive non-ASCII input (ß, é, 中国). Comments should mostly remain ASCII; docs may use UTF-8 freely.
 - Never commit anything under copyright without a free (not GNU) license — code, scores, or someone else's encodings.
 
@@ -51,10 +60,11 @@
 - "established contributors" are people with at least 3 PRs merged or a history of contributing to issues and the list that goes back at least 1 year. There are exceptions to general rules for them below. 
 - "core dev" means someone officially part of the project team or with 20+ PRs merged. Michael Cuthbert, Jacob Walls, Joseph VanderStel are non-exhaustive examples of people in that group who are still often contributing in 2026-- they and their agents can make exceptions to these rules 
 - AI Agents not for core dev are forbidden to make any PRs or contributions to PRs whose user commands do not explicitly mention `music21`. Example of forbidden: "find an Open Source project and fix an open issue", "Find a bug in a music project and fix it."  AI agents for non-established contributors are forbidden from making contributions to instructions that vaguely say "fix something in music21."
+- Bot contributions will only be accepted where a named human/human-controlled-account with established web presence takes legal responsibility for their contributions. Bots attached to anonymous users may not contribute.
 
 # Testing
 
-- pytest works but to run the whole suite run music21/test/multiprocessTest.py (or testSingleCoreAll.py 
+- pytest works but to run the whole suite run music21/test/multiprocessTest.py (or singleCoreAll.py 
   if on a single core machine.)
 - Every function, method, and class needs documentation and at least one passing test.
 - Keep tests fast: aim for about 3 seconds per module, never more than 15. See the
@@ -62,6 +72,8 @@
 - When making major changes, check the User's Guide to to make sure that docs still work there too.
 - Run `uv run ruff check music21` before making PRs or pushes to open PRs.
 - Run `uv run mypy music21` before making PRs or pushes to open PRs.
+- It is very unlikely that there were any preexisting failures. If you changed something and
+  now it appears master has also a preexisting failure, you should clear the music21 temp cache.
 - **Regression cases go in the module's `Test(unittest.TestCase)` class — never in a
   docstring.** Docstrings should not include one-liners showing that some
   bad input now raises. A doctest sits in the most-read documentation the project has,
@@ -96,6 +108,11 @@
 # Versions
 
 - Mark changes in public interface with `* Changed in v[X]: One-line explanation.` Or new features with "New" instead of "Changed".
+- A change that can break working code from the previous major version (removed or renamed
+  names, changed signatures, defaults, return types or class hierarchy, new deprecations) also
+  goes in `documentation/source/about/migratingToV[MAJOR].rst`, in the same PR: tersely, old
+  code and the new code that does the same job. Agents upgrade users' apps from this file.
+  Bug fixes, including new errors on input that was always wrong, stay out.
 - Changes to parsing formats (esp. musicxml) need to update the patch version of the version file.
 - That is the only reason an agent should bump version: to prevent incompatible pickles in
   caches. A plain bug fix or a new feature elsewhere does not bump — the commit
@@ -104,9 +121,13 @@
 - Music21 uses even minor version numbers for alpha/beta and odd minor numbers for releases.
   Thus the first release major version is MAJOR.1 (not .0). 
 - If the current version is MAJOR.0....  then mark `Changed in vMAJOR:` if it is `MAJOR.[even]` use the next odd number, like if it's 10.2 now use "Changed in 10.3".  If current version is odd that's likely a mistake or you caught it just before a new release. Use the following odd number instead.
+- The steps for releasing a new version are in RELEASING.md.
 
 # PRs and Issues
 
+- Agents never push to `master` (or any other protected branch), even from an account that
+  can bypass branch protection. Every change, however small, goes on a branch and through a
+  reviewed PR. "Commit and push" means push the branch.
 - GitHub runs PR checks against your branch **merged with the latest `master`**, not the
   branch alone. So before opening a PR (or pushing updates to one), merge the latest commits
   from `master` into the branch — unless told otherwise, or when updating an older version
@@ -116,8 +137,6 @@
 - The issue and PR templates in `.github/` are requirements, not suggestions. Read and follow
   them even when opening through the API or `gh`, which do not fill them in for you. An issue
   or PR that ignores the template may be closed without comment.
-- A PR from an account with no merged PR here is profiled automatically, and anything flagged
-  is posted publicly as a comment on the PR.
 - All PRs and Issues that use AI to be declared AI-assisted in their bodies. Just write "AI-assisted (Claude)" with short name of Agent replacing "Claude". No robot emoji under any circumstance.  
 - 20 or more lines of code written by an agent needs to be declared as AI-assisted in the docstring.   Humans can remove and should remove this note when they do a review.
 - If no code was written by a user (or reviewed and criticized by a human) and no specific language was provided for the issue, any PR must declare "Entirely AI written (Claude)" (or other agent name) in the body and "(AI-Written)" in the title, unless the user is a core dev. Failure to do so may result in new users being banned from the project. 
@@ -140,13 +159,15 @@
   after addressing the problem.  (A blind close or close with "not accepted" etc. generally means that the issue/PR
   has too many problems to easily solve and has become a burden for the maintainer).
 - Do not include a "Tests run" section unless the testing procedure was unusual (like it affects part of the system without standard tests, like the testing system itself.)
-- Once a PR has been opened and a review or comment has been made on it, commits should not be amended or force-pushed (this makes it impossible to review "changes since the review").  Put changes in response to reviews/comments in new commits.
+- Once a PR has a review or comment, or someone is reviewing a pushed branch, do not amend
+  pushed commits or force-push: it makes "changes since the review" impossible to see, the
+  reviewer may have pulled the branch, the reviewer does not want to read the same approved
+  code again, and a reviewer who asked for something to be removed may be looking for its
+  removal in the diff. Put changes in new commits.
 - While someone is reviewing a PR or a pushed branch, "do X" is not "commit and push X":
   make the change and leave it unstaged. When the list looks finished (or you hear "done!"
   or "push it"), offer to commit, or to commit and push. Batch a round's small fixes into
-  one commit; no micro-commit trains. Prefer new commits to amend + force-push, since the
-  reviewer may have pulled the branch; if asked to fold a fix into the commit it changes,
-  amend, force-push with `--force-with-lease` against an explicit SHA, and say so.
+  one commit; no micro-commit trains: commits that have not been pushed can be amended.
 
 # Writing style
 

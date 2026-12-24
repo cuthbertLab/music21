@@ -5,7 +5,7 @@
 # Authors:      Joséphine Wolf Oberholtzer
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2013 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2013-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -92,7 +92,7 @@ class ChordReducer:
             if not all(isinstance(x, chord.Chord) for x in forbiddenChords):
                 raise ChordReducerException('All forbiddenChords must be Chords')
             intervalClassSets = []
-            for x in allowableChords:
+            for x in forbiddenChords:
                 intervalClassSet = self._getIntervalClassSet(x.pitches)
                 intervalClassSets.append(intervalClassSet)
             forbiddenChords = frozenset(intervalClassSets)
@@ -126,14 +126,11 @@ class ChordReducer:
         #    reduction.append(part)
 
         # TODO: make chordified a method on TimespanTree and move stream.chordify guts there
-        #   then use that and remove this deprecated call.
-        import warnings
-        with warnings.catch_warnings():  # catch deprecation warning
-            warnings.simplefilter('ignore', category=exceptions21.Music21DeprecationWarning)
-            chordifiedReduction = tree.toStream.chordified(
-                scoreTree,
-                templateStream=inputScore,
-            )
+        #   then use that and remove this call.
+        chordifiedReduction = tree.toStream.chordified(
+            scoreTree,
+            templateStream=inputScore,
+        )
         chordifiedPart = stream.Part()
         for measure in chordifiedReduction.getElementsByClass(stream.Measure):
             reducedMeasure = self.reduceMeasureToNChords(
@@ -321,8 +318,8 @@ class ChordReducer:
         >>> cws = cr.computeMeasureChordWeights(s)
         >>> for pcs in sorted(cws):
         ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
-            (0, 4, 7)  3.0
-        (0, 11, 4, 5)  1.0
+        (0, 4, 5, 11)  1.0
+        (0, 4, 7)  3.0
 
         Add beatStrength:
 
@@ -330,8 +327,8 @@ class ChordReducer:
         ...     weightAlgorithm=cr.quarterLengthBeatStrength)
         >>> for pcs in sorted(cws):
         ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
-            (0, 4, 7)  2.2
-        (0, 11, 4, 5)  0.5
+        (0, 4, 5, 11)  0.5
+        (0, 4, 7)  2.2
 
         Give extra weight to the last element in a measure:
 
@@ -339,8 +336,8 @@ class ChordReducer:
         ...     weightAlgorithm=cr.quarterLengthBeatStrengthMeasurePosition)
         >>> for pcs in sorted(cws):
         ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
-            (0, 4, 7)  3.0
-        (0, 11, 4, 5)  0.5
+        (0, 4, 5, 11)  0.5
+        (0, 4, 7)  3.0
 
         Make consonance count a lot:
 
@@ -348,8 +345,8 @@ class ChordReducer:
         ...     weightAlgorithm=cr.qlbsmpConsonance)
         >>> for pcs in sorted(cws):
         ...     print(f'{pcs!r:18}  {cws[pcs]:2.1f}')
-             (0, 4, 7)  3.0
-         (0, 11, 4, 5)  0.1
+        (0, 4, 5, 11)  0.1
+        (0, 4, 7)  3.0
         '''
         if weightAlgorithm is None:
             weightAlgorithm = self.quarterLengthOnly
@@ -358,7 +355,7 @@ class ChordReducer:
         self.numberOfElementsInMeasure = len(measureObject)
         for i, c in enumerate(measureObject):
             self.positionInMeasure = i
-            p = tuple({x.pitchClass for x in c.pitches})
+            p = tuple(sorted({x.pitchClass for x in c.pitches}))
             if p not in presentPCs:
                 presentPCs[p] = 0.0
             presentPCs[p] += weightAlgorithm(c)
@@ -373,42 +370,36 @@ class ChordReducer:
 
         for unused_part, subtree in partwiseTrees.items():
             timespanList = list(subtree)
+            nextIndex = 0
             for bassTimespan, group_generator in itertools.groupby(timespanList, procedure):
                 group = list(group_generator)
+                nextIndex += len(group)
 
                 if bassTimespan is None:
                     continue
 
                 if bassTimespan.offset < group[0].offset:
-                    beatStrength = bassTimespan.element.beatStrength
                     offset = bassTimespan.offset
                     previousTimespan = scoreTree.findPreviousPitchedTimespanInSameStreamByClass(
                         group[0]
                     )
                     if previousTimespan is not None:
-                        if previousTimespan.endTime > group[0].offset:
-                            msg = (
-                                'Timespan offset errors: previousTimespan.endTime, '
-                                + str(previousTimespan.endTime)
-                                + ' should be before ' + str(group[0].offset)
-                                + ' previousTimespan: ' + repr(previousTimespan)
-                                + ' groups: ' + repr(group)
-                                + ' group[0]: ' + repr(group[0])
-                            )
-                            print(msg)
-                            # raise ChordReducerException(msg)
                         offset = max(offset, previousTimespan.endTime)
-                    scoreTree.removeTimespan(group[0])
-                    subtree.removeTimespan(group[0])
-                    newTimespan = group[0].new(offset=offset)
-                    newTimespan.beatStrength = beatStrength
+                    if offset < group[0].offset:
+                        beatStrength = bassTimespan.element.beatStrength
+                        scoreTree.removeTimespan(group[0])
+                        subtree.removeTimespan(group[0])
+                        newTimespan = group[0].new(offset=offset)
+                        newTimespan.beatStrength = beatStrength
 
-                    scoreTree.insert(newTimespan)
-                    subtree.insert(newTimespan)
-                    group[0] = newTimespan
+                        scoreTree.insert(newTimespan)
+                        subtree.insert(newTimespan)
+                        group[0] = newTimespan
 
-                if group[-1].endTime < bassTimespan.endTime:
-                    endTime = bassTimespan.endTime
+                endTime = bassTimespan.endTime
+                if nextIndex < len(timespanList):
+                    endTime = min(endTime, timespanList[nextIndex].offset)
+                if group[-1].endTime < endTime:
                     scoreTree.removeTimespan(group[-1])
                     subtree.removeTimespan(group[-1])
                     newTimespan = group[-1].new(
@@ -579,7 +570,7 @@ class ChordReducer:
         currentGreedyChordPCs = None
         currentGreedyChordNewLength = 0.0
         for c in measureObject.getElementsByClass(note.NotRest):
-            p = tuple({x.pitchClass for x in c.pitches})
+            p = tuple(sorted({x.pitchClass for x in c.pitches}))
             if p in trimmedMaxChords and p != currentGreedyChordPCs:
                 # keep this chord
                 if currentGreedyChord is None and c.offset != 0.0:
@@ -736,6 +727,116 @@ class Test(unittest.TestCase):
         c3 = chord.Chord('C4 E4 G4 C5')
         for c in [c1, c2, c3]:
             s.append(c)
+
+    def testSamePitchClassesInAnyOrder(self):
+        m = stream.Measure([meter.TimeSignature('4/4'),
+                            chord.Chord('B3 D#4', type='half'),
+                            chord.Chord('D#3 B3', type='half')])
+        cr = ChordReducer()
+        self.assertEqual(cr.computeMeasureChordWeights(m.notes), {(3, 11): 4.0})
+        reduced = cr.reduceMeasureToNChords(m, 2, weightAlgorithm=cr.qlbsmpConsonance)
+        self.assertEqual([c.quarterLength for c in reduced.notes], [4.0])
+
+    def testPartsWithoutPartId(self):
+        # parts from MIDI files often have no partId; this used to raise
+        # a TypeError when sorting the parts
+        from music21 import instrument
+        upper = stream.Part([instrument.Instrument(),
+                             stream.Measure([chord.Chord('C4 E4', type='whole')])])
+        lower = stream.Part([instrument.Instrument(),
+                             stream.Measure([note.Note('G3', type='whole')])])
+        score = stream.Score([upper, lower])
+        scoreTree = score.asTimespans()
+        self.assertEqual(scoreTree.allParts(), [upper, lower])
+        ChordReducer().run(score)
+
+    def testPartsOrderedAsInScore(self):
+        # the last part is used as the bass, so the order must follow the
+        # score even when partIds do not sort that way
+        from music21 import instrument
+        parts = []
+        for partId in ('P2', 'P10', 'P1'):
+            inst = instrument.Instrument()
+            inst.partId = partId
+            parts.append(stream.Part([inst, note.Note('C4', type='whole')]))
+        score = stream.Score(parts)
+        self.assertEqual(score.asTimespans().allParts(), parts)
+
+    def testForbiddenChords(self):
+        '''
+        A verticality whose interval classes match a forbidden chord loses its
+        upper timespans, even when it is consonant or listed in allowableChords.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import instrument
+
+        def makeScore():
+            upper = stream.Part([instrument.Instrument(),
+                                 stream.Measure([chord.Chord('E4 G4', type='whole')])])
+            lower = stream.Part([instrument.Instrument(),
+                                 stream.Measure([note.Note('C3', type='whole')])])
+            return stream.Score([upper, lower])
+
+        def reducedPitches(reduction):
+            return [c.pitches for c in reduction.recurse().getElementsByClass(chord.Chord)]
+
+        reduction = ChordReducer().run(makeScore())
+        self.assertEqual(reducedPitches(reduction),
+                         [(pitch.Pitch('C3'), pitch.Pitch('E4'), pitch.Pitch('G4'))])
+
+        reduction = ChordReducer().run(makeScore(),
+                                       forbiddenChords=[chord.Chord('C E G')])
+        self.assertEqual(reducedPitches(reduction), [(pitch.Pitch('C3'),)])
+
+        reduction = ChordReducer().run(makeScore(),
+                                       allowableChords=[chord.Chord('C D E')],
+                                       forbiddenChords=[chord.Chord('C E G')])
+        self.assertEqual(reducedPitches(reduction), [(pitch.Pitch('C3'),)])
+
+        reduction = ChordReducer().run(makeScore(),
+                                       allowableChords=[chord.Chord('C E G')],
+                                       forbiddenChords=[chord.Chord('C D E')])
+        self.assertEqual(reducedPitches(reduction),
+                         [(pitch.Pitch('C3'), pitch.Pitch('E4'), pitch.Pitch('G4'))])
+
+    def testRunFillsMeasureGaps(self):
+        from music21 import converter
+        from music21 import instrument
+
+        parts = []
+        for i, tinyNotation in enumerate(['tinyNotation: 4/4 c1 e1',
+                                          'tinyNotation: 4/4 C2 r2 GG1']):
+            p = converter.parse(tinyNotation)
+            inst = instrument.Instrument()
+            inst.partId = f'P{i}'
+            p.insert(0, inst)
+            parts.append(p)
+        reduction = ChordReducer().run(stream.Score(parts))
+        measures = list(reduction.parts.first().getElementsByClass(stream.Measure))
+        self.assertEqual(
+            [[(c.offset, c.quarterLength, [p.nameWithOctave for p in c.pitches])
+              for c in m.getElementsByClass(chord.Chord)]
+             for m in measures],
+            [[(0.0, 4.0, ['C3', 'C4'])], [(0.0, 4.0, ['G2', 'E4'])]],
+        )
+
+    def testFillBassGapsWithLowestNoteInAnotherPart(self):
+        from music21 import converter
+        from music21 import instrument
+
+        parts = []
+        for i, tinyNotation in enumerate(["3/4 r8 r16 d'16 e'16 r16 r8 r4",
+                                          '3/4 g8 G4 r8 r4',
+                                          '3/4 G8 r8 r4 r16 G16 r8']):
+            p = converter.parse('tinyNotation: ' + tinyNotation)
+            inst = instrument.Instrument()
+            inst.partId = f'P{i}'
+            p.insert(0, inst)
+            parts.append(p)
+        reduction = ChordReducer().run(stream.Score(parts))
+        chords = list(reduction.recurse().getElementsByClass(chord.Chord))
+        self.assertEqual(sum(c.quarterLength for c in chords), 3.0)
 
 
 class TestExternal(unittest.TestCase):

@@ -667,7 +667,7 @@ class GraphColorGrid(Graph):
             subColors = []
 
             for j, thisColor in enumerate(thisRowData):
-                positions.append(j + 1 / 2)
+                positions.append(j + 1/2)
                 # collect colors in a list to set all at once
                 subColors.append(thisColor)
                 # correlations.append(float(self.data[i][j][2]))

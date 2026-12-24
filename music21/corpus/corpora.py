@@ -4,7 +4,7 @@
 #
 # Authors:      Joséphine Wolf Oberholtzer
 #
-# Copyright:    Copyright © 2009-2012, 2014 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2012, 2014, 2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 from __future__ import annotations
@@ -29,14 +29,12 @@ environLocal = environment.Environment(__file__)
 # -----------------------------------------------------------------------------
 
 
-class Corpus(prebase.ProtoM21Object):
+class Corpus(prebase.ProtoM21Object, metaclass=abc.ABCMeta):
     r'''
     Abstract base class of all corpora subclasses.
     '''
 
     # CLASS VARIABLES #
-
-    __metaclass__ = abc.ABCMeta
 
     # TODO: this is volatile -- should be elsewhere
     _acceptableExtensions: list[str] = [
@@ -579,8 +577,6 @@ class CoreCorpus(Corpus):
         ('webern', 'Anton Webern', True),
     )
 
-    _noCorpus = False
-
     name = 'core'
 
     # PRIVATE PROPERTIES #
@@ -684,20 +680,14 @@ class CoreCorpus(Corpus):
         >>> corpus.corpora.CoreCorpus().noCorpus
         False
         '''
-        if CoreCorpus._noCorpus is not None:
-            return CoreCorpus._noCorpus
-
         # assume that there will always be at least one dir
         for the_dir in common.getCorpusFilePath().iterdir():
             if not the_dir.is_dir():
                 continue
             if the_dir.name in ('_metadataCache', '__pycache__'):
                 continue
-            CoreCorpus._noCorpus = False
             return False
-
-        CoreCorpus._noCorpus = True
-        return CoreCorpus._noCorpus
+        return True
 
 
 # -----------------------------------------------------------------------------
@@ -714,7 +704,7 @@ class LocalCorpus(Corpus):
 
     >>> namedLocalCorpus = corpus.corpora.LocalCorpus('funk')
 
-    Illegal local corpus name ('core' or 'virtual')
+    Illegal local corpus name ('core')
 
     >>> corpus.corpora.LocalCorpus('core')
     Traceback (most recent call last):
@@ -735,7 +725,7 @@ class LocalCorpus(Corpus):
 
         if name == 'local':
             self._name = None
-        elif name in ('core', 'virtual'):
+        elif name == 'core':
             raise CorpusException(f'The name {name!r} is reserved.')
         else:
             self._name = name
@@ -772,7 +762,8 @@ class LocalCorpus(Corpus):
         if localName == 'local':
             localName = ''
         else:
-            localName = '-' + self.name
+            # a slash in the name must not lead out of the temp directory
+            localName = '-' + self.name.replace('/', '%2F').replace('\\', '%5C')
         filePath = environLocal.getRootTempDir() / ('local' + localName + '.p.gz')
         return filePath
 
@@ -825,7 +816,7 @@ class LocalCorpus(Corpus):
         r'''
         Delete a non-default local corpus from the user settings.
         '''
-        if self.name is None or self.name in ('core', 'virtual', 'local'):
+        if self.name is None or self.name in ('core', 'local'):
             raise CorpusException('Cannot delete this corpus')
 
         if not self.existsInSettings:
@@ -970,111 +961,16 @@ class LocalCorpus(Corpus):
         return self._name
 
 
-# -----------------------------------------------------------------------------
-
-
-# class VirtualCorpus(Corpus):
-#     r'''
-#     A model of the *virtual* corpus. that stays online.
-#
-#     >>> virtualCorpus = corpus.corpora.VirtualCorpus()
-#
-#     '''
-#
-#     # CLASS VARIABLES #
-#
-#     _virtualWorks = []
-#
-#     name = 'virtual'
-#
-#     corpusName = None
-#     for corpusName in dir(virtual):
-#         className = getattr(virtual, corpusName)
-#         if callable(className):
-#             obj = className()
-#             if isinstance(obj, virtual.VirtualWork):
-#                 if obj.corpusPath is not None:
-#                     _virtualWorks.append(obj)
-#     del corpusName
-#     del className
-#     del obj
-#     # PRIVATE PROPERTIES #
-#
-#     @property
-#     def cacheFilePath(self):
-#         filePath = common.getMetadataCacheFilePath() / 'virtual.p.gz'
-#         return filePath
-#
-#     # PUBLIC METHODS #
-#
-#     def getPaths(
-#         self,
-#         fileExtensions=None,
-#         expandExtensions=True,
-#         ):
-#         '''
-#         Get all paths in the virtual corpus that match a known extension.
-#
-#         An extension of None will return all known extensions.
-#
-#         >>> len(corpus.corpora.VirtualCorpus().getPaths()) > 6
-#         True
-#
-#         '''
-#         fileExtensions = self.translateExtensions(
-#             fileExtensions=fileExtensions,
-#             expandExtensions=expandExtensions,
-#             )
-#         paths = []
-#         for obj in self._virtualWorks:
-#             if obj.corpusPath is not None:
-#                 for fileExtension in fileExtensions:
-#                     results = obj.getUrlByExt(fileExtension)
-#                     for result in results:
-#                         if result not in paths:
-#                             paths.append(result)
-#         return paths
-#
-#     def getWorkList(
-#         self,
-#         workName,
-#         movementNumber=None,
-#         fileExtensions=None,
-#         ):
-#         '''
-#         Given a work name, search all virtual works and return a list of URLs
-#         for any matches.
-#
-#         >>> virtualCorpus = corpus.corpora.VirtualCorpus()
-#         >>> virtualCorpus.getWorkList('bach/bwv1007/prelude')
-#         ['https://kern.ccarh.org/cgi-bin/ksdata?l=cc/bach/cello&file=bwv1007-01.krn&f=xml']
-#
-#         >>> virtualCorpus.getWorkList('junk')
-#         []
-#
-#         '''
-#         if not common.isListLike(fileExtensions):
-#             fileExtensions = [fileExtensions]
-#         for obj in VirtualCorpus._virtualWorks:
-#             if obj.corpusPath is not None and workName.lower() in obj.corpusPath.lower():
-#                 return obj.getUrlByExt(fileExtensions)
-#         return []
-#
-#
-
-
 __all__ = (
     'Corpus',
     'CoreCorpus',
     'LocalCorpus',
-    # 'VirtualCorpus',
 )
 
 _DOC_ORDER = (
     Corpus,
     CoreCorpus,
     LocalCorpus,
-    # VirtualCorpus,
 )
 
 if __name__ == '__main__':

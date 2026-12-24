@@ -13,7 +13,6 @@ Simple storage for data defaults used throughout music21.
 '''
 from __future__ import annotations
 
-import unittest
 from music21 import _version
 
 
@@ -33,6 +32,7 @@ musicxmlVersion = '4.0'
 meterNumerator = 4
 meterDenominator = 'quarter'
 meterDenominatorBeatType = 4  # musicxml representation
+maxMeterNumerator = 10_000
 
 limitOffsetDenominator = 65535  # > CD track level precision.
 # allows for tuples up to n:x within m:y within l:z within k:w where x,y,z <=100 and w<=44
@@ -102,6 +102,8 @@ jupyterImageDpi = 200  # retina quality (can go higher soon?)
 multiMeasureRestUseSymbols = True
 multiMeasureRestMaxSymbols = 11
 
+maxMeasures = 100_000
+
 # id numbers above this number will be considered memory locations
 # and rewritten on thaw, etc.
 minIdNumberToConsiderMemoryLocation = 100_000_001
@@ -113,15 +115,6 @@ abcVersionDefault = (1, 3, 0)
 # ----------------------------------------------------------------||||||||||||--
 
 
-class Test(unittest.TestCase):
-    '''
-    Unit tests
-    '''
-    def testTest(self):
-        self.assertEqual(1, 1)
-
-
-# ----------------------------------------------------------------||||||||||||--
 if __name__ == '__main__':
     import music21
-    music21.mainTest(Test)
+    music21.mainTest()

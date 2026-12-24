@@ -7,7 +7,7 @@
 #               Joséphine Wolf Oberholtzer
 #               Evan Lynch
 #
-# Copyright:    Copyright © 2008-2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2008-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -45,6 +45,7 @@ from music21.common.types import (
 )
 from music21 import clef
 from music21 import chord
+from music21 import converter  # for checking if Opus file writing is possible.
 from music21 import defaults
 from music21 import derivation
 from music21 import duration
@@ -2239,18 +2240,13 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         30.0
 
         In single argument form with a list, the list should
-        contain pairs that alternate
-        offsets and items; the method then, obviously, inserts the items
-        at the specified offsets.
-
-        Note: This functionality will be deprecated in v9 and replaced
-        with a list of tuples of [(offset, element), (offset, element)]
-        and removed in v10
+        contain tuples of `(offset, element)`; the method then, obviously,
+        inserts the items at the specified offsets.
 
         >>> n1 = note.Note('G')
         >>> n2 = note.Note('F#')
         >>> st3 = stream.Stream()
-        >>> st3.insert([1.0, n1, 2.0, n2])
+        >>> st3.insert([(1.0, n1), (2.0, n2)])
         >>> n1.getOffsetBySite(st3)
         1.0
         >>> n2.getOffsetBySite(st3)
@@ -2278,6 +2274,10 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         Traceback (most recent call last):
         music21.exceptions21.StreamException: Cannot insert item 'hello' to
             stream -- is it a music21 object?
+
+        * Changed in v11: a list should contain `(offset, element)` tuples.
+        * Deprecated in v11: a list that alternates offsets and elements; will be
+          removed in v12.
         '''
         # environLocal.printDebug(['self', self, 'offsetOrItemOrList',
         #              offsetOrItemOrList, 'itemOrNone', itemOrNone,
@@ -2287,6 +2287,21 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             offset = offsetOrItemOrList
             item = itemOrNone
         elif itemOrNone is None and isinstance(offsetOrItemOrList, list):
+            if not offsetOrItemOrList:
+                return
+            if isinstance(offsetOrItemOrList[0], tuple):
+                for offset, item in offsetOrItemOrList:
+                    self.insert(offset, item,
+                                ignoreSort=ignoreSort, setActiveSite=setActiveSite)
+                return
+
+            # Deprecated as of v11, to be removed in v12.
+            warnings.warn(
+                'Stream.insert() with a list that alternates offsets and elements is '
+                + 'deprecated and will be removed in v12; use a list of tuples: '
+                + '[(offset, element), (offset, element)].',
+                exceptions21.Music21DeprecationWarning,
+                stacklevel=2)
             i = 0
             while i < len(offsetOrItemOrList):
                 offset = offsetOrItemOrList[i]
@@ -2793,14 +2808,14 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         >>> n1.getOffsetBySite(st2)
         41.0
 
-        In single argument form with a list, the list should contain pairs that alternate
-        offsets and items; the method then, obviously, inserts the items
+        In single argument form with a list, the list should contain tuples of
+        `(offset, element)`; the method then, obviously, inserts the items
         at the specified offsets:
 
         >>> n1 = note.Note('G-')
         >>> n2 = note.Note('F-')
         >>> st3 = stream.Stream()
-        >>> st3.insertAndShift([1.0, n1, 2.0, n2])
+        >>> st3.insertAndShift([(1.0, n1), (2.0, n2)])
         >>> n1.getOffsetBySite(st3)
         1.0
         >>> n2.getOffsetBySite(st3)
@@ -2818,7 +2833,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         >>> n1 = note.Note('G', type='half')
         >>> st4 = stream.Stream()
         >>> st4.repeatAppend(n1, 3)
-        >>> st4.insertAndShift([2.0, note.Note('e'), 4.0, note.Note('f')])
+        >>> st4.insertAndShift([(2.0, note.Note('e')), (4.0, note.Note('f'))])
         >>> st4.show('text')
         {0.0} <music21.note.Note G>
         {2.0} <music21.note.Note E>
@@ -2828,6 +2843,10 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         As an FYI, there is no removeAndShift() function, so the opposite of
         insertAndShift(el) is remove(el, shiftOffsets=True).
+
+        * Changed in v11: a list should contain `(offset, element)` tuples.
+        * Deprecated in v11: a list that alternates offsets and elements; will be
+          removed in v12.
         '''
         # need to find the highest time after the insert
         if itemOrNone is not None:  # we have an offset and an element
@@ -2837,19 +2856,27 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             lowestOffsetInsert = offset
             highestTimeInsert = offset + qL
         elif itemOrNone is None and isinstance(offsetOrItemOrList, list):
+            if not offsetOrItemOrList:
+                return
+            if not isinstance(offsetOrItemOrList[0], tuple):
+                # Deprecated as of v11, to be removed in v12.
+                warnings.warn(
+                    'Stream.insertAndShift() with a list that alternates offsets and '
+                    + 'elements is deprecated and will be removed in v12; use a list of '
+                    + 'tuples: [(offset, element), (offset, element)].',
+                    exceptions21.Music21DeprecationWarning,
+                    stacklevel=2)
+                offsetOrItemOrList = list(
+                    zip(offsetOrItemOrList[::2], offsetOrItemOrList[1::2], strict=True))
+
             # need to find which has the highest endtime (combined offset and dur)
-            insertList = offsetOrItemOrList
             highestTimeInsert = 0.0
             lowestOffsetInsert = None
-            i = 0
-            while i < len(insertList):
-                o = insertList[i]
-                e = insertList[i + 1]
+            for o, e in offsetOrItemOrList:
                 qL = e.duration.quarterLength
                 highestTimeInsert = max(highestTimeInsert, o + qL)
                 if lowestOffsetInsert is None or o < lowestOffsetInsert:
                     lowestOffsetInsert = o
-                i += 2
         else:  # using native offset
             # if hasattr(offsetOrItemOrList, 'duration'):
             insertObject = offsetOrItemOrList
@@ -3249,8 +3276,6 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         * Changed in v7: all but quarterLength are keyword only
         '''
-        keySignatures: list[key.KeySignature] = []
-
         quarterLength = opFrac(quarterLength)
         if retainOrigin:
             sLeft = self
@@ -3266,17 +3291,25 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                 returnDefault=False,
             )
             if timeSignatures:
-                sRight.keySignature = copy.deepcopy(timeSignatures[0])
-            if searchContext:
-                ksContext = sLeft.getContextByClass(key.KeySignature)
-                if ksContext is not None:
-                    keySignatures = [ksContext]
-            else:
-                keySignatures = list(sLeft.getElementsByClass(key.KeySignature))
+                sRight.timeSignature = copy.deepcopy(timeSignatures[0])
 
-            if keySignatures:
-                sRight.keySignature = copy.deepcopy(keySignatures[0])
-            endClef = sLeft.getContextByClass(clef.Clef)
+            def inForceAtSplit(klass):
+                '''
+                The last one of sLeft's own before the split, else the
+                one in force before sLeft when searchContext is True.
+                '''
+                own = [e for e in sLeft.getElementsByClass(klass)
+                       if sLeft.elementOffset(e) < quarterLength]
+                if own:
+                    return own[-1]
+                if searchContext:
+                    return sLeft.getContextByClass(klass)
+                return None
+
+            keySignature = inForceAtSplit(key.KeySignature)
+            if keySignature is not None:
+                sRight.keySignature = copy.deepcopy(keySignature)
+            endClef = inForceAtSplit(clef.Clef)
             if endClef is not None:
                 sRight.clef = copy.deepcopy(endClef)
 
@@ -3322,7 +3355,10 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             sRight.insert(0, eRight)
 
         for target in targetMove:
-            sRight.insert(target.getOffsetBySite(sLeft) - quarterLength, target)
+            if any(target is e for e in sLeft._endElements):
+                sRight.storeAtEnd(target)
+            else:
+                sRight.insert(target.getOffsetBySite(sLeft) - quarterLength, target)
             sLeft.remove(target)
 
         return base._SplitTuple([sLeft, sRight])
@@ -4651,7 +4687,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             # placing missing objects in outer container, not Measure
             found = startMeasure.getContextByClass(className)
             if found is not None:
-                if startMeasure is not None:
+                if found.priority >= startMeasure.priority:
                     found.priority = startMeasure.priority - 1
                     # TODO: This should not change global priority on found, but
                     #   instead priority, like offset, should be a per-site attribute
@@ -6599,7 +6635,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         b.coreElementsChanged()
         return a, b
 
-    def offsetMap(self, srcObj=None):
+    def offsetMap(self):
         '''
         Returns a list where each element is a NamedTuple
         consisting of the 'offset' of each element in a stream, the
@@ -6624,9 +6660,6 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         Needed for makeMeasures and a few other places.
 
-        The Stream source of elements is self by default,
-        unless a `srcObj` is provided.  (this will be removed in v.8)
-
         >>> s = stream.Stream()
         >>> s.repeatAppend(note.Note(), 8)
         >>> for om in s.offsetMap():
@@ -6639,20 +6672,20 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         OffsetMap(element=<music21.note.Note C>, offset=5.0, endTime=6.0, voiceIndex=None)
         OffsetMap(element=<music21.note.Note C>, offset=6.0, endTime=7.0, voiceIndex=None)
         OffsetMap(element=<music21.note.Note C>, offset=7.0, endTime=8.0, voiceIndex=None)
+
+        * Changed in v11: `srcObj` is removed.
         '''
-        if srcObj is None:
-            srcObj = self
         # assume that flat/sorted options will be set before processing
         offsetMap = []  # list of start, start+dur, element
-        if srcObj.hasVoices():
+        if self.hasVoices():
             groups = []
-            for i, v in enumerate(srcObj.voices):
+            for i, v in enumerate(self.voices):
                 groups.append((v.flatten(), i))
-            elsNotOfVoice = srcObj.getElementsNotOfClass('Voice')
+            elsNotOfVoice = self.getElementsNotOfClass('Voice')
             if elsNotOfVoice:
                 groups.insert(0, (elsNotOfVoice.stream(), None))
         else:  # create a single collection
-            groups = [(srcObj, None)]
+            groups = [(self, None)]
         # environLocal.printDebug(['offsetMap', groups])
         for group, voiceIndex in groups:
             for e in group._elements:
@@ -8724,7 +8757,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         >>> s = stream.Stream()
         >>> s.repeatAppend(note.Note(), 8)
-        >>> s.insert([6, tempo.MetronomeMark(number=240)])
+        >>> s.insert(6, tempo.MetronomeMark(number=240))
         >>> s.metronomeMarkBoundaries()
         [(0.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>),
          (6.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]
@@ -9045,20 +9078,35 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         if numSuffix is not None or (fixZeros and foundMeasureNumber == 0):
             prevMeas = myStream.getElementBeforeOffset(myMeas.offset, classList=['Measure'])
             if prevMeas:
-                ts2 = prevMeas.getContextByClass(meter.TimeSignature)
-                if not ts2:
+                segments: list[tuple[meter.TimeSignature, OffsetQL]] = []
+                contextTs = prevMeas.getContextByClass(meter.TimeSignature)
+                if contextTs is not None:
+                    segments.append((contextTs, 0.0))
+                for ts in prevMeas.getElementsByClass(meter.TimeSignature):
+                    tsOffset = prevMeas.elementOffset(ts)
+                    if segments and segments[-1][1] == tsOffset:
+                        segments.pop()
+                    segments.append((ts, tsOffset))
+                if not segments or segments[0][1] != 0:
                     raise StreamException(
                         'beatAndMeasureFromOffset: partial measure found, '
                         + 'but could not find a time signature for the preceding measure')
                 # foundMeasureNumber = prevMeas.number
 
-                # need this for chorales 197 and 280, where we
-                # have a full-length measure followed by a pickup in
-                # a new time signature
-                if prevMeas.highestTime == ts2.barDuration.quarterLength:
-                    padBeats = ts2.beatCount
-                else:
-                    padBeats = ts2.getBeatProportion(prevMeas.highestTime) - 1
+                segmentEnds = [start for unused_ts, start in segments[1:]]
+                segmentEnds.append(prevMeas.highestTime)
+                padBeats = 0
+                for (ts, start), end in zip(segments, segmentEnds):
+                    segmentLength = opFrac(end - start)
+                    # need this for chorales 197 and 280, where we
+                    # have a full-length measure followed by a pickup in
+                    # a new time signature
+                    if segmentLength == ts.barDuration.quarterLength:
+                        padBeats += ts.beatCount
+                    else:
+                        padBeats += ts.getBeatProportion(segmentLength) - 1
+                if myMeas.timeSignature is None:
+                    myBeat = segments[-1][0].getBeatProportion(searchOffset - myMeas.offset)
                 return (myBeat + padBeats, prevMeas)
             else:
                 # partial measure at start of piece
@@ -9719,17 +9767,18 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         uniqueQuarterLengths = set()
         for e in returnObj.notesAndRests:
-            if e.quarterLength not in uniqueQuarterLengths:
+            if e.quarterLength and e.quarterLength not in uniqueQuarterLengths:
                 uniqueQuarterLengths.add(e.quarterLength)
 
         # environLocal.printDebug(['unique quarter lengths', uniqueQuarterLengths])
 
-        # will raise an exception if no gcd can be found
-        divisor = common.approximateGCD(uniqueQuarterLengths)
+        if uniqueQuarterLengths:
+            # will raise an exception if no gcd can be found
+            divisor = common.approximateGCD(uniqueQuarterLengths)
 
-        # process in place b/c a copy, if necessary, has already been made
-        returnObj.sliceByQuarterLengths(quarterLengthList=[divisor],
-                                        target=None, addTies=addTies, inPlace=True)
+            # process in place b/c a copy, if necessary, has already been made
+            returnObj.sliceByQuarterLengths(quarterLengthList=[divisor],
+                                            target=None, addTies=addTies, inPlace=True)
 
         if not inPlace:
             return returnObj
@@ -9786,20 +9835,29 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         offsetMap = returnObj.offsetMap()
 
         offsetList = [opFrac(o) for o in offsetList]
+        voices = list(returnObj.voices)
 
         for ob in offsetMap:
             # if target is defined, only modify that object
-            e, oStart, oEnd, unused_voiceCount = ob
+            e, oStart, oEnd, voiceIndex = ob
             if target is not None and id(e) != id(target):
                 continue
+
+            if voiceIndex is None:
+                container = returnObj
+                containerOffset = 0.0
+            else:
+                container = voices[voiceIndex]
+                containerOffset = returnObj.elementOffset(container)
 
             cutPoints = []
             oStart = opFrac(oStart)
             oEnd = opFrac(oEnd)
 
             for o in offsetList:
-                if oStart < o < oEnd:
-                    cutPoints.append(o)
+                local = opFrac(o - containerOffset)
+                if oStart < local < oEnd:
+                    cutPoints.append(local)
             # environLocal.printDebug(['cutPoints', cutPoints, 'oStart', oStart, 'oEnd', oEnd])
             if cutPoints:
                 # remove old
@@ -9817,8 +9875,10 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                     # only need to insert eNext, as eComplete was modified
                     # in place due to retainOrigin option
                     # insert at o, not oCut (duration into element)
-                    returnObj.coreInsert(o, eNext)
+                    container.coreInsert(o, eNext)
                     oStartNext = o
+        for v in voices:
+            v.coreElementsChanged()
         returnObj.coreElementsChanged()
         if not inPlace:
             return returnObj
@@ -10322,6 +10382,9 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
           x.findConsecutiveNotes() - x.findConsecutiveNotes(skipUnisons=True)
           will give you the number of P1s in the piece, because there could be
           d2's in there as well.
+        * A Chord counts as a unison of the Chord before it if both have the
+          same pitches, in any order.  A skipped unison still lasts until its
+          own end, so the next note follows it without a `None` between.
 
         See test.TestStream.testFindConsecutiveNotes() for usage details.
 
@@ -10350,9 +10413,6 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         * Changed in v8: all parameters are keyword only.
 
         OMIT_FROM_DOCS
-
-        N.B. for chords, currently, only the first pitch is tested for unison.
-        this is a bug TODO: FIX
 
         (\*\*keywords is there so that other methods that pass along dicts to
         findConsecutiveNotes don't have to remove
@@ -10402,6 +10462,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                             or e.pitch.pitchClass != lastPitches[0].pitchClass
                             or (not skipOctaves
                                 and e.pitch.ps != lastPitches[0].ps)):
+                        lastEnd = max(lastEnd, opFrac(e.offset + e.duration.quarterLength))
                         continue
                     if not getOverlaps and e.offset < lastEnd:
                         continue
@@ -10423,11 +10484,12 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                             lastWasNone = True
                             lastPitches = ()
                     # if we have a chord
-                    elif (not (skipUnisons
-                               and len(lastPitches) == len(e.pitches)
-                               and (p.ps for p in e.pitches) == (p.ps for p in lastPitches)
-                               )
-                          and (getOverlaps or e.offset >= lastEnd)):
+                    elif (skipUnisons
+                          and len(lastPitches) == len(e.pitches)
+                          and (sorted(p.ps for p in e.pitches)
+                               == sorted(p.ps for p in lastPitches))):
+                        lastEnd = max(lastEnd, opFrac(e.offset + e.duration.quarterLength))
+                    elif getOverlaps or e.offset >= lastEnd:
                         returnList.append(e)
                         if e.offset < lastEnd:  # is an overlap
                             continue
@@ -10460,6 +10522,8 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         the second note, but if skipRests is set to True or there is a gap
         in the Stream, then these two numbers
         will be different).
+        Offsets are measured from the start of this Stream, so the intervals
+        of a Part with Measures stand at their offsets in the Part.
 
         See :meth:`~music21.stream.Stream.findConsecutiveNotes` in this class for
         a discussion of what is meant by default for "consecutive notes", and
@@ -10507,6 +10571,11 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             return self.cloneEmpty(derivationMethod='melodicIntervals')
 
         returnStream = self.cloneEmpty(derivationMethod='melodicIntervals')
+        containerOffsets = {id(self): 0.0}
+        for container in self.recurse(streamsOnly=True):
+            containerOffsets[id(container)] = opFrac(
+                containerOffsets[id(container.activeSite)] + container.offset)
+
         for thisNote, nextNote in zip(returnList, returnList[1:]):
             # returnList could contain None to represent a rest
             if thisNote is None or nextNote is None:
@@ -10524,9 +10593,11 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
                 noteEnd = nextNote
             # Prefer Note objects over Pitch objects so that noteStart is set correctly
             returnInterval = interval.Interval(noteStart, noteEnd)
-            returnInterval.offset = opFrac(thisNote.offset + thisNote.quarterLength)
+            thisOffset = containerOffsets[id(thisNote.activeSite)] + thisNote.offset
+            nextOffset = containerOffsets[id(nextNote.activeSite)] + nextNote.offset
+            returnInterval.offset = opFrac(thisOffset + thisNote.quarterLength)
             returnInterval.duration = duration.Duration(opFrac(
-                nextNote.offset - returnInterval.offset))
+                nextOffset - returnInterval.offset))
             returnStream.insert(returnInterval)
 
         return returnStream
@@ -13370,10 +13441,10 @@ class Measure(Stream):
         >>> m = stream.Measure()
         >>> m.timeSignature = meter.TimeSignature('3/4')
         >>> m.barDuration
-        <music21.duration.Duration 3.0>
+        <music21.duration.FrozenDuration 3.0>
         >>> m.repeatAppend(note.Note(type='quarter'), 5)
         >>> m.barDuration
-        <music21.duration.Duration 3.0>
+        <music21.duration.FrozenDuration 3.0>
         >>> m.duration
         <music21.duration.Duration 5.0>
 
@@ -14130,9 +14201,11 @@ class Score(Stream):
                 # collect all unique quarter lengths
                 for e in m_or_p.notesAndRests:
                     # environLocal.printDebug(['examining e', i, e, e.quarterLength])
-                    if e.quarterLength not in uniqueQuarterLengths:
+                    if e.quarterLength and e.quarterLength not in uniqueQuarterLengths:
                         uniqueQuarterLengths.append(e.quarterLength)
 
+            if not uniqueQuarterLengths:
+                continue
             # after ql for all parts, find divisor
             divisor = common.approximateGCD(uniqueQuarterLengths)
             # environLocal.printDebug(['Score.sliceByGreatestDivisor:
@@ -14490,7 +14563,7 @@ class Opus(Stream):
         if not self.scores:
             return None
 
-        if fmt is not None and 'lily' in fmt:
+        if converter.writesUnifiedOpusFiles(fmt):
             return Stream.write(self, fmt, fp, **keywords)
         elif common.runningInNotebook():
             return Stream.write(self, fmt, fp, **keywords)

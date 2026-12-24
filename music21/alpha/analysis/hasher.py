@@ -579,7 +579,7 @@ class NoteHash(tuple):
     <class 'music21.alpha.analysis.hasher.NoteHash'>
     '''
     def __new__(cls, tupEls):
-        return super(NoteHash, cls).__new__(cls, tuple(tupEls))
+        return super().__new__(cls, tuple(tupEls))
 
 
 class Test(unittest.TestCase):
@@ -680,7 +680,7 @@ class Test(unittest.TestCase):
         note2 = note.Note('G4')
         cMinor = chord.Chord(['C4', 'G4'])
         note1.duration.quarterLength = 1.783
-        note2.duration.quarterLength = 2 / 3
+        note2.duration.quarterLength = 2/3
         cMinor.duration.type = 'half'
         s3.append(note1)
         s3.append(note2)
@@ -688,8 +688,8 @@ class Test(unittest.TestCase):
         h = Hasher()
         h.roundDurationAndOffset = False
         CNoteHash = collections.namedtuple('NoteHash', ['Pitch', 'Duration', 'Offset'])
-        hashes_plain_numbers = [(60, 1.783, 0.0), (67, 2 / 3, 1.783), (60, 2.0, 1.783 + 2 / 3),
-                                (67, 2.0, 1.783 + 2 / 3)]
+        hashes_plain_numbers = [(60, 1.783, 0.0), (67, 2/3, 1.783), (60, 2.0, 1.783 + 2/3),
+                                (67, 2.0, 1.783 + 2/3)]
         hashes_in_format = [CNoteHash(Pitch=x, Duration=z, Offset=a)
                             for (x, z, a) in hashes_plain_numbers]
         h3 = h.hashStream(s3)
@@ -707,7 +707,7 @@ class Test(unittest.TestCase):
         note2 = note.Note('G4')
         cMinor = chord.Chord(['C4', 'G4'])
         note1.duration.quarterLength = 1.783
-        note2.duration.quarterLength = 2 / 3
+        note2.duration.quarterLength = 2/3
         cMinor.duration.type = 'half'
         s3.append(note1)
         s3.append(note2)

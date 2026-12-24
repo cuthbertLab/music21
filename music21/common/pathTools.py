@@ -5,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2015 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 from __future__ import annotations
@@ -180,6 +180,10 @@ def cleanpath(path: str|pathlib.Path, *,
 
     v5 -- returnPathlib -- None (default) does not convert. False, returns a string,
     True, returns a pathlib.Path.
+
+    A '..' is collapsed only if the folders before it exist, so text such as this
+    TinyNotation excerpt, when fed to converter.parse(), would not become a real path:
+    "4/4 c4 /../../../../x.tntxt"
     '''
     if isinstance(path, pathlib.Path):
         path = str(path)
@@ -188,9 +192,22 @@ def cleanpath(path: str|pathlib.Path, *,
     elif returnPathlib is None:
         returnPathlib = False
     path = os.path.expanduser(path)
-    path = os.path.normpath(path)
     if not os.path.isabs(path):
-        path = os.path.abspath(path)
+        path = os.path.join(os.getcwd(), path)
+    canNormalize = True
+    folders: list[str] = []
+    for part in pathlib.PurePath(path).parts:
+        if part != '..':
+            folders.append(part)
+        elif not os.path.isdir(os.path.join(*folders)):
+            # do not treat .. as directory up if the parent dir does not exist
+            canNormalize = False
+            break
+        elif len(folders) > 1:
+            folders.pop()
+
+    if canNormalize:
+        path = os.path.normpath(path)
 
     path = os.path.expandvars(path)
     if not returnPathlib:
@@ -203,6 +220,13 @@ class Test(unittest.TestCase):
     def testGetSourcePath(self) -> None:
         fp = getSourceFilePath()
         self.assertIsInstance(fp, pathlib.Path)
+
+    def testCleanpathParentDirs(self) -> None:
+        fp = getSourceFilePath()
+        self.assertFalse((fp / 'noSuchFolder').exists())
+        missingThenUp = str(fp / 'noSuchFolder' / '..' / 'corpus')
+        self.assertEqual(cleanpath(missingThenUp), missingThenUp)
+        self.assertEqual(cleanpath(str(fp / 'common' / '..' / 'corpus')), str(fp / 'corpus'))
 
 
 if __name__ == '__main__':

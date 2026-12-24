@@ -493,8 +493,8 @@ def addFloatPrecision(x: str|float, grain: float = 1e-2) -> float|Fraction:
     if isinstance(x, str):
         x = float(x)
 
-    values = (1 / 3, 2 / 3,
-              1 / 6, 5 / 6)
+    values = (1/3, 2/3,
+              1/6, 5/6)
     for v in values:
         if isclose(x, v, abs_tol=grain):
             return opFrac(v)
@@ -539,14 +539,14 @@ def nearestMultiple(n: float, unit: float) -> tuple[float, float, float]:
     >>> print(common.nearestMultiple(0.25, 0.25))
     (0.25, 0.0, 0.0)
     >>> print(common.nearestMultiple(0.35, 0.25))
-    (0.25, 0.1..., 0.1...)
+    (0.25, 0.1, 0.1)
     >>> print(common.nearestMultiple(0.20, 0.25))
-    (0.25, 0.05..., -0.05...)
+    (0.25, 0.05, -0.05)
 
     Note that this one also has an error of 0.1, but it's a positive error off of 0.5
 
     >>> print(common.nearestMultiple(0.4, 0.25))
-    (0.5, 0.1..., -0.1...)
+    (0.5, 0.1, -0.1)
 
     >>> common.nearestMultiple(0.4, 0.25)[0]
     0.5
@@ -564,13 +564,13 @@ def nearestMultiple(n: float, unit: float) -> tuple[float, float, float]:
     0.0
 
     >>> from math import isclose
-    >>> isclose(common.nearestMultiple(0.25, 1 / 3)[0], 0.33333333, abs_tol=1e-7)
+    >>> isclose(common.nearestMultiple(0.25, 1/3)[0], 0.33333333, abs_tol=1e-7)
     True
-    >>> isclose(common.nearestMultiple(0.55, 1 / 3)[0], 0.66666666, abs_tol=1e-7)
+    >>> isclose(common.nearestMultiple(0.55, 1/3)[0], 0.66666666, abs_tol=1e-7)
     True
-    >>> isclose(common.nearestMultiple(234.69, 1 / 3)[0], 234.6666666, abs_tol=1e-7)
+    >>> isclose(common.nearestMultiple(234.69, 1/3)[0], 234.6666666, abs_tol=1e-7)
     True
-    >>> isclose(common.nearestMultiple(18.123, 1 / 6)[0], 18.16666666, abs_tol=1e-7)
+    >>> isclose(common.nearestMultiple(18.123, 1/6)[0], 18.16666666, abs_tol=1e-7)
     True
 
     >>> common.nearestMultiple(-0.5, 0.125)

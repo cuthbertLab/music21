@@ -5,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2011-2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -456,8 +456,6 @@ def correctSuffixForChordQuality(chordObj, inversionString):
 
 def _postFigureFromChordAndKey(chordObj: chord.Chord, keyObj: key.Key) -> str:
     '''
-    (Note: this will become a private function by v10.)
-
     Returns the post-RN figure for a given chord in a given key.
 
     If keyObj is none, it uses the root as a major key:
@@ -823,11 +821,11 @@ def correctRNAlterationForMinor(
     For a chord whose quality is minor, diminished, or half-diminished, a raised
     root is implied by the lowercase numeral, so the sharp prefix is removed.
 
-    Take for instance, the figure tuple of a B-natural in C minor:
+    Start with a figure tuple of a B-natural in C minor:
 
     >>> ft_b_in_c_minor = roman.FigureTuple.fromPitchAndReference(
     ...     pitch.Pitch('B5'),
-    ...     key.Key('c'),
+    ...     key.Key('c'),  # lowercase = minor
     ...     pitch.Pitch('C3'),
     ... )
 
@@ -915,6 +913,35 @@ def correctRNAlterationForMinor(
         rootAlterationString = 'b' + rootAlterationString
 
     return FigureTuple(figureTuple.degFromRefPitch, alter, rootAlterationString)
+
+
+def _isDiatonicToKey(chordObj: chord.Chord, keyObj: key.Key) -> bool:
+    '''
+    True if every pitch name in the chord is in the key's scale.
+    In minor, the raised sixth and seventh are in the scale too.
+
+    AI-assisted (Claude).
+
+    >>> roman._isDiatonicToKey(chord.Chord('F4 A4 C5'), key.Key('c'))
+    True
+    >>> roman._isDiatonicToKey(chord.Chord('F4 A4 C5'), key.Key('f'))
+    False
+    '''
+    # keyObj.pitches is slow; the key signature gives the same scale
+    signatureAlters = {p.step: p.alter for p in keyObj.alteredPitches}
+    outsideScale = [p for p in chordObj.pitches
+                    if p.alter != signatureAlters.get(p.step, 0)]
+    if not outsideScale:
+        return True
+    if keyObj.mode != 'minor':
+        return False
+    stepOrder = 'CDEFGAB'
+    tonicIndex = stepOrder.index(keyObj.tonic.step)
+    sixthAndSeventhSteps = (stepOrder[(tonicIndex + 5) % 7],
+                            stepOrder[(tonicIndex + 6) % 7])
+    return all(p.step in sixthAndSeventhSteps
+               and p.alter == signatureAlters.get(p.step, 0) + 1
+               for p in outsideScale)
 
 
 def romanNumeralFromChord(
@@ -1142,7 +1169,8 @@ def romanNumeralFromChord(
 
     * the chord is a major triad or dominant seventh
 
-    * the chord is not diatonic to the primary key (i.e., chromatically altered)
+    * the chord is not diatonic to the primary key (i.e., chromatically altered;
+      in minor, the raised sixth and seventh count as diatonic)
 
     * the root of secondary key is diatonic to the primary key.
 
@@ -1417,6 +1445,7 @@ def romanNumeralFromChord(
         preferSecondaryDominants
         and stepRoman != 'V'  # ignore if already "primary" dominant
         and (chordObj.isDominantSeventh() or chordObj.isMajorTriad())
+        and not _isDiatonicToKey(chordObj, keyObj)
     ):
         possibleSecondaryTonic = chordObj.root().transpose('P4').name
         degree = keyObj.getScaleDegreeFromPitch(possibleSecondaryTonic)
@@ -2188,7 +2217,7 @@ class RomanNumeral(harmony.Harmony):
     # TODO: document better! what is inherited and what is new?
     _alterationRegex = re.compile(r'^(b+|-+|#+)')
     _omittedStepsRegex = re.compile(r'(\[(no[1-9]+)+]\s*)+')
-    _addedStepsRegex = re.compile(r'\[add(b*|-*|#*)(\d+)+]\s*')
+    _addedStepsRegex = re.compile(r'\[add(b*|-*|#*)(\d{1,2})]\s*')
     _bracketedAlterationRegex = re.compile(r'\[(b+|-+|#+)(\d+)]')
     _augmentedSixthRegex = re.compile(r'(It|Ger|Fr|Sw)\+?')
     _romanNumeralAloneRegex = re.compile(r'(IV|I{1,3}|VI{0,2}|iv|i{1,3}|vi{0,2}|N)')
@@ -3225,8 +3254,10 @@ class RomanNumeral(harmony.Harmony):
             if t.TYPE_CHECKING:
                 assert romanNormalMatch is not None
             romanNumeralAlone = romanNormalMatch.group(1)
+            workingFigure = workingFigure[romanNormalMatch.end():]
+            if workingFigure[:1] in ('I', 'V', 'X', 'i', 'v'):
+                raise RomanNumeralException(f'Invalid figure: {self.figure}')
             self.scaleDegree = common.fromRoman(romanNumeralAlone)
-            workingFigure = self._romanNumeralAloneRegex.sub('', workingFigure)
             self.romanNumeralAlone = romanNumeralAlone
 
         return workingFigure, useScale
@@ -3622,8 +3653,29 @@ class RomanNumeral(harmony.Harmony):
         self._figure = newFigure
         if self._parsingComplete:
             self.bracketedAlterations = []
+            self.secondaryRomanNumeral = None
+            self.secondaryRomanNumeralKey = None
+            self._setImpliedScaleFromKey()
+            self._overrides.pop('root', None)
             self._parseFigure()
             self._updatePitches()
+
+    def _setImpliedScaleFromKey(self) -> None:
+        '''
+        Sets `.useImpliedScale` and `.impliedScale` from the key or scale:
+        with no key, or with an abstract scale, the numeral is spelled in
+        that scale on C.
+        '''
+        keyOrScale = self._scale
+        if keyOrScale is None:
+            self.useImpliedScale = True
+            self.impliedScale = scale.MajorScale('C')
+        elif hasattr(keyOrScale, 'isConcrete') and not keyOrScale.isConcrete:
+            self.useImpliedScale = True
+            self.impliedScale = keyOrScale.derive(1, 'C')
+        else:
+            self.useImpliedScale = False
+            self.impliedScale = None
 
     @property
     def figureAndKey(self) -> str:
@@ -3749,16 +3801,7 @@ class RomanNumeral(harmony.Harmony):
             pass  # None
             # cache object if passed directly
         self._scale = keyOrScale
-        if (keyOrScale is None
-                or (hasattr(keyOrScale, 'isConcrete')
-                    and not keyOrScale.isConcrete)):
-            self.useImpliedScale = True
-            if self._scale is not None:
-                self.impliedScale = self._scale.derive(1, 'C')
-            else:
-                self.impliedScale = scale.MajorScale('C')
-        else:
-            self.useImpliedScale = False
+        self._setImpliedScaleFromKey()
         # need to permit object creation with no arguments, thus
         # self._figure can be None
         if self._parsingComplete:
@@ -4900,6 +4943,66 @@ class Test(unittest.TestCase):
             with self.subTest(figure=fig):
                 with self.assertRaises(RomanNumeralException):
                     RomanNumeral(fig, 'C')
+
+    def testPreferSecondaryDominantsSkipsDiatonicChords(self):
+        # https://github.com/cuthbertLab/music21/issues/2053
+        # in minor, the raised sixth and seventh count as diatonic
+        for chordString, keyString, plainFigure, preferredFigure in (
+            ('C4 E4 G4', 'C', 'I', 'I'),
+            ('E-4 G4 B-4', 'c', 'III', 'III'),
+            ('F4 A4 C5', 'c', 'IV', 'IV'),
+            ('D4 F#4 A4', 'C', 'II', 'V/V'),
+            ('F4 A4 C5', 'f', 'I', 'V/iv'),
+        ):
+            with self.subTest(chord=chordString, key=keyString):
+                cObj = chord.Chord(chordString)
+                plain = romanNumeralFromChord(cObj, keyString)
+                self.assertEqual(plain.figure, plainFigure)
+                preferred = romanNumeralFromChord(cObj,
+                                                  keyString,
+                                                  preferSecondaryDominants=True)
+                self.assertEqual(preferred.figure, preferredFigure)
+
+    def testNumeralsPastSevenAreNotFigures(self):
+        for fig in ('VIII', 'viii7', 'IX', 'bVIII', 'V/VIII', 'Vv'):
+            with self.subTest(figure=fig):
+                with self.assertRaises(RomanNumeralException):
+                    RomanNumeral(fig, 'C')
+
+    def testAddedStepsLongDigitRunFailsFast(self):
+        # CodeQL py/redos: (\d+)+ backtracked exponentially on a long unclosed digit run.
+        rn = RomanNumeral()
+        figure = '7[add' + '0' * 40 + 'x]'
+        self.assertEqual(rn._parseAddedSteps(figure), figure)
+        self.assertEqual(rn.addedSteps, [])
+
+    def testSetFigureReparsesSecondaryAndAugmentedSixth(self):
+        '''
+        AI-assisted (Claude).
+        '''
+        def pitchNames(rn: RomanNumeral) -> list[str]:
+            return [p.nameWithOctave for p in rn.pitches]
+
+        for oldFigure, newFigure in [
+            ('V/V', 'V'),
+            ('V7/IV', 'V7/ii'),
+            ('Ger65/V', 'V'),
+            ('Ger65', 'III'),
+            ('It6', 'iii'),
+            ('Fr43', 'bVI'),
+            ('V', 'Ger65'),
+        ]:
+            for keyString in ('C', None):
+                with self.subTest(old=oldFigure, new=newFigure, key=keyString):
+                    rn = RomanNumeral(oldFigure, keyString)
+                    rn.figure = newFigure
+                    fresh = RomanNumeral(newFigure, keyString)
+                    self.assertEqual(pitchNames(rn), pitchNames(fresh))
+                    self.assertEqual(rn.secondaryRomanNumeral, fresh.secondaryRomanNumeral)
+                    self.assertEqual(rn.secondaryRomanNumeralKey,
+                                     fresh.secondaryRomanNumeralKey)
+                    self.assertEqual(rn.useImpliedScale, fresh.useImpliedScale)
+                    self.assertEqual(rn.impliedScale, fresh.impliedScale)
 
 
 class TestExternal(unittest.TestCase):

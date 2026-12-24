@@ -266,7 +266,7 @@ class SlottedObjectMixin:
 
 class EqualSlottedObjectMixin(SlottedObjectMixin):
     '''
-    Same as above, but __eq__ and __ne__ functions are defined based on the slots.
+    Same as above, but __eq__ is defined based on the slots.
 
     Slots are the only things compared, so do not mix with a __dict__ based object.
 
@@ -276,7 +276,8 @@ class EqualSlottedObjectMixin(SlottedObjectMixin):
 
     def __eq__(self, other: object) -> bool:
         if type(self) is not type(other):
-            return False
+            # let the other object's __eq__ decide
+            return NotImplemented
         for thisSlot in self._getSlotsRecursive():
             if thisSlot == 'id':
                 continue
@@ -284,16 +285,14 @@ class EqualSlottedObjectMixin(SlottedObjectMixin):
                 return False
         return True
 
-    def __ne__(self, other: object) -> bool:
-        '''
-        Defining __ne__ explicitly so that it inherits the same as __eq__
-        '''
-        return not (self == other)
-
 
 # my own version which Ned Batchelder (as usual) already anticipated:
 # https://stackoverflow.com/questions/4828080/how-to-make-an-immutable-object-in-python
 class FrozenObject(EqualSlottedObjectMixin):
+    '''
+    An object whose attributes cannot (or at least should not) be changed after
+    instantiation. Hashable by the values of its slots.
+    '''
     __slots__: tuple[str, ...] = ()
 
     def _check_init(self, key: str|None = None) -> bool:
@@ -302,11 +301,13 @@ class FrozenObject(EqualSlottedObjectMixin):
         if not getattr(self, 'frozen', True):
             return True
 
-        for st in inspect.stack():
-            if (st.frame.f_code.co_name in ('__init__', '__new__', '__setstate__')
-                    and 'self' in st.frame.f_locals
-                    and st.frame.f_locals['self'].__class__ == self.__class__):
+        frame = inspect.currentframe()
+        while frame is not None:
+            if (frame.f_code.co_name in ('__init__', '__new__', '__setstate__')
+                    and 'self' in frame.f_locals
+                    and frame.f_locals['self'].__class__ == self.__class__):
                 return True
+            frame = frame.f_back
         raise TypeError(f'This {self.__class__.__name__} instance is immutable.')
 
     def __setattr__(self, key: str, value: t.Any) -> None:

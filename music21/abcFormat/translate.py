@@ -6,7 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Dylan Nagler
 #
-# Copyright:    Copyright © 2010-2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -193,20 +193,19 @@ def abcToStreamPart(
             # must have a time signature in this bar, or defined recently
             # could use getTimeSignatures() on Stream
 
-            if barCount == 1 and dst.timeSignature is not None:  # easy case
-                # can only do this b/c ts is defined
-                if dst.barDurationProportion() < 1.0:
-                    dst.padAsAnacrusis()
-                    dst.number = 0
-                    # environLocal.printDebug([
-                    #    'incompletely filled Measure found on abc import; ',
-                    #    'interpreting as a anacrusis:', 'paddingLeft:', dst.paddingLeft])
+            # an incomplete first bar is a pickup, numbered 0
+            if (barCount == 1
+                    and dst.timeSignature is not None
+                    and dst.barDurationProportion() < 1.0):
+                dst.padAsAnacrusis()
+                dst.number = 0
             else:
                 dst.number = measureNumber
                 measureNumber += 1
             p.coreAppend(dst)
 
     p.coreElementsChanged()
+    matchChordTies(p)
 
     try:
         reBar(p, inPlace=True)
@@ -250,6 +249,43 @@ def abcToStreamPart(
     #     p = p.makeMeasures()
 
     return p
+
+
+def matchChordTies(p: stream.Part) -> None:
+    '''
+    A tie in ABC joins notes of the same pitch, so a tie into or out of a chord
+    is applied only to the notes whose letter and octave its neighbor shares.  Keep the
+    tie on those notes and drop it from the rest.
+
+    AI-assisted (Claude).
+
+    >>> s = converter.parse('L:1/4\\n[CEG]-[CEA]', format='abc')
+    >>> [[n.tie for n in c.notes] for c in s[chord.Chord]]
+    [[<music21.tie.Tie start>, <music21.tie.Tie start>, None],
+     [<music21.tie.Tie stop>, <music21.tie.Tie stop>, None]]
+    '''
+    notes = list(p.recurse().notes)
+    for left, right in zip(notes, notes[1:]):
+        if not (isinstance(left, chord.Chord) or isinstance(right, chord.Chord)):
+            continue
+        leftNotes = left.notes if isinstance(left, chord.Chord) else (left,)
+        rightNotes = right.notes if isinstance(right, chord.Chord) else (right,)
+        leftDNNs = {n.pitch.diatonicNoteNum for n in leftNotes}
+        rightDNNs = {n.pitch.diatonicNoteNum for n in rightNotes}
+        for n in leftNotes:
+            if n.tie is None or n.pitch.diatonicNoteNum in rightDNNs:
+                continue
+            if n.tie.type == 'start':
+                n.tie = None
+            elif n.tie.type == 'continue':
+                n.tie = tie.Tie('stop')
+        for n in rightNotes:
+            if n.tie is None or n.pitch.diatonicNoteNum in leftDNNs:
+                continue
+            if n.tie.type == 'stop':
+                n.tie = None
+            elif n.tie.type == 'continue':
+                n.tie = tie.Tie('start')
 
 
 def parseTokens(
@@ -379,6 +415,8 @@ def parseABCNote(
             acc = c.pitches[pIndex].accidental
             if acc is not None:
                 acc.displayStatus = accStatusList[pIndex]
+        if t.tie is not None:
+            c.tie = tie.Tie(t.tie)
         dst.coreAppend(c)
         return c
 
@@ -647,11 +685,11 @@ def reBar(music21Part: stream.Part, *, inPlace: bool = False) -> stream.Part|Non
     the new time signature is indicated, and the measure following returns to the last time
     signature, except in the case that a new time signature is indicated.
 
-    >>> music21Part.measure(15).show('text')
+    >>> music21Part.measure(16).show('text')
     {0.0} <music21.note.Note A>
     {1.0} <music21.note.Note A>
 
-    >>> music21Part.measure(16).show('text')
+    >>> music21Part.measure(17).show('text')
     {0.0} <music21.note.Note A>
     {0.5} <music21.note.Note B->
     {1.0} <music21.note.Note A>
@@ -701,9 +739,9 @@ def reBar(music21Part: stream.Part, *, inPlace: bool = False) -> stream.Part|Non
             if lastTimeSignature.barDuration.quarterLength != m2.highestTime:
                 try:
                     m2.timeSignature = m2.bestTimeSignature()
-                except exceptions21.StreamException as e:
-                    raise ABCTranslateException(
-                        f'Problem with measure {music21Measure.number} ({music21Measure!r}): {e}')
+                except meter.MeterException:
+                    pass
+            if m2.timeSignature is not None:
                 if measureIndex != len(allMeasures) - 1:
                     if allMeasures[measureIndex + 1].timeSignature is None:
                         allMeasures[measureIndex + 1].timeSignature = lastTimeSignature
@@ -844,13 +882,13 @@ class Test(unittest.TestCase):
         for n in s.flatten().notesAndRests:
             match.append(n.quarterLength)
         shouldFind = [
-            1 / 3, 1 / 3, 1 / 3,
-            1 / 5, 1 / 5, 1 / 5, 1 / 5, 1 / 5,
-            1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6,
-            1 / 7, 1 / 7, 1 / 7, 1 / 7, 1 / 7, 1 / 7, 1 / 7,
-            2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3,
-            1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12,
-            1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12, 1 / 12,
+            1/3, 1/3, 1/3,
+            1/5, 1/5, 1/5, 1/5, 1/5,
+            1/6, 1/6, 1/6, 1/6, 1/6, 1/6,
+            1/7, 1/7, 1/7, 1/7, 1/7, 1/7, 1/7,
+            2/3, 2/3, 2/3, 2/3, 2/3, 2/3,
+            1/12, 1/12, 1/12, 1/12, 1/12, 1/12,
+            1/12, 1/12, 1/12, 1/12, 1/12, 1/12,
             2
         ]
         self.assertEqual(match, [common.opFrac(x) for x in shouldFind])
@@ -902,6 +940,22 @@ class Test(unittest.TestCase):
         self.assertEqual(m1.notesAndRests[0].beat, 4.5)
         self.assertEqual(n1.getOffsetBySite(m1) + m1.paddingLeft, 3.75)
         self.assertEqual(m1.notesAndRests[1].beat, 4.75)
+
+    def testMeasureNumbersWithAndWithoutPickup(self):
+        '''
+        A full first measure is 1, with or without a meter; a pickup is 0.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        def numbers(text):
+            s = converter.parse(text, format='abc')
+            return [m.number for m in s.parts[0].getElementsByClass(stream.Measure)]
+
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc|d e f g|\n'), [0, 1])
 
     def testOpusImport(self):
         from music21 import corpus
@@ -1230,6 +1284,51 @@ w:first second third
         notes = converter.parse('L:1/8\na-a-a', format='abc')
         ties = [n.tie.type for n in notes.flatten().notesAndRests]
         self.assertListEqual(ties, ['start', 'continue', 'stop'])
+
+    def testChordTiesTranslate(self):
+        from music21 import converter
+        s = converter.parse('L:1/4\n[CE]-[CE] [CEG]-[CEA]-[CEA]', format='abc')
+        chords = list(s[chord.Chord])
+
+        def ties(c: chord.Chord) -> list[str|None]:
+            return [n.tie.type if n.tie else None for n in c.notes]
+
+        self.assertEqual(ties(chords[0]), ['start', 'start'])
+        self.assertEqual(ties(chords[1]), ['stop', 'stop'])
+        # only the pitches the next chord shares are tied
+        self.assertEqual(ties(chords[2]), ['start', 'start', None])
+        self.assertEqual(ties(chords[3]), ['continue', 'continue', 'start'])
+        self.assertEqual(ties(chords[4]), ['stop', 'stop', 'stop'])
+
+    def testChordTiesMatchSpelling(self):
+        from music21 import converter
+        s = converter.parse('L:1/4\n[^CE]-[_DE] [^CE]-|[CE]', format='abc')
+        chords = list(s[chord.Chord])
+
+        def ties(c: chord.Chord) -> list[str|None]:
+            return [n.tie.type if n.tie else None for n in c.notes]
+
+        # enharmonic C# and D- are not tied
+        self.assertEqual(ties(chords[0]), [None, 'start'])
+        self.assertEqual(ties(chords[1]), [None, 'stop'])
+        # same letter and octave across a barline: both tied
+        self.assertEqual(ties(chords[2]), ['start', 'start'])
+        self.assertEqual(ties(chords[3]), ['stop', 'stop'])
+
+    def testReBarKeepsOverflowWithNoBestTimeSignature(self):
+        from music21 import converter
+        s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd e5/4 |', format='abc')
+        measures = s.parts.first().getElementsByClass(stream.Measure)
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4])
+        self.assertEqual([n.name for n in measures[1].notes], ['E'])
+        self.assertEqual(measures[1].highestTime, 0.625)
+        self.assertEqual([n.name for n in measures[3].notes], ['E'])
+
+        s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd | abcdef |', format='abc')
+        measures = s.parts.first().getElementsByClass(stream.Measure)
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4, 5])
+        self.assertEqual([n.name for n in measures[4].notes], ['E', 'F'])
+        self.assertEqual(measures[4].timeSignature.ratioString, '1/4')
 
     def xtestMergeScores(self):
         from music21 import corpus

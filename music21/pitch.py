@@ -89,7 +89,7 @@ STEP_TO_DNN_OFFSET: dict[StepName, int] = {
 }
 
 
-TWELFTH_ROOT_OF_TWO = 2.0 ** (1 / 12)
+TWELFTH_ROOT_OF_TWO = 2.0 ** (1/12)
 
 # how many significant digits to keep in pitch space resolution
 # where 1 is a half step. this means that 4 significant digits of cents will be kept
@@ -588,7 +588,7 @@ def _convertHarmonicToCents(value: int|float) -> int:
     So the fifth subharmonic of the 7th harmonic,
     which is C2->C3->G3->C4->E4->G4->B\`4 --> B\`3->E\`3->B\`2->G-\`2
 
-    >>> pitch._convertHarmonicToCents(7 / 5)
+    >>> pitch._convertHarmonicToCents(7/5)
     583
     >>> pitch._convertHarmonicToCents(7.0) - pitch._convertHarmonicToCents(5.0)
     583
@@ -805,7 +805,7 @@ class Microtone(prebase.ProtoM21Object, SlottedObjectMixin):
     20
 
     >>> m.alter
-    0.2...
+    0.2
 
     >>> print(m)
     (+20c)
@@ -4613,7 +4613,7 @@ class Pitch(prebase.ProtoM21Object):
 
     @diatonicNoteNum.setter
     def diatonicNoteNum(self, newNum: int) -> None:
-        octave = int((newNum - 1) / 7)
+        octave = (newNum - 1) // 7
         noteNameNum = newNum - 1 - (7 * octave)
         pitchList: tuple[StepName, ...] = ('C', 'D', 'E', 'F', 'G', 'A', 'B')
         noteName: StepName = pitchList[noteNameNum]
@@ -5547,7 +5547,7 @@ class Pitch(prebase.ProtoM21Object):
 
 
 # ------------------------------------------------------------------------------
-# nearly all tests moved to test_pitch.py
+# nearly all tests moved to test/pitch.py
 
 class Test(unittest.TestCase):
     def testCopyAndDeepcopy(self) -> None:
@@ -5568,6 +5568,20 @@ class Test(unittest.TestCase):
         # plus a double sharp
         self.assertEqual(spellings['triple-flat'], '♭\U0001d12b')
         self.assertEqual(spellings['triple-sharp'], '♯\U0001d12a')
+
+    def testSetDiatonicNoteNumLow(self) -> None:
+        p = Pitch('C4')
+        for dnn, step, octave in (
+            (1, 'C', 0),
+            (0, 'B', -1),
+            (-1, 'A', -1),
+            (-6, 'C', -1),
+            (-7, 'B', -2),
+            (-19, 'D', -3),
+        ):
+            p.diatonicNoteNum = dnn
+            self.assertEqual(p.step, step)
+            self.assertEqual(p.octave, octave)
 
 
 # define presented order in documentation

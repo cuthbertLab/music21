@@ -4,7 +4,7 @@
 #
 # Authors:      Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2007-2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2007-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -20,7 +20,6 @@ import os
 import pathlib
 import re
 import subprocess
-import sys
 import typing as t
 import unittest
 
@@ -637,12 +636,12 @@ class LilypondConverter:
                 cis'' 8 [
                 \set stemLeftBeamCount = #1
                 \once \override Stem.direction = #DOWN
-                b... 8 ]
+                b' 8 ]
                 \bar "|"  %{ end measure 0 %}
                 \once \override Stem.direction = #UP
                 a' 4
                 \once \override Stem.direction = #DOWN
-                b... 4
+                b' 4
                 \once \override Stem.direction = #DOWN
                 cis'' 4  \fermata
                 \once \override Stem.direction = #DOWN
@@ -796,7 +795,7 @@ class LilypondConverter:
         elif el.text is None:
             text = ''
         else:
-            text = '"' + el.text + '"'
+            text = lyo.LyObject().quoteString(el.text).rstrip()
             # TODO: composite
             if el.syllabic == 'end':
                 text = text + '__'
@@ -1288,8 +1287,9 @@ class LilypondConverter:
         if noteOrRest.hasStyleInformation:
             if noteOrRest.style.color and noteOrRest.style.hideObjectOnPrint is False:
                 # LilyPond 2.22 (January 2021) supports hex values
-                noteheadColor = rf'\override NoteHead.color = "{noteOrRest.style.color}"' + '\n'
-                stemColor = rf'\override Stem.color = "{noteOrRest.style.color}"' + '\n'
+                color = lyo.LyObject().quoteString(noteOrRest.style.color).rstrip()
+                noteheadColor = rf'\override NoteHead.color = {color}' + '\n'
+                stemColor = rf'\override Stem.color = {color}' + '\n'
                 simpleElementParts.append(noteheadColor)
                 simpleElementParts.append(stemColor)
 
@@ -1612,7 +1612,10 @@ class LilypondConverter:
         '''
         dictTranslate = OrderedDict([
             ('Treble8vbClef', 'treble_8'),
+            ('Treble8vaClef', 'treble^8'),
             ('TrebleClef', 'treble'),
+            ('Bass8vbClef', 'bass_8'),
+            ('Bass8vaClef', 'bass^8'),
             ('BassClef', 'bass'),
             ('AltoClef', 'alto'),
             ('TenorClef', 'tenor'),
@@ -1954,10 +1957,10 @@ class LilypondConverter:
                }
         <BLANKLINE>
           {\startStaff \clef "treble"
-            b... 4
-            b... 4
-            b... 4
-            b... 4
+            b' 4
+            b' 4
+            b' 4
+            b' 4
             | %{ end measure 1 %}
              \stopStaff}
         <BLANKLINE>
@@ -2125,10 +2128,10 @@ class LilypondConverter:
         >>> replacedElements = v.replacedElements()
         >>> lpPrefixCompositeMusicVariant = lpc.lyPrefixCompositeMusicFromVariant(v,
         ...                                                            replacedElements)
-        >>> print(lpPrefixCompositeMusicVariant)  # ellipses are for non-byte fix-ups
+        >>> print(lpPrefixCompositeMusicVariant)
         \new Staff  = londonpx { {\startStaff \clef "treble"
             a' 4.
-            b...
+            b' 8
             c' 4
             d' 4
             | %{ end measure 1 %}
@@ -2483,14 +2486,14 @@ class LilypondConverter:
             if skipWriting is False:
                 fileName = self.writeLyFile(ext='ly', fp=fileName)
 
-        lilyCommand = '"' + LILYEXEC + '" '
+        lilyCommand = [LILYEXEC]
         if format is not None:
-            lilyCommand += '-f ' + format + ' '
+            lilyCommand += ['-f', format]
         if backend is not None:
-            lilyCommand += self.backendString + backend + ' '
+            lilyCommand.append(self.backendString + backend)
 
-        lilyCommand += '-o ' + str(fileName) + ' ' + str(fileName)
-        os.system(lilyCommand)
+        lilyCommand += ['-o', str(fileName), str(fileName)]
+        subprocess.run(lilyCommand, check=False)
 
         try:
             os.remove(str(fileName) + '.eps')
@@ -2529,13 +2532,11 @@ class LilypondConverter:
         if not lF.exists():  # pragma: no cover
             raise RuntimeError('Something went wrong with PDF Creation')
 
-        if os.name == 'nt':
-            command = f'start /wait {str(lF)} && del /f {str(lF)}'
-        elif sys.platform == 'darwin':
-            command = f'open {str(lF)}'
-        else:
-            command = ''
-        os.system(command)
+        platform: str = common.getPlatform()
+        if platform == 'win':
+            os.startfile(lF)  # type: ignore[attr-defined]  # pylint: disable=no-member
+        elif platform == 'darwin':
+            subprocess.run(['open', str(lF)], check=False)
 
     def createPNG(self, fileName: str|pathlib.Path|None = None) -> pathlib.Path:
         r'''
@@ -2653,6 +2654,18 @@ class Test(unittest.TestCase):
             "c' 4  "
         )
 
+    def testColorStaysInsideString(self):
+        n = note.Note()
+        n.style.color = 'red\\" #(system "touch x") "'
+        sm = LilypondConverter().lySimpleMusicFromNoteOrRest(n)
+        escaped = r'"red\\\" #(system \"touch x\") \""'
+        self.assertEqual(
+            sm.stringOutput(),
+            r'\override NoteHead.color = ' + escaped + '\n'
+            + r'\override Stem.color = ' + escaped + '\n'
+            + "c' 4  "
+        )
+
     def testMetronomeMark(self):
         mm = tempo.MetronomeMark(number=87, referent=note.Note(type='quarter'))
         lpEmbeddedScm = LilypondConverter().lyEmbeddedScmFromMetronomeMark(mm)
@@ -2671,6 +2684,71 @@ class Test(unittest.TestCase):
         lpc = LilypondConverter()
         lpc.loadObjectFromScore(s, makeNotation=False)
         self.assertIn(r'\tempo 4  = 87', str(lpc.topLevelObject))
+
+    def testTextStaysInsideStrings(self):
+        schemeCall = '\\" #(system "touch x") %'
+        escaped = r'"\\\" #(system \"touch x\") %"'
+
+        md = metadata.Metadata()
+        md.title = schemeCall
+        lpHeader = LilypondConverter().setHeaderFromMetadata(md)
+        self.assertIn('title = ' + escaped, str(lpHeader))
+
+        lpLyric = LilypondConverter().lyLyricElementFromM21Lyric(note.Lyric(schemeCall))
+        self.assertEqual(str(lpLyric).strip(), escaped)
+
+    def testOctaveClefs(self):
+        lpc = LilypondConverter()
+        for clefClass, lilyName in (
+            (clef.Treble8vbClef, '"treble_8"'),
+            (clef.Treble8vaClef, '"treble^8"'),
+            (clef.Bass8vbClef, '"bass_8"'),
+            (clef.Bass8vaClef, '"bass^8"'),
+        ):
+            self.assertIn(lilyName, str(lpc.lyEmbeddedScmFromClef(clefClass())))
+
+    def testRunThroughLilyNoShell(self):
+        import tempfile
+        from unittest import mock
+
+        lpc = LilypondConverter()
+        lpc.loadObjectFromScore(stream.Stream([note.Note()]), makeNotation=False)
+        with tempfile.TemporaryDirectory() as tempDir:
+            fp = pathlib.Path(tempDir, 'x;touch y;#.ly')
+            with (mock.patch.object(lpc, 'findLilyExec', return_value='lilypond'),
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                with self.assertRaises(LilyTranslateException):  # no output was made
+                    lpc.runThroughLily(format='pdf', backend='ps', fileName=fp)
+            mockSystem.assert_not_called()
+            self.assertIn(str(fp), mockSubprocessRun.call_args.args[0])
+
+    def testShowPDFWithoutShell(self):
+        import tempfile
+        from unittest import mock
+
+        lpc = LilypondConverter()
+        with tempfile.TemporaryDirectory() as tempDir:
+            fp = pathlib.Path(tempDir, 'a&b.pdf')
+            fp.write_bytes(b'')
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch.object(common, 'getPlatform', return_value='win'),
+                  mock.patch('os.startfile', create=True) as mockStartfile,
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                lpc.showPDF()
+            mockStartfile.assert_called_once_with(fp)
+            mockSystem.assert_not_called()
+            mockSubprocessRun.assert_not_called()
+
+            with (mock.patch.object(lpc, 'createPDF', return_value=fp),
+                  mock.patch.object(common, 'getPlatform', return_value='darwin'),
+                  mock.patch('os.system') as mockSystem,
+                  mock.patch('subprocess.run') as mockSubprocessRun):
+                lpc.showPDF()
+            mockSystem.assert_not_called()
+            self.assertEqual(mockSubprocessRun.call_args.args[0], ['open', str(fp)])
+            self.assertFalse(mockSubprocessRun.call_args.kwargs.get('shell', False))
 
 class TestExternal(unittest.TestCase):
     show = True

@@ -12,6 +12,7 @@ from xml.etree.ElementTree import (
 
 from music21 import articulations
 from music21 import chord
+from music21 import clef
 from music21 import common
 from music21 import converter
 from music21 import corpus
@@ -24,6 +25,7 @@ from music21 import instrument
 from music21 import layout
 from music21 import meter
 from music21 import note
+from music21 import pitch
 from music21 import repeat
 from music21 import spanner
 from music21 import stream
@@ -33,7 +35,7 @@ from music21 import tempo
 from music21.musicxml import helpers
 from music21.musicxml import testPrimitive
 from music21.musicxml.m21ToXml import (
-    GeneralObjectExporter, ScoreExporter,
+    GeneralObjectExporter, MeasureExporter, ScoreExporter,
     MusicXMLWarning, MusicXMLExportException
 )
 from music21.musicxml.xmlToM21 import MeasureParser
@@ -72,7 +74,7 @@ class Test(unittest.TestCase):
         s = stream.Score()
         p = stream.Part()
         p.partName = 'Offstage Trumpet'
-        p.insert(note.Note(quarterLength=(4 / 2048)))
+        p.insert(note.Note(quarterLength=(4/2048)))
         s.insert(p)
 
         msg = 'In part (Offstage Trumpet), measure (1): '
@@ -228,6 +230,21 @@ class Test(unittest.TestCase):
         v2.id = 'hello'
         xmlOut = self.getXml(m)
         self.assertIn('<voice>hello</voice>', xmlOut)
+
+    def testOctaveOutOfRange(self):
+        MEX = MeasureExporter()
+        with self.assertWarnsRegex(MusicXMLWarning, 'C-1'):
+            mxPitch = MEX.pitchToXml(pitch.Pitch('C', octave=-1))
+        self.assertEqual(mxPitch.findtext('octave'), '0')
+        with self.assertWarnsRegex(MusicXMLWarning, 'G#12'):
+            mxPitch = MEX.pitchToXml(pitch.Pitch('G#', octave=12))
+        self.assertEqual(mxPitch.findtext('octave'), '9')
+
+        up = note.Unpitched()
+        up.displayOctave = -2
+        with self.assertWarns(MusicXMLWarning):
+            mxNote = MEX.unpitchedToXml(up)
+        self.assertEqual(mxNote.findtext('unpitched/display-octave'), '0')
 
     def testUnpitchedGraceInVoice(self):
         '''
@@ -1014,6 +1031,166 @@ class Test(unittest.TestCase):
                     arpNum = arp.get('number')
                     self.assertEqual(arpNum, '1')
 
+    def testChordWrittenLowestToHighest(self):
+        c1 = chord.Chord(['G4', 'E4', 'C4'])
+        c1.expressions.append(expressions.ArpeggioMark('non-arpeggio'))
+        c2 = chord.Chord(['A4', 'F4', 'D4'])
+        m = stream.Measure([c1, c2])
+        m.insert(0, spanner.Slur([c1, c2]))
+        x = self.getET(stream.Score([stream.Part([m])]))
+
+        mxNotes = x.findall('part/measure/note')
+        self.assertEqual([mxNote.find('pitch/step').text for mxNote in mxNotes],
+                         ['C', 'E', 'G', 'D', 'F', 'A'])
+        self.assertEqual(mxNotes[0].find('notations/non-arpeggiate').get('type'), 'bottom')
+        self.assertEqual(mxNotes[2].find('notations/non-arpeggiate').get('type'), 'top')
+        self.assertEqual(mxNotes[0].find('notations/slur').get('type'), 'start')
+        self.assertEqual(mxNotes[3].find('notations/slur').get('type'), 'stop')
+
+    def testChordFingeringsFollowTheirNotes(self):
+        '''
+        A chord whose notes a file gives out of order keeps each fingering
+        on its note when written again.
+
+        AI-assisted (Claude).
+        '''
+        def mxNote(step, finger, inChord):
+            chordTag = '<chord/>' if inChord else ''
+            return (f'<note>{chordTag}<pitch><step>{step}</step><octave>4</octave></pitch>'
+                    '<duration>1</duration><type>quarter</type><notations><technical>'
+                    f'<fingering>{finger}</fingering></technical></notations></note>')
+
+        xml = ('<score-partwise version="4.0"><part-list><score-part id="P1">'
+               '<part-name>P</part-name></score-part></part-list><part id="P1">'
+               '<measure number="1"><attributes><divisions>1</divisions></attributes>'
+               + mxNote('E', 3, False) + mxNote('C', 1, True) + mxNote('G', 5, True)
+               + '</measure></part></score-partwise>')
+        s = converter.parse(xml, format='musicxml')
+        x = self.getET(s)
+        mxNotes = x.findall('part/measure/note')
+        self.assertEqual([(n.find('pitch/step').text,
+                           n.find('notations/technical/fingering').text)
+                          for n in mxNotes],
+                         [('C', '1'), ('E', '3'), ('G', '5')])
+
+        c = chord.Chord(['G4', 'E4', 'C4'])
+        c.articulations = [articulations.Fingering(1),
+                           articulations.Accent(),
+                           articulations.Fingering(3)]
+        x = self.getET(stream.Score([stream.Part([stream.Measure([c])])]))
+        mxNotes = x.findall('part/measure/note')
+        self.assertEqual([(n.find('pitch/step').text,
+                           n.findtext('notations/technical/fingering'))
+                          for n in mxNotes],
+                         [('C', '1'), ('E', '3'), ('G', None)])
+        self.assertIsNotNone(mxNotes[0].find('notations/articulations/accent'))
+
+    def testArpeggioMarkSpannersOnNotes(self):
+        # one note alone: no number
+        n1 = note.Note('C4')
+        am1 = expressions.ArpeggioMarkSpanner([n1])
+        # a note and a chord together: shared number
+        n2 = note.Note('D4')
+        c3 = chord.Chord(['E4', 'G4'])
+        am2 = expressions.ArpeggioMarkSpanner([n2, c3])
+        m = stream.Measure([n1, n2, c3])
+        s = stream.Score([am1, am2, stream.Part([m])])
+
+        x = self.getET(s)
+        mxNotes = x.find('part').find('measure').findall('note')
+        arpNumbers = [mxNote.find('notations').find('arpeggiate').get('number')
+                      for mxNote in mxNotes]
+        self.assertEqual(arpNumbers, [None, '1', '1', '1'])
+
+    def testArpeggioOnSingleNoteRoundTrip(self):
+        xmlIn = '''<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name/></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+      <type>whole</type><notations><arpeggiate number="1"/></notations></note>
+  </measure></part>
+</score-partwise>'''
+        s = converter.parse(xmlIn, format='musicxml')
+        x = self.getET(s)
+        mxArpeggios = x.findall('.//arpeggiate')
+        self.assertEqual(len(mxArpeggios), 1)
+        self.assertIsNone(mxArpeggios[0].get('number'))
+
+    def test_eleven_tuplet_round_trip(self):
+        # Durations whose denominators do not divide the default divisions
+        # must be written exactly, not rounded (and must be re-writable).
+        def roundTrip(s, makeNotation=True):
+            if makeNotation:
+                xmlOut = self.getXml(s)
+            else:
+                gex = GeneralObjectExporter()
+                gex.makeNotation = False
+                xmlOut = gex.parse(s).decode('utf-8')
+            reread = converter.parseData(xmlOut, format='musicxml')
+            qls = [fractions.Fraction(n.quarterLength)
+                   for n in reread.recurse().notes]
+            return xmlOut, qls, reread
+
+        with self.subTest(case='11-tuplet read from divisions=11 file'):
+            tm = ('<time-modification><actual-notes>11</actual-notes>'
+                  '<normal-notes>4</normal-notes></time-modification>')
+            notesXml = ''.join(
+                f'<note><pitch><step>C</step><octave>5</octave></pitch>'
+                f'<duration>1</duration><type>16th</type>{tm}</note>'
+                for _ in range(11))
+            xmlIn = ('<?xml version="1.0" encoding="UTF-8"?>'
+                     '<score-partwise version="4.0"><part-list>'
+                     '<score-part id="P1"><part-name>P</part-name></score-part></part-list>'
+                     '<part id="P1"><measure number="1"><attributes>'
+                     '<divisions>11</divisions><time><beats>1</beats><beat-type>4</beat-type>'
+                     '</time><clef><sign>G</sign><line>2</line></clef></attributes>'
+                     + notesXml + '</measure></part></score-partwise>')
+            s = converter.parseData(xmlIn, format='musicxml')
+            self.assertEqual(
+                {fractions.Fraction(n.quarterLength) for n in s.recurse().notes},
+                {fractions.Fraction(1, 11)})
+            xmlOut, qls, reread = roundTrip(s)
+            self.assertIn('<divisions>110880</divisions>', xmlOut)
+            self.assertEqual(set(qls), {fractions.Fraction(1, 11)})
+            self.assertEqual(sum(qls), fractions.Fraction(1, 1))
+            # re-writing the re-read score is stable and still exact
+            _, qls2, _ = roundTrip(reread)
+            self.assertEqual(set(qls2), {fractions.Fraction(1, 11)})
+
+        with self.subTest(case='eleven notes of 3/11 quarter'):
+            m = stream.Measure(number=1)
+            for _ in range(11):
+                n = note.Note('C5')
+                n.duration = duration.Duration(fractions.Fraction(3, 11))
+                m.append(n)
+            xmlOut, qls, reread = roundTrip(stream.Score([stream.Part([m])]))
+            self.assertEqual(set(qls), {fractions.Fraction(3, 11)})
+            self.assertEqual(sum(qls), fractions.Fraction(3, 1))
+            # must not raise "inexpressible" on re-write; stable without
+            # re-barring (makeNotation may split 3/11 into tied 1/11 + 2/11)
+            _, qls2, _ = roundTrip(reread, makeNotation=False)
+            self.assertEqual(set(qls2), {fractions.Fraction(3, 11)})
+
+        with self.subTest(case='plain quarters keep default divisions'):
+            m = stream.Measure(number=1)
+            m.append(meter.TimeSignature('4/4'))
+            m.repeatAppend(note.Note('C5', quarterLength=1), 4)
+            xmlOut = self.getXml(stream.Score([stream.Part([m])]))
+            self.assertEqual(xmlOut.count('<divisions>10080</divisions>'), 1)
+
+        with self.subTest(case='all parts share one divisions value'):
+            m1 = stream.Measure(number=1)
+            m1.append(meter.TimeSignature('1/4'))
+            for _ in range(11):
+                m1.append(note.Note('C5', quarterLength=fractions.Fraction(1, 11)))
+            m2 = stream.Measure(number=1)
+            m2.append(meter.TimeSignature('4/4'))
+            m2.repeatAppend(note.Note('D5', quarterLength=1), 4)
+            xmlOut = self.getXml(stream.Score([stream.Part([m1]), stream.Part([m2])]))
+            self.assertEqual(xmlOut.count('<divisions>110880</divisions>'), 2)
+            self.assertNotIn('<divisions>10080</divisions>', xmlOut)
 
     def testExportChordSymbolsWithRealizedDurations(self):
 
@@ -1130,6 +1307,37 @@ class Test(unittest.TestCase):
         xmlOut = GeneralObjectExporter().parse(one_note_tune).decode('utf-8')
         self.assertIn('<stem color="#FF0000">up</stem>', xmlOut)
 
+    def testRestStepShiftInOctaveClef(self):
+        for clefClass, displayStep, displayOctave in (
+            (clef.Treble8vbClef, 'D', '4'),
+            (clef.Treble8vaClef, 'D', '6'),
+            (clef.Bass8vbClef, 'F', '2'),
+            (clef.Bass8vaClef, 'F', '4'),
+        ):
+            m = stream.Measure()
+            m.append(clefClass())
+            r = note.Rest()
+            r.stepShift = 2
+            m.append(r)
+            tree = self.getET(m)
+            self.assertEqual(tree.find('.//display-step').text, displayStep)
+            self.assertEqual(tree.find('.//display-octave').text, displayOctave)
+
+    def testNoteTooLongForMeasures(self):
+        xmlString = '''<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>x</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+    </attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>99999999</duration></note>
+  </measure></part>
+</score-partwise>'''
+        s = converter.parse(xmlString, format='musicxml')
+        gex = GeneralObjectExporter(s)
+        with self.assertRaisesRegex(stream.StreamException, 'more than 100000 measures'):
+            gex.parse()
+
 
 class TestExternal(unittest.TestCase):
     show = True
@@ -1165,7 +1373,7 @@ class TestExternal(unittest.TestCase):
         if self.show:
             print(fp)
 
-        with io.open(fp, encoding='utf-8') as f:
+        with open(fp, encoding='utf-8') as f:
             v2 = f.read()
         differ = list(difflib.ndiff(v.splitlines(), v2.splitlines()))
         for i, line in enumerate(differ):

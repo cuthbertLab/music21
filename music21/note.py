@@ -567,11 +567,11 @@ class GeneralNote(base.Music21Object):
     :class:`~music21.note.Rest`, :class:`~music21.chord.Chord`,
     and related objects.
 
-    Keywords can be passed to
-    a GeneralNote which are then passed to the
-    underlying :class:`~music21.duration.Duration`.
-    These keywords might be listed like
-    type='16th', dots=2 etc. to create a
+    The `duration` keyword sets the :class:`~music21.duration.Duration`.
+    Without it, the `quarterLength` and `type` keywords, along with other
+    Duration keywords such as `dots`, create the Duration; with neither
+    `quarterLength` nor `type`, the GeneralNote lasts one quarter note.
+    For instance, type='16th', dots=2 creates a
     double-dotted sixteenth note.
 
     In almost every circumstance, you should
@@ -582,6 +582,10 @@ class GeneralNote(base.Music21Object):
     >>> gn = note.GeneralNote(type='16th', dots=2)
     >>> gn.quarterLength
     0.4375
+    >>> note.GeneralNote(quarterLength=3.0).duration.type
+    'half'
+    >>> note.GeneralNote().quarterLength
+    1.0
 
     **Equality**
 
@@ -612,28 +616,21 @@ class GeneralNote(base.Music21Object):
                  *,
                  duration: Duration|None = None,
                  lyric: None|str|Lyric = None,
+                 quarterLength: OffsetQLIn|None = None,
+                 type: str|None = None,  # pylint: disable=redefined-builtin
                  **keywords
                  ):
         if duration is None:
             # ensure music21base does not automatically create a zero duration before we can.
-            if not keywords or ('type' not in keywords and 'quarterLength' not in keywords):
+            if type is None and quarterLength is None:
                 tempDuration = Duration(1.0)
             else:
-                tempDuration = Duration(**keywords)
-                if 'quarterLength' in keywords:
-                    del keywords['quarterLength']
-                if 'type' in keywords:
-                    del keywords['type']
-                # only apply default if components are empty
-                # looking at currentComponents so as not to trigger
-                # _updateComponents
-                if (tempDuration.quarterLength == 0
-                        and not tempDuration.currentComponents()):
-                    tempDuration.quarterLength = 1.0
+                tempDuration = Duration(type=type, quarterLength=quarterLength, **keywords)
+            quarterLength = None
         else:
             tempDuration = duration
         # this sets the stored duration defined in Music21Object
-        super().__init__(duration=tempDuration, **keywords)
+        super().__init__(duration=tempDuration, quarterLength=quarterLength, **keywords)
 
         self.lyrics: list[Lyric] = []  # a list of lyric objects
         self.expressions: list[expressions.Expression] = []
@@ -1327,7 +1324,7 @@ class NotRest(GeneralNote):
         >>> snare = note.Unpitched()
         >>> snare.storedInstrument = instrument.SnareDrum()
         >>> snare.storedInstrument
-        <music21.instrument.SnareDrum 'Snare Drum'>
+        <music21.instrument.SnareDrum 'Snare Drum' acoustic>
         >>> snare
         <music21.note.Unpitched 'Snare Drum'>
         '''
@@ -1568,7 +1565,7 @@ class Note(NotRest):
         else:  # supply a default pitch
             if nameWithOctave is not None:
                 name = nameWithOctave
-            elif not name:
+            elif not name and 'step' not in keywords:
                 name = 'C4'
             self.pitch = Pitch(name, **keywords)
 
@@ -1850,7 +1847,7 @@ class Unpitched(NotRest):
     >>> unp.displayStep = 'G'
     >>> unp.pitch
     Traceback (most recent call last):
-    AttributeError: 'Unpitched' object has no attribute 'pitch'. Did you mean: 'pitches'?
+    AttributeError: 'Unpitched' object has no attribute 'pitch'. Did you mean...'...pitches'...
 
     Unpitched elements generally have an instrument object associated with them:
 
@@ -1873,6 +1870,7 @@ class Unpitched(NotRest):
     >>> unp == unp2
     False
     '''
+    # When 3.15 is the minimum change ... to "Did you mean '.pitches' instead of '.pitch'?"
     equalityAttributes = ('displayStep', 'displayOctave', 'storedInstrument')
 
     def __init__(
@@ -2090,7 +2088,7 @@ class TestExternal(unittest.TestCase):
         for pitchName, qLen in [('d-3', 2.5), ('c#6', 3.25), ('a--5', 0.5),
                                 ('f', 1.75), ('g3', 1.5), ('d##4', 1.25),
                                 ('d-3', 2.5), ('c#6', 3.25), ('a--5', 0.5),
-                                ('f#2', 1.75), ('g-3', (4 / 3)), ('d#6', (2 / 3))
+                                ('f#2', 1.75), ('g-3', (4/3)), ('d#6', (2/3))
                                 ]:
             b = Note()
             b.quarterLength = qLen

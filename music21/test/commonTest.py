@@ -68,12 +68,12 @@ def testImports():
     try:
         import scipy  # type: ignore  # noqa: F401
     except ImportError as e:
-        raise ImportError('pip install scipy : needed for running test suites') from e
+        raise ImportError('scipy is needed for test suites; run uv sync') from e
 
     try:
         from Levenshtein import StringMatcher  # type: ignore  # noqa: F401
     except ImportError as e:
-        raise ImportError('pip install python-Levenshtein : needed for running test suites') from e
+        raise ImportError('python-Levenshtein is needed for test suites; run uv sync') from e
 
     from music21.lily.translate import LilypondConverter, LilyTranslateException
     try:
@@ -95,7 +95,7 @@ def defaultDoctestSuite(name=None):
         s1 = doctest.DocTestSuite(**keywords)
     return s1
 
-# from testRunner
+# from test/runner
 # more silent type
 
 
@@ -188,18 +188,17 @@ class ModuleGather:
         self.modulePaths = []
 
         self.moduleSkip = [
-            'testSingleCoreAll.py',
-            'testExternal.py',
-            'testDefault.py',
+            'singleCoreAll.py',
+            'test/external.py',
+            'test/default.py',
             'testInstallation.py',
-            'testLint.py',
-            'testPerformance.py',
+            'test/lint.py',
+            'test/performance.py',
             'timeGraphs.py',
             'timeGraphImportStar.py',
             'multiprocessTest.py',
             'setup.py',  # somehow got committed once and now screwing things up
 
-            # 'corpus/virtual.py',  # offline for v.4+
             'figuredBass/examples.py',  # 40 seconds and runs fine
 
         ]
@@ -207,7 +206,7 @@ class ModuleGather:
         self.moduleSkipExtended = self.moduleSkip + [
             'configure.py',  # runs oddly
 
-            'testSerialization.py',
+            'test/serialization.py',
             'mptCurses.py',
             'memoryUsage.py',
 

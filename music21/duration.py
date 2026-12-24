@@ -5,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2008-2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2008-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -1814,16 +1814,26 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> dDur == eDur
         True
 
-        >>> tupDur1 = duration.Duration(2 / 3)
-        >>> tupDur2 = duration.Duration(2 / 3)
+        >>> tupDur1 = duration.Duration(2/3)
+        >>> tupDur2 = duration.Duration(2/3)
         >>> tupDur1 == tupDur2
         True
+
+        A grace duration never equals an ordinary Duration:
 
         >>> graceDur1 = tupDur1.getGraceDuration()
         >>> graceDur1 == tupDur1
         False
+
+        But two grace durations of the same value are equal:
+
         >>> graceDur2 = tupDur2.getGraceDuration()
         >>> graceDur1 == graceDur2
+        True
+
+        A :class:`FrozenDuration` equals a Duration of the same value:
+
+        >>> duration.FrozenDuration('half') == duration.Duration('half')
         True
 
         Link status must be the same:
@@ -1857,10 +1867,17 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         >>> plainDur == altDur
         False
 
-        * Changed in v11: if both durations have `expressionIsInferred` True,
-          only `quarterLength` must match.
+        * Changed in v11:
+
+          - if both durations have `expressionIsInferred` True,
+            only `quarterLength` must match.
+          - equality does not depend on classes being identical, so
+            FrozenDuration('half') equals Duration('half') etc.
         '''
-        if type(other) is not type(self):
+        if not isinstance(other, Duration):
+            return False
+        # grace durations only equal other grace durations
+        if self.isGrace != other.isGrace:
             return False
 
         if self.linked != other.linked:
@@ -1933,6 +1950,8 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
             self.components = tuple(qlc.components)
             if qlc.tuplet is not None:
                 self.tuplets = (copy.deepcopy(qlc.tuplet),)
+            else:
+                self._tuplets = ()
         self._componentsNeedUpdating = False
 
     # PUBLIC METHODS #
@@ -2033,7 +2052,7 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
         newTuplet.frozen = True
         self.tuplets = self._tuplets + (newTuplet,)
 
-    def augmentOrDiminish(self, amountToScale: OffsetQLIn, retainComponents=False) -> t.Self:
+    def augmentOrDiminish(self, amountToScale: OffsetQLIn, retainComponents=False) -> Duration:
         '''
         Given a number greater than zero, creates a new Duration object
         after
@@ -3101,6 +3120,8 @@ class Duration(prebase.ProtoM21Object, SlottedObjectMixin):
     @tuplets.setter
     def tuplets(self, tupletTuple: Iterable[Tuplet]):
         # environLocal.printDebug(['assigning tuplets in Duration', tupletTuple])
+        if self._componentsNeedUpdating:
+            self._updateComponents()
         self._tuplets = tuple(tupletTuple)
         self._quarterLengthNeedsUpdating = True
         self.informClient()
@@ -3223,6 +3244,88 @@ class FrozenDuration(common.objects.FrozenObject, Duration):
         Immutable objects return themselves
         '''
         return self
+
+    def __copy__(self):
+        '''
+        Immutable objects return themselves
+        '''
+        return self
+
+    def unfreeze(self) -> Duration:
+        '''
+        Return a :class:`Duration` with the same value that can be changed.
+
+        >>> fd = duration.FrozenDuration(type='half', dots=1)
+        >>> d = fd.unfreeze()
+        >>> d
+        <music21.duration.Duration 3.0>
+        >>> type(d) is duration.Duration
+        True
+
+        Changing it leaves the original alone:
+
+        >>> d.dots = 0
+        >>> d.quarterLength
+        2.0
+        >>> fd.dots
+        1
+
+        Tuplets come along too, as copies:
+
+        >>> fd2 = duration.FrozenDuration(2/3)
+        >>> d2 = fd2.unfreeze()
+        >>> d2.tuplets
+        (<music21.duration.Tuplet 3/2/quarter>,)
+        >>> d2.tuplets is fd2.tuplets
+        False
+
+        * New in v11.
+
+        AI-assisted (Claude).
+        '''
+        # Skips __init__, since __setstate__ overwrites everything it sets.  Tuplets
+        # are the only part that can change, so they alone need copying.
+        new = Duration.__new__(Duration)
+        new.__setstate__(self.__getstate__())
+        if self._tuplets:
+            new._tuplets = copy.deepcopy(self._tuplets)
+        new.client = None
+        return new
+
+    def augmentOrDiminish(self, amountToScale: OffsetQLIn, retainComponents=False) -> Duration:
+        '''
+        Like :meth:`Duration.augmentOrDiminish`, but always returns an ordinary
+        Duration, which can be changed.
+
+        >>> fd = duration.FrozenDuration(quarterLength=1.0)
+        >>> d = fd.augmentOrDiminish(0.5)
+        >>> d
+        <music21.duration.Duration 0.5>
+        >>> type(d) is duration.Duration
+        True
+        '''
+        return self.unfreeze().augmentOrDiminish(
+            amountToScale, retainComponents=retainComponents)
+
+    def splitDotGroups(self, *, inPlace=False) -> Duration:
+        '''
+        Like :meth:`Duration.splitDotGroups`, but `inPlace` must be False since a
+        FrozenDuration cannot be changed.
+
+        >>> fd = duration.FrozenDuration(quarterLength=1.0)
+        >>> fd.splitDotGroups()
+        <music21.duration.Duration 1.0>
+
+        >>> fd.splitDotGroups(inPlace=True)
+        Traceback (most recent call last):
+        TypeError: This FrozenDuration instance is immutable.
+        '''
+        if inPlace:
+            raise TypeError(f'This {type(self).__name__} instance is immutable.')
+        # unfreeze() already made the copy, so split it in place -- no second copy.
+        thawed = self.unfreeze()
+        thawed.splitDotGroups(inPlace=True)
+        return thawed
 
 class GraceDuration(Duration):
     '''
@@ -3791,6 +3894,46 @@ class Test(unittest.TestCase):
         from music21.test.commonTest import testCopyAll
         testCopyAll(self, globals())
 
+    def testFrozenDurationEquality(self):
+        # A FrozenDuration equals the Duration it represents, in either order.
+        d = Duration(2.0)
+        fd = FrozenDuration(quarterLength=2.0)
+        self.assertEqual(d, fd)
+        self.assertEqual(fd, d)
+        self.assertFalse(d != fd)
+        self.assertFalse(fd != d)
+
+        # Equal however they were made, though their internal flags differ.
+        self.assertEqual(Duration(type='half'), fd)
+        self.assertEqual(fd, Duration(type='half'))
+
+        # Same value frozen-vs-frozen is equal; a different value is not.
+        self.assertEqual(FrozenDuration(quarterLength=2.0), fd)
+        self.assertNotEqual(fd, Duration(1.0))
+        self.assertNotEqual(Duration(1.0), fd)
+
+        # A grace duration never equals an ordinary one, in either order.
+        grace = d.getGraceDuration()
+        self.assertNotEqual(grace, d)
+        self.assertNotEqual(d, grace)
+
+    def testAugmentOrDiminishUnbuiltTuplet(self):
+        '''
+        A duration made from a quarter length has not yet worked out its
+        tuplet; scaling it must not bring the old tuplet back.
+        '''
+        d = Duration(fractions.Fraction(1, 24))
+        scaled = d.augmentOrDiminish(1.5)
+        self.assertEqual(scaled.tuplets, ())
+        self.assertEqual(scaled.quarterLength, 0.0625)
+        self.assertEqual(scaled.type, '64th')
+
+        d = Duration(fractions.Fraction(1, 24))
+        self.assertEqual(len(d.tuplets), 1)
+        scaled = d.augmentOrDiminish(1.5)
+        self.assertEqual(scaled.tuplets, ())
+        self.assertEqual(scaled.quarterLength, 0.0625)
+
     def testTuple(self):
         # create a tuplet with 5 dotted eighths in the place of 3 double-dotted
         # eighths
@@ -3826,12 +3969,12 @@ class Test(unittest.TestCase):
         self.assertEqual(tup2.tupletMultiplier(), fractions.Fraction(2, 3))
 
         dur3.tuplets = (tup1, tup2)
-        self.assertEqual(dur3.quarterLength, opFrac(7 / 10))
+        self.assertEqual(dur3.quarterLength, opFrac(7/10))
 
         myTuplet = Tuplet()
-        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2 / 3))
+        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2/3))
         myTuplet.tupletActual = [5, durationTupleFromTypeDots('eighth', 0)]
-        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2 / 5))
+        self.assertEqual(myTuplet.tupletMultiplier(), opFrac(2/5))
 
     def testTupletTypeComplete(self):
         '''
@@ -3960,7 +4103,7 @@ class Test(unittest.TestCase):
         # test halfs and doubles
 
         for ql, half, double in [(2, 1, 4), (0.5, 0.25, 1), (1.5, 0.75, 3),
-                                 (2 / 3, 1 / 3, 4 / 3)]:
+                                 (2/3, 1/3, 4/3)]:
 
             d = Duration()
             d.quarterLength = ql
@@ -3976,36 +4119,36 @@ class Test(unittest.TestCase):
         a.type = 'eighth'
         tup1 = Tuplet(3, 2, 'eighth')
         a.appendTuplet(tup1)
-        self.assertEqual(a.quarterLength, opFrac(1 / 3))
-        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2 / 3))
+        self.assertEqual(a.quarterLength, opFrac(1/3))
+        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2/3))
         self.assertEqual(repr(a.tuplets[0].durationNormal),
                          "DurationTuple(type='eighth', dots=0, quarterLength=0.5)")
 
         b = a.augmentOrDiminish(2)
-        self.assertEqual(b.quarterLength, opFrac(2 / 3))
-        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(b.quarterLength, opFrac(2/3))
+        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(b.tuplets[0].durationNormal),
                          "DurationTuple(type='quarter', dots=0, quarterLength=1.0)")
 
         c = b.augmentOrDiminish(0.25)
-        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(c.tuplets[0].durationNormal),
                          "DurationTuple(type='16th', dots=0, quarterLength=0.25)")
 
         # testing tuplets on Durations
         a = Duration()
-        a.quarterLength = 1 / 3
-        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        a.quarterLength = 1/3
+        self.assertEqual(a.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(a.tuplets[0].durationNormal),
                          "DurationTuple(type='eighth', dots=0, quarterLength=0.5)")
 
         b = a.augmentOrDiminish(2)
-        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(b.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(b.tuplets[0].durationNormal),
                          "DurationTuple(type='quarter', dots=0, quarterLength=1.0)")
 
         c = b.augmentOrDiminish(0.25)
-        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2 / 3), 5)
+        self.assertEqual(c.aggregateTupletMultiplier(), opFrac(2/3), 5)
         self.assertEqual(repr(c.tuplets[0].durationNormal),
                          "DurationTuple(type='16th', dots=0, quarterLength=0.25)")
 
@@ -4064,7 +4207,7 @@ class Test(unittest.TestCase):
 
     def testSimpleSetQuarterLength(self):
         d = Duration()
-        d.quarterLength = 1 / 3
+        d.quarterLength = 1/3
         self.assertEqual(repr(d.quarterLength), 'Fraction(1, 3)')
         self.assertEqual(d._components, ())
         self.assertTrue(d._componentsNeedUpdating)
@@ -4083,49 +4226,49 @@ class Test(unittest.TestCase):
         # Before the fix, the duration was "Quarter Tuplet of 5/3rds (3/5 QL)"
         self.assertEqual(
             'Eighth Triplet (1/3 QL)',
-            Duration(fractions.Fraction(1 / 3)).fullName
+            Duration(fractions.Fraction(1/3)).fullName
         )
         self.assertEqual(
             'Quarter Triplet (2/3 QL)',
-            Duration(fractions.Fraction(2 / 3)).fullName
+            Duration(fractions.Fraction(2/3)).fullName
         )
 
         self.assertEqual(
             '16th Quintuplet (1/5 QL)',
-            Duration(fractions.Fraction(1 / 5)).fullName
+            Duration(fractions.Fraction(1/5)).fullName
         )
         self.assertEqual(
             'Eighth Quintuplet (2/5 QL)',
-            Duration(fractions.Fraction(2 / 5)).fullName
+            Duration(fractions.Fraction(2/5)).fullName
         )
         self.assertEqual(
             'Dotted Eighth Quintuplet (3/5 QL)',
-            Duration(fractions.Fraction(3 / 5)).fullName
+            Duration(fractions.Fraction(3/5)).fullName
         )
         self.assertEqual(
             'Quarter Quintuplet (4/5 QL)',
-            Duration(fractions.Fraction(4 / 5)).fullName
+            Duration(fractions.Fraction(4/5)).fullName
         )
 
         self.assertEqual(
             '16th Septuplet (1/7 QL)',
-            Duration(fractions.Fraction(1 / 7)).fullName
+            Duration(fractions.Fraction(1/7)).fullName
         )
         self.assertEqual(
             'Eighth Septuplet (2/7 QL)',
-            Duration(fractions.Fraction(2 / 7)).fullName
+            Duration(fractions.Fraction(2/7)).fullName
         )
         self.assertEqual(
             'Dotted Eighth Septuplet (3/7 QL)',
-            Duration(fractions.Fraction(3 / 7)).fullName
+            Duration(fractions.Fraction(3/7)).fullName
         )
         self.assertEqual(
             'Quarter Septuplet (4/7 QL)',
-            Duration(fractions.Fraction(4 / 7)).fullName
+            Duration(fractions.Fraction(4/7)).fullName
         )
         self.assertEqual(
             'Dotted Quarter Septuplet (6/7 QL)',
-            Duration(fractions.Fraction(6 / 7)).fullName
+            Duration(fractions.Fraction(6/7)).fullName
         )
 
     def testDeriveComponentsForTuplet(self):
@@ -4150,11 +4293,11 @@ class Test(unittest.TestCase):
     def testTinyDuration(self):
         # e.g. delta from chordify: 1/9 - 1/8 = 1/72
         # exercises quarterLengthToNonPowerOf2Tuplet()
-        d = Duration(1 / 72)
+        d = Duration(1/72)
         self.assertEqual(d.type, 'inexpressible')
 
         # this failure happens earlier in quarterConversion()
-        d = Duration(1 / 2049)
+        d = Duration(1/2049)
         self.assertEqual(d.type, 'inexpressible')
 
     def testExpressionIsInferred(self):
@@ -4246,7 +4389,7 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             Duration(float('nan'))
 
-        d = Duration(1 / 3)
+        d = Duration(1/3)
         with self.assertRaises(TypeError):
             d.linked = 'do not link'
         with self.assertRaises(ValueError):
@@ -4274,7 +4417,7 @@ class Test(unittest.TestCase):
         # Up to 65536, off errors are considered intentional
         # and not floating point errors (users should
         # use midi quantization tools to get rounded matches)
-        d = Duration(16384 / 65535)
+        d = Duration(16384/65535)
         self.assertEqual(d.quarterLength, fractions.Fraction(16384, 65535))
         self.assertEqual(d.type, 'inexpressible')
 
@@ -4282,7 +4425,7 @@ class Test(unittest.TestCase):
             quarterLengthToClosestType(0)
 
         self.assertEqual(convertQuarterLengthToType(0), 'zero')
-        self.assertEqual(quarterLengthToClosestType(16384 / 65535),
+        self.assertEqual(quarterLengthToClosestType(16384/65535),
                          ('16th', False))
         self.assertEqual(dottedMatch(0), (False, False))
 
@@ -4303,6 +4446,20 @@ class Test(unittest.TestCase):
         self.assertEqual(c0.dots, 1)
         self.assertTrue(o.tuplet)
         self.assertEqual(o.tuplet.tupletMultiplier(), fractions.Fraction(2, 3))
+
+    def testQuarterLengthWithoutTupletDropsTuplets(self):
+        from music21 import note
+        n = note.Note(quarterLength=0.25)
+        n.duration.appendTuplet(Tuplet(5, 4))
+        n.quarterLength = 1.5
+        self.assertEqual(n.duration.tuplets, ())
+        self.assertEqual(n.duration.type, 'quarter')
+        self.assertEqual(n.duration.dots, 1)
+        self.assertEqual(n.quarterLength, 1.5)
+
+        n.quarterLength = 1/3
+        self.assertEqual(len(n.duration.tuplets), 1)
+        self.assertEqual(n.duration.tuplets[0].tupletMultiplier(), fractions.Fraction(2, 3))
 
 
 # -------------------------------------------------------------------------------

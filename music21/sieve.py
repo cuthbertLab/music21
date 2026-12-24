@@ -126,8 +126,7 @@ def eratosthenes(firstCandidate=2):
     dictionary, with the square of the prime as the key. The square of the prime
     is the next possible multiple to be found.
 
-    To use this generator, create an instance and then call the .next() method
-    on the instance.
+    To use this generator, create an instance and then call `next()` on it.
 
     >>> a = sieve.eratosthenes()
     >>> next(a)
@@ -583,14 +582,11 @@ class Residual:
             segmentFormat = self._segmentFormat
 
         subset = []
-        if self._m == 0:
-            return subset  # empty
-
-        n = (n + self._shift) % self._m  # check for n >= m
-
-        for value in z:
-            if n == value % self._m:
-                subset.append(value)
+        if self._m != 0:
+            n = (n + self._shift) % self._m  # check for n >= m
+            for value in z:
+                if n == value % self._m:
+                    subset.append(value)
         if self._neg:  # find opposite
             compSet = copy.deepcopy(z)
             for value in subset:
@@ -674,52 +670,27 @@ class Residual:
         ==, compare residual classes in terms of m and shift.
         '''
         if other is None:
-            return 0
-        if (self._m == other._m
+            return False
+        return (self._m == other._m
                 and self._shift == other._shift
-                and self._neg == other._neg):
-            return 1
-        else:
-            return 0
+                and self._neg == other._neg)
 
-    def __cmp__(self, other):
+    def _sortKey(self):
         '''
-        Allow comparison based on m and shift; if all equal look at neg.
+        Give a key that allows Residuals to be sorted with each other.
 
-        Still being used internally even though __cmp__ is not used in Python 3
+        >>> sieve.Residual(3, 2)._sortKey()
+        (3, 2, 0)
+        >>> sieve.Residual(3, 2, neg=1)._sortKey()
+        (3, 2, -1)
         '''
-        # return neg if self < other, zero if self == other,
-        # a positive integer if self > other.
-        if self._m < other._m:
-            return -1
-        elif self._m > other._m:
-            return 1
-        # if equal compare shift
-        elif self._m == other._m:
-            if self._shift < other._shift:
-                return -1
-            elif self._shift > other._shift:
-                return 1
-            else:  # shifts are equal
-                if self._neg != other._neg:
-                    if self._neg == 1:  # it's negative, then less
-                        return -1
-                    else:
-                        return 1
-                else:
-                    return 0
+        return (self._m, self._shift, -self._neg)
 
     def __lt__(self, other):
-        if self.__cmp__(other) == -1:
-            return True
-        else:
-            return False
+        return self._sortKey() < other._sortKey()
 
     def __gt__(self, other):
-        if self.__cmp__(other) == 1:
-            return True
-        else:
-            return False
+        return self._sortKey() > other._sortKey()
 
     def __neg__(self):
         '''
@@ -1049,7 +1020,7 @@ class Sieve:
             try:
                 self._cmpIntersection()
                 self._expType = 'simple'  # only if successful
-            except TypeError:  # attempted intersection of complemented
+            except (TypeError, ResidualException):  # attempted intersection of complemented
                 try:
                     self._cmpSegment()
                 except IndexError:  # no segments available
@@ -2006,9 +1977,6 @@ class PitchSieve:
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
 
-    def testDummy(self):
-        self.assertEqual(True, True)
-
     def pitchOut(self, listIn):
         out = '['
         for p in listIn:
@@ -2037,6 +2005,25 @@ class Test(unittest.TestCase):
             # environLocal.printDebug(['testSieveParse', arg])
             testObj = Sieve(arg)
             dummy = testObj(0, list(range(30)))
+
+    def testResidualOrdering(self):
+        lowShift = Residual(3, 1)
+        negated = Residual(3, 2, neg=1)
+        highShift = Residual(3, 2)
+        highModulus = Residual(4, 0)
+        self.assertEqual(sorted([highModulus, highShift, negated, lowShift]),
+                         [lowShift, negated, highShift, highModulus])
+        self.assertFalse(highShift < Residual(3, 2))
+        self.assertFalse(highShift > Residual(3, 2))
+
+    def testComplementOfEmptyResidual(self):
+        z = list(range(6))
+        self.assertEqual(Residual(0, 0).segment(0, z), [])
+        self.assertEqual(Residual(0, 0, neg=True).segment(0, z), z)
+        self.assertEqual(Sieve('-0@0', z).segment('exp'), z)
+        self.assertEqual(Sieve('-0@0', z).segment('cmp'), z)
+        self.assertEqual(Residual(0, 0).segment(0, z, 'bin'), [0] * 6)
+        self.assertEqual(Sieve('-0@0|3@1', z).segment('exp'), z)
 
     def testSievePitch(self):
         unused_testObj = PitchSieve('-5 | 4 & 4sub3 & 6', 'b3', 'f#4')
@@ -2119,6 +2106,15 @@ class Test(unittest.TestCase):
                          '[C2, C#~2, E-2, E~2, F#2, G~2, A2, B`2, C3, C#~3, E-3, E~3, F#3, G~3, '
                          'A3, B`3, C4, C#~4, E-4, E~4, F#4, G~4, A4, B`4, C5, C#~5, E-5, E~5, F#5, '
                          'G~5, A5, B`5, C6]')
+
+    def testIntersectComplementUnbracketed(self):
+        # an unbracketed intersection with a complemented residual
+        # should evaluate the same as the bracketed form
+        z = list(range(24))
+        for formula in ('3@1&-4@2', '-4@2&3@1'):
+            self.assertEqual(Sieve(formula, z=z)(),
+                             Sieve(f'({formula})', z=z)())
+        self.assertEqual(Sieve('3@1&-4@2', z=z)(), [1, 4, 7, 13, 16, 19])
 
 # sieve that breaks LCM
 # >>> t = sieve.Sieve((3, 99, 123123, 2433, 2050))

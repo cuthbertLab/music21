@@ -6,7 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Dylan J. Nagler
 #
-# Copyright:    Copyright © 2010-22 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2010-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -79,7 +79,6 @@ __all__ = [
 ]
 
 from collections.abc import Sequence
-import io
 import re
 import typing as t
 import unittest
@@ -91,6 +90,7 @@ from music21 import environment
 from music21 import exceptions21
 from music21 import prebase
 
+from music21.abcFormat import testFiles
 from music21.abcFormat import translate
 
 if t.TYPE_CHECKING:
@@ -138,8 +138,7 @@ _pitchTranslationCache: dict[tuple[str, str, str], tuple[str, bool|None]] = {}
 
 
 # ------------------------------------------------------------------------------
-# note inclusion of w: for lyrics
-reMetadataTag = re.compile('[A-Zw]:')
+reMetadataTag = re.compile('[A-Za-z]:')
 rePitchName = re.compile('[a-gA-Gz]')
 reChordSymbol = re.compile('"[^"]*"')  # non-greedy
 reChord = re.compile('[.*?]')  # non-greedy
@@ -266,7 +265,7 @@ class ABCMetadata(ABCToken):
         '''
         Called before contextual adjustments and needs
         to have access to data.  Divides a token into
-        .tag (a single capital letter or w) and .data representations.
+        .tag (a single letter) and .data representations.
 
         >>> x = abcFormat.ABCMetadata('T:tagData')
         >>> x.preParse()
@@ -1208,7 +1207,7 @@ class ABCSlurStart(ABCToken):
 class ABCParenStop(ABCToken):
     '''
     A general parenthesis stop;
-    comes at the end of a tuplet, slur, or dynamic marking.
+    comes at the end of a slur, crescendo, or diminuendo.
     '''
     __slots__ = ()
 
@@ -2118,23 +2117,40 @@ class ABCHandler:
             self.abcDirectives[directiveKey] = directiveValue
         # environLocal.printDebug(['got comment:', repr(self.strSrc[i:j + 1])])
 
+    def _atLineStart(self) -> bool:
+        r'''
+        Return True if only whitespace comes before self.pos on its line.
+
+        >>> ah = abcFormat.ABCHandler()
+        >>> ah.strSrc = 'K:C\n  T:Title'
+        >>> ah.pos = 6
+        >>> ah._atLineStart()
+        True
+        >>> ah.pos = 8
+        >>> ah._atLineStart()
+        False
+        '''
+        lineStart = self.strSrc.rfind('\n', 0, self.pos) + 1
+        return not self.strSrc[lineStart:self.pos].strip()
+
     @staticmethod
     def startsMetadata(c: str,
                        cNext: str|None,
-                       cNextNext: str|None) -> bool:
+                       cNextNext: str|None,
+                       *,
+                       inHeader: bool = False,
+                       atLineStart: bool = True) -> bool:
         '''
-        Returns True if this context describes the start of a metadata section, like
+        Returns True if this context describes the start of a metadata section
+        (an "information field"), like
 
         A:something
 
-        Metadata: capital letter, with next char as ':' and some following character
+        Metadata: a letter, with next char as ':'
 
         >>> ah = abcFormat.ABCHandler
         >>> ah.startsMetadata('A', ':', 's')
         True
-
-        lowercase w: is a special case for lyric defs
-
         >>> ah.startsMetadata('w', ':', 's')
         True
 
@@ -2143,31 +2159,49 @@ class ABCHandler:
         >>> ah.startsMetadata('A', ' ', 's')
         False
 
-        Pipe after colon indicates not metadata (bar info).
-        For example, we need to avoid misinterpreting repeat bars as metadata,
-        e.g. `dAG FED:|2 dAG FGA|`
-
-        This is incorrect, but we can avoid it by
-        looking for a leading pipe and returning False.
+        In the music, a pipe or colon after the colon means that a letter that could be
+        a note is one, before a repeat bar, e.g. `dAG FED:|2 dAG FGA|`
 
         >>> ah.startsMetadata('A', ':', '|')
         False
-
-        >>> ah.startsMetadata('A', ':', None)
+        >>> ah.startsMetadata('A', ':', ':')
         False
-        '''
-        if cNext != ':':
-            return False
-        elif cNextNext is None:
-            return False
-        elif cNextNext == '|':
-            return False
-        elif c == 'w':
-            return True  # special case, w:...
-        elif c.isalpha() and c.isupper():
-            return True
-        return False
 
+        But in a tune's header (`X:` through `K:`) there are no notes:
+
+        >>> ah.startsMetadata('A', ':', ':', inHeader=True)
+        True
+
+        Nor could this letter be one, e.g. `N::1st Setting`
+
+        >>> ah.startsMetadata('N', ':', ':')
+        True
+
+        Metadata should start its line, but capital letters that are not notes
+        are also accepted elsewhere, e.g. `A B|M:9/8`
+
+        >>> ah.startsMetadata('M', ':', '9', atLineStart=False)
+        True
+        >>> ah.startsMetadata('A', ':', 's', atLineStart=False)
+        False
+
+        See https://abcnotation.com/wiki/abc:standard:v2.1#information_fields
+
+        * Changed in v11: added `inHeader` and `atLineStart`; lowercase fields are metadata.
+        '''
+        if cNext != ':' or not (c.isascii() and c.isalpha()):
+            return False
+        beforeText = cNextNext not in ('|', ':', None)
+        if not atLineStart:
+            return c.isupper() and c not in 'ABCDEFG' and beforeText
+        if inHeader:
+            return True
+        if c in 'abcdefgxyz':
+            return False
+        if c in 'ABCDEFGXYZ':
+            # the standard allows only X: here; accept the others if not before a repeat.
+            return beforeText
+        return True
 
     def tokenize(self, strSrc: str) -> None:
         '''
@@ -2216,6 +2250,7 @@ class ABCHandler:
         accidentalized: dict[str, str] = {}
         accidental: str = ''
         abcPitch: str = ''  # ABC substring defining any pitch within the current token
+        inHeader = False  # a tune's header runs from X: through K:
 
         while self.pos < self.srcLen - 1:
             self.pos += 1
@@ -2233,14 +2268,27 @@ class ABCHandler:
                 self.processComment()
                 continue
 
-            if self.startsMetadata(c, cNext, cNextNext):
+            if cNext == ':' and self.startsMetadata(
+                c,
+                cNext,
+                cNextNext,
+                inHeader=inHeader,
+                atLineStart=self._atLineStart()
+            ):
                 # collect until end of line; add one to get line break
                 j = self._getNextLineBreak(self.strSrc, self.pos)
                 self.skipAhead = j - (self.pos + 1)
                 self.currentCollectStr = self.strSrc[self.pos:j].strip()
                 # environLocal.printDebug(['got metadata:', repr(self.currentCollectStr)])
                 self.tokens.append(ABCMetadata(self.currentCollectStr))
+                if c == 'X':
+                    inHeader = True
+                elif c == 'K':
+                    inHeader = False
                 continue
+
+            if not c.isspace():
+                inHeader = False  # music has begun, even if K: was missing
 
             # get bars: if not a space and not alphanumeric
             if not c.isspace() and not c.isalnum() and c not in ('~', '('):
@@ -2437,7 +2485,7 @@ class ABCHandler:
             if c.isalpha() or c in '~^=_':
                 # condition where we start with an alpha that is not an alpha
                 # that comes before a pitch indication
-                # From the 2.2 draft standard, we see the following "decorations"
+                # From the 2.1 standard (4.14), we see the following "decorations"
                 # defined:
                 #     .       staccato mark
                 #     ~       Irish roll
@@ -2502,7 +2550,7 @@ class ABCHandler:
                 # that are not yet supported
                 # some collections here are not yet supported; others may be
                 # the result of errors in encoded files
-                # v is up bow; might be: "^Segno"v which also should be dropped
+                # v is down-bow; might be: "^Segno"v which also should be dropped
                 # H is fermata
                 # . dot may be staccato, but should be attached to pitch
                 if self.currentCollectStr in (
@@ -2635,7 +2683,6 @@ class ABCHandler:
                 # token
                 token.updateNoteCount()
                 lastTupletToken = token
-                self.activeParens.append('Tuplet')
 
             # notes within slur marks need to be added to the spanner
             if isinstance(token, ABCSlurStart):
@@ -2646,10 +2693,16 @@ class ABCHandler:
                 self.activeSpanners.append(slurObj)
                 self.activeParens.append('Slur')
             elif isinstance(token, ABCParenStop):
-                if self.activeParens:
-                    p = self.activeParens.pop()
-                    if p in ('Slur', 'Crescendo', 'Diminuendo'):
-                        self.activeSpanners.pop()
+                # slurs and hairpins may overlap, so each stop ends the latest of its own kind
+                if token.src == ')':
+                    closes: tuple[str, ...] = ('Slur',)
+                else:
+                    closes = ('Crescendo', 'Diminuendo')
+                for parenIndex in range(len(self.activeParens) - 1, -1, -1):
+                    if self.activeParens[parenIndex] in closes:
+                        del self.activeParens[parenIndex]
+                        del self.activeSpanners[parenIndex]
+                        break
 
             if isinstance(token, ABCTie):
                 # tPrev is usually an ABCNote but may be a GraceStop.
@@ -2837,7 +2890,7 @@ class ABCHandler:
         is used to access the music. If no reference numbers are defined,
         the tune is available under the dictionary entry None.
 
-        >>> abcStr = 'X:5\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
+        >>> abcStr = 'X:5\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||\n'
         >>> abcStr += 'X:6\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
         >>> ah = abcFormat.ABCHandler()
         >>> junk = ah.process(abcStr)
@@ -3423,10 +3476,7 @@ class ABCFile(prebase.ProtoM21Object):
         '''
         Open a file for reading
         '''
-        # try:
-        self.file = io.open(filename, encoding='utf-8')  # pylint: disable=consider-using-with
-        # except
-        # self.file = io.open(filename, encoding='latin-1')
+        self.file = open(filename, encoding='utf-8')  # pylint: disable=consider-using-with
         self.filename = filename
 
     def openFileLike(self, fileLike: t.IO) -> None:
@@ -3554,6 +3604,7 @@ class ABCFile(prebase.ProtoM21Object):
         Read a string and process all Tokens.
         Returns an ABCHandler instance.
         '''
+        strSrc = strSrc.removeprefix('\ufeff')  # byte-order mark
         if number is not None:
             # will raise exception if number cannot be found
             strSrc = self.extractReferenceNumber(strSrc, number)
@@ -3574,8 +3625,6 @@ class Test(unittest.TestCase):
         testCopyAll(self, globals())
 
     def testTokenization(self):
-        from music21.abcFormat import testFiles
-
         for (tf, countTokens, noteTokens, chordTokens) in [
             (testFiles.fyrareprisarn, 241, 152, 0),
             (testFiles.mysteryReel, 192, 153, 0),
@@ -3627,8 +3676,6 @@ class Test(unittest.TestCase):
         self.assertEqual(rePitchName.findall(src)[0], 'A')
 
     def testTokenProcessMetadata(self):
-        from music21.abcFormat import testFiles
-
         # noinspection SpellCheckingInspection
         for (tf, titleEncoded, meterEncoded, keyEncoded) in [
             (testFiles.fyrareprisarn, 'Fyrareprisarn', '3/4', 'F'),
@@ -3653,8 +3700,6 @@ class Test(unittest.TestCase):
                         self.assertEqual(token.data, keyEncoded)
 
     def testTokenProcess(self):
-        from music21.abcFormat import testFiles
-
         for tf in [
             testFiles.fyrareprisarn,
             testFiles.mysteryReel,
@@ -3689,8 +3734,6 @@ class Test(unittest.TestCase):
         self.assertEqual(an.getPitchName('_B'), ('B-4', True))
 
     def testSplitByMeasure(self):
-
-        from music21.abcFormat import testFiles
 
         ah = ABCHandler()
         ah.process(testFiles.hectorTheHero)
@@ -3757,8 +3800,6 @@ class Test(unittest.TestCase):
                 self.assertEqual(ahm[i].rightBarToken.src, right)
 
     def testMergeLeadingMetaData(self):
-        from music21.abcFormat import testFiles
-
         # a case of leading and trailing metadata
         ah = ABCHandler()
         ah.process(testFiles.theBeggerBoy)
@@ -3808,8 +3849,6 @@ class Test(unittest.TestCase):
         self.assertTrue(mergedHandlers[0].hasNotes())
 
     def testSplitByReferenceNumber(self):
-        from music21.abcFormat import testFiles
-
         # a case of leading and trailing metadata
         ah = ABCHandler()
         ah.process(testFiles.theBeggerBoy)
@@ -3876,19 +3915,49 @@ class Test(unittest.TestCase):
         self.assertEqual(len(ah), 101)
 
     def testSlurs(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.slurTest)
         self.assertEqual(len(ah), 70)  # number of tokens
 
+    def testSlurAroundTuplet(self):
+        '''
+        https://github.com/cuthbertLab/music21/issues/1798
+
+        AI-assisted (Claude).
+        '''
+        def spannerNames(abcBody):
+            ah = ABCHandler()
+            ah.process('X:1\nM:4/4\nL:1/8\nK:C\n' + abcBody + '\n')
+            out = []
+            for token in ah.tokens:
+                if isinstance(token, ABCNote):
+                    names = [type(sp).__name__ for sp in token.applicableSpanners]
+                    out.append((token.src.strip(), names))
+            return out
+
+        # a tuplet has no closing parenthesis, so ')' ends the slur
+        self.assertEqual(spannerNames('(a(3bcd e) f|'), [
+            ('a', ['Slur']), ('b', ['Slur']), ('c', ['Slur']), ('d', ['Slur']),
+            ('e', ['Slur']), ('f', []),
+        ])
+        self.assertEqual(spannerNames('!crescendo(! (3abc d !crescendo)! e|'), [
+            ('a', ['Crescendo']), ('b', ['Crescendo']), ('c', ['Crescendo']),
+            ('d', ['Crescendo']), ('e', []),
+        ])
+        # a slur and a crescendo can overlap without nesting
+        self.assertEqual(spannerNames('(a !crescendo(! b) c !crescendo)! d|'), [
+            ('a', ['Slur']), ('b', ['Slur', 'Crescendo']), ('c', ['Crescendo']), ('d', []),
+        ])
+        self.assertEqual(spannerNames('!diminuendo(! a (b !diminuendo)! c) d|'), [
+            ('a', ['Diminuendo']), ('b', ['Diminuendo', 'Slur']), ('c', ['Slur']), ('d', []),
+        ])
+
     def testTies(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.tieTest)
         self.assertEqual(len(ah), 73)  # number of tokens
 
     def testCresc(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.crescTest)
         self.assertEqual(len(ah), 75)
@@ -3900,7 +3969,6 @@ class Test(unittest.TestCase):
         self.assertEqual(i, 1)
 
     def testDim(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.dimTest)
         self.assertEqual(len(ah), 75)
@@ -3912,13 +3980,11 @@ class Test(unittest.TestCase):
         self.assertEqual(i, 1)
 
     def testStaccato(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.staccTest)
         self.assertEqual(len(ah), 80)
 
     def testBow(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.bowTest)
         self.assertEqual(len(ah), 83)
@@ -3934,7 +4000,6 @@ class Test(unittest.TestCase):
         self.assertEqual(downBows, 1)
 
     def testAcc(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.accTest)
         # noinspection SpellCheckingInspection
@@ -4045,13 +4110,105 @@ class Test(unittest.TestCase):
         self.assertEqual(k, 2)
 
     def testGrace(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.graceTest)
         self.assertEqual(len(ah), 85)
 
+    def testDoubleRepeatAfterNote(self):
+        # https://github.com/cuthbertLab/music21/issues/202
+        # 'A::' must not be read as a metadata field like 'A:...'
+        for src in ('E F G A::B c', 'E F G A :: B c'):
+            ah = ABCHandler()
+            ah.tokenize(src)
+            self.assertEqual(
+                [t.src for t in ah.tokens],
+                ['E', 'F', 'G', 'A', ':|', '|:', 'B', 'c'],
+                src,
+            )
+
+    def testNoteLettersAreFieldsOnlyInHeader(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nC::anon.\nK:C\nC D\nC::E\nX:2\nC:|anon.|\nK:C\nA:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'C::anon.', 'K:C', 'C', 'D', 'C', ':|', '|:', 'E',
+             'X:2', 'C:|anon.|', 'K:C', 'A', ':|'],
+        )
+
+    def testLowercaseFields(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nK:C\nr:a remark\nC D\nw:|la la\nc:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'K:C', 'r:a remark', 'C', 'D', 'w:|la la', 'c', ':|'],
+        )
+
+    def testHeaderEndsAtMusicWithoutKey(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nC::anon.\nL:1/8\nE F\nA:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'C::anon.', 'L:1/8', 'E', 'F', 'A', ':|'],
+        )
+
+    def testMisplacedHeaderFieldsAreNotMusic(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nK:C\nC D\nZ:abc me\nC:anon.\nE F\nz:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'K:C', 'C', 'D', 'Z:abc me', 'C:anon.', 'E', 'F', 'z', ':|'],
+        )
+
+    def testByteOrderMark(self):
+        tunes = '\ufeffX:1\nL:1/4\nK:C\nA B\n\nX:2\nL:1/4\nK:C\nC'
+        ah = ABCFile().readstr(tunes)
+        self.assertEqual(ah.tokens[0].src, 'X:1')
+        self.assertEqual(len(ah.splitByReferenceNumber()), 2)
+        firstTune = ABCFile().readstr(tunes, number=1)
+        self.assertEqual([t.src for t in firstTune.tokens], ['X:1', 'L:1/4', 'K:C', 'A', 'B'])
+
+    def testNoteBeforeColonIsNotMetadata(self):
+        '''
+        A note or decoration before a colon in the music does not begin a metadata field.
+
+        AI-assisted (Claude).
+        '''
+        def sources(abcStr):
+            ah = ABCHandler()
+            ah.tokenize(abcStr)
+            return [token.src for token in ah.tokens]
+
+        self.assertEqual(sources('F G A:\nB c'), ['F', 'G', 'A', ':', 'B', 'c'])
+        self.assertEqual(sources('F G A: |\nB c'), ['F', 'G', 'A', ':', '|', 'B', 'c'])
+        self.assertEqual(sources('A::B c'), ['A', ':|', '|:', 'B', 'c'])
+        # indented fields are still metadata
+        self.assertEqual(sources('X:1\n  A:Someplace\n\tw:la la\nA B'),
+                         ['X:1', 'A:Someplace', 'w:la la', 'A', 'B'])
+        # M: is still metadata after a barline, as in testFiles.testPrimitive
+        self.assertEqual(sources('A B|M:9/8\nA B'), ['A', 'B', '|', 'M:9/8', 'A', 'B'])
+
+    def testFieldTextStartingWithColon(self):
+        '''
+        A field whose text begins with a colon is metadata, as in the N::1st Setting
+        of oneills1850/1781-1800.abc; a note before a double repeat is not.
+
+        AI-assisted (Claude).
+        '''
+        def sources(abcStr):
+            ah = ABCHandler()
+            ah.tokenize(abcStr)
+            return [token.src for token in ah.tokens]
+
+        self.assertEqual(sources('X:1\nN::1st Setting\nK:C\nA B'),
+                         ['X:1', 'N::1st Setting', 'K:C', 'A', 'B'])
+        self.assertEqual(sources('A B\nw::la la\nA B'),
+                         ['A', 'B', 'w::la la', 'A', 'B'])
+        # a line of music can begin with a note and a double repeat
+        self.assertEqual(sources('E F\nA::B c'), ['E', 'F', 'A', ':|', '|:', 'B', 'c'])
+        # H (fermata) before a double repeat, as in ryansMammoth/EyesRight.abc
+        self.assertEqual(sources('E F H::B c'), ['E', 'F', ':|', '|:', 'B', 'c'])
+
     def testGuineaPig(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.guineapigTest)
         self.assertEqual(len(ah), 105)

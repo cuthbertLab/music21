@@ -5,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2011-2023 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2011-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 from __future__ import annotations
@@ -1045,6 +1045,8 @@ class DataSet:
         '''
         Get processed data as a list of lists, merging any sub-lists
         in multidimensional features.
+
+        * Changed in v11: always a list of rows, even with no class label or id.
         '''
         post: list = []
         for i, row in enumerate(self.features):
@@ -1062,10 +1064,7 @@ class DataSet:
             if includeClassLabel:
                 v.append(di.getClassValue())
             post.append(v)
-        if not includeClassLabel and not includeId:
-            return post[0]
-        else:
-            return post
+        return post
 
     def getUniqueClassValues(self) -> list[ClassValue]:
         '''
@@ -1191,7 +1190,7 @@ def allFeaturesAsList(streamInput: DataSource) -> list:
                                    includeId=False,
                                    concatenateLists=False)
 
-    return allData
+    return allData[0]
 
 
 # ------------------------------------------------------------------------------
@@ -1234,7 +1233,7 @@ def extractorsById(idOrList: str|Iterable[str],
     for lib in libraries:
         if lib.lower() in ['jsymbolic', 'all']:
             featureExtractors += jSymbolic.featureExtractors
-        elif lib.lower() in ['native', 'all']:
+        if lib.lower() in ['native', 'all']:
             featureExtractors += native.featureExtractors
 
     ids: Iterable[str] = [idOrList] if isinstance(idOrList, str) else idOrList
@@ -1481,6 +1480,15 @@ class Test(unittest.TestCase):
             'Unique_Note_Quarter_Lengths,Most_Common_Note_Quarter_Length,'
             'Range_of_Note_Quarter_Lengths,Composer//3,1.0,1.5,Bach//8,0.5,3.75,Corelli')
 
+        # without id or class label: still a list of rows, one per instance
+        rows = ds.getFeaturesAsList(includeClassLabel=False, includeId=False)
+        self.assertEqual(rows, [[3, 1.0, 1.5], [8, 0.5, 3.75]])
+        post = of.getString(lineBreak='//', includeClassLabel=False, includeId=False)
+        self.assertEqual(
+            post,
+            'Unique_Note_Quarter_Lengths,Most_Common_Note_Quarter_Length,'
+            'Range_of_Note_Quarter_Lengths//3,1.0,1.5//8,0.5,3.75')
+
         fp1 = ds.write(format='tab')
         fp2 = ds.write(format='csv')
         # Also test providing fp
@@ -1489,6 +1497,17 @@ class Test(unittest.TestCase):
 
         for fp in (fp1, fp2, fp3):
             os.remove(fp)
+
+    def testExtractorsByIdLibraryAll(self):
+        from music21.features import jSymbolic
+        from music21.features import native
+
+        allExtractors = extractorsById('all', library='all')
+        self.assertEqual(allExtractors, extractorsById('all'))
+        self.assertIn(native.ChordBassMotionFeature, allExtractors)
+        self.assertIn(jSymbolic.PitchClassDistributionFeature, allExtractors)
+        self.assertEqual(extractorsById('cs12', library='all'),
+                         [native.ChordBassMotionFeature])
 
     def testFeatureFail(self):
         from music21 import features
@@ -1881,7 +1900,7 @@ class Test(unittest.TestCase):
     #     from music21.features import outputFormats
     #     from music21 import features
     #
-    #     # Need explicit import for pickling within the testSingleCoreAll context
+    #     # Need explicit import for pickling within the singleCoreAll context
     #     from music21.features.base import _pickleFunctionNumPitches
     #     import textwrap
     #

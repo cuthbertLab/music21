@@ -6,7 +6,7 @@
 #               Christopher Ariza
 #               Jacob Tyler Walls
 #
-# Copyright:    Copyright © 2010-22 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2010-26 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -239,6 +239,32 @@ def _setTagTextFromAttribute(
         subElement.text = str(value)
 
     return subElement
+
+
+def moveOctaveIntoMusicxmlRange(octave: int, name: str) -> int:
+    '''
+    Move an octave into MusicXML's 0-9 range, warning (with `name`) if it had to move.
+
+    >>> musicxml.m21ToXml.moveOctaveIntoMusicxmlRange(4, 'C4')
+    4
+    >>> import warnings
+    >>> with warnings.catch_warnings(record=True) as w:
+    ...     warnings.simplefilter('always')  #_DOCS_HIDE
+    ...     musicxml.m21ToXml.moveOctaveIntoMusicxmlRange(12, 'C12')
+    9
+    >>> w[0].message
+    MusicXMLWarning('C12 is out of MusicXML range; writing octave 9')
+
+    * New in v11.
+    '''
+    if 0 <= octave <= 9:
+        return octave
+    newOctave = min(max(octave, 0), 9)
+    warnings.warn(
+        MusicXMLWarning(f'{name} is out of MusicXML range; writing octave {newOctave}'),
+        stacklevel=3,
+    )
+    return newOctave
 
 
 class GeneralObjectExporter:
@@ -1389,6 +1415,8 @@ class ScoreExporter(XMLExporterBase, PartStaffExporterMixin):
         self.refStreamOrTimeRange = [0.0, self.highestTime]
 
         self.partExporterList: list[PartExporter] = []
+        # divisions per quarter shared by every part in this score
+        self.divisionsPerQuarter: int = defaults.divisionsPerQuarter
 
         self.groupsToJoin: list[layout.StaffGroup] = []
         # key = id(stream) (NB: not stream.id); value = .instrumentStream
@@ -1424,6 +1452,9 @@ class ScoreExporter(XMLExporterBase, PartStaffExporterMixin):
 
         # A copy was already made or elected NOT to be made.
         s.toWrittenPitch(inPlace=True, ottavasToSounding=True)
+
+        # one divisions value for the whole score so parts do not switch units
+        self.divisionsPerQuarter = stream.tools.getDivisionsPerQuarter(s)
 
         self.scorePreliminaries()
 
@@ -2628,6 +2659,8 @@ class PartExporter(XMLExporterBase):
         # keep track of this so that we only put out new attributes when something
         # has changed
         self.lastDivisions = None
+        # divisions per quarter for this part; computed in parse()
+        self.currentDivisions = defaults.divisionsPerQuarter
 
         # The staffGroup to which this part belongs (if it belongs to one)
         self.staffGroup: layout.StaffGroup|None = None
@@ -2661,13 +2694,18 @@ class PartExporter(XMLExporterBase):
         music21.musicxml.xmlObjects.MusicXMLExportException:
         Cannot export with makeNotation=False if there are no measures
         '''
+        if self.parent is not None:
+            self.currentDivisions = self.parent.divisionsPerQuarter
+        else:
+            self.currentDivisions = stream.tools.getDivisionsPerQuarter(self.stream)
+
         # A copy has already been made
-        # unless makeNotation=False, but the user
-        # should have called toWrittenPitch() first
+        # unless makeNotation=False (they should know what they're doing),
+        # but the user should have called toWrittenPitch() first
         # and is explicitly asking for no further copies to be made
         self.stream.toWrittenPitch(inPlace=True, ottavasToSounding=True)
 
-        # Suppose that everything below this is a measure
+        # Suppose that everything below self.stream is a measure
         if self.makeNotation:
             self.stream = self.stream.splitAtDurations(recurse=True)[0]
 
@@ -3109,7 +3147,8 @@ class MeasureExporter(XMLExporterBase):
 
         self.parent = parent
         self.xmlRoot = Element('measure')
-        self.currentDivisions = defaults.divisionsPerQuarter
+        self.currentDivisions = getattr(parent, 'currentDivisions',
+                                         defaults.divisionsPerQuarter)
 
         # Adding ids to measure in the MusicXML export
         synchronizeIds(self.xmlRoot, self.stream)
@@ -3936,7 +3975,9 @@ class MeasureExporter(XMLExporterBase):
                 mxArpeggio = Element('arpeggiate')
                 if ams.type != 'normal':
                     mxArpeggio.set('direction', ams.type)
-            if mxArpeggio is not None and (len(ams) > 1 or (len(ams) == 1 and len(ams[0]) > 1)):
+            if mxArpeggio is not None and (
+                    len(ams) > 1
+                    or (isinstance(ams[0], chord.ChordBase) and len(ams[0]) > 1)):
                 # There is more than one GeneralNote in the arpeggio, so we must
                 # add a number attribute that will be the same for all GeneralNotes
                 # in this spanner.  In MusicXML this number must be between
@@ -4054,7 +4095,7 @@ class MeasureExporter(XMLExporterBase):
         if (isinstance(chordOrN, note.NotRest)
                 and chordOrN.hasVolumeInformation()
                 and chordOrN.volume.velocityScalar is not None):
-            vel = chordOrN.volume.velocityScalar * 100 * (127 / 90)
+            vel = chordOrN.volume.velocityScalar * 100 * (127/90)
             mxNote.set('dynamics', f'{vel:.2f}')
 
         # TODO: attr: end-dynamics
@@ -4399,7 +4440,8 @@ class MeasureExporter(XMLExporterBase):
             tempPitch = pitch.Pitch()
             tempPitch.diatonicNoteNum = restObjectPseudoDNN
             mxDisplayStep.text = tempPitch.step
-            mxDisplayOctave.text = str(tempPitch.octave)
+            mxDisplayOctave.text = str(
+                moveOctaveIntoMusicxmlRange(tempPitch.octave, f'{r} display'))
 
         return mxNote
 
@@ -4541,7 +4583,7 @@ class MeasureExporter(XMLExporterBase):
         '''
         mxNoteList = []
         if isinstance(c, chord.Chord):
-            c.sortAscending()
+            c.sortAscending(inPlace=True)
 
         for i, n in enumerate(c):
             if 'Unpitched' in n.classSet:
@@ -4587,7 +4629,9 @@ class MeasureExporter(XMLExporterBase):
         if p.accidental is not None:
             mxAlter = SubElement(mxPitch, 'alter')
             mxAlter.text = str(common.numToIntOrFloat(p.accidental.alter))
-        _setTagTextFromAttribute(p, mxPitch, 'octave')
+        _setTagTextFromAttribute(
+            p, mxPitch, 'octave',
+            transform=lambda o: moveOctaveIntoMusicxmlRange(o, p.nameWithOctave))
         return mxPitch
 
     def unpitchedToXml(self,
@@ -4644,7 +4688,9 @@ class MeasureExporter(XMLExporterBase):
 
         mxUnpitched = Element('unpitched')
         _setTagTextFromAttribute(up, mxUnpitched, 'display-step')
-        _setTagTextFromAttribute(up, mxUnpitched, 'display-octave')
+        _setTagTextFromAttribute(
+            up, mxUnpitched, 'display-octave',
+            transform=lambda o: moveOctaveIntoMusicxmlRange(o, up.displayName))
 
         # within <note>, only <grace>, <cue>, and <chord> may precede
         # <unpitched>, so insert after those rather than trying to list
@@ -7120,8 +7166,9 @@ class MeasureExporter(XMLExporterBase):
         # TODO: footnote
         # TODO: level
 
-        # TODO: Do something more intelligent with this
-        self.currentDivisions = defaults.divisionsPerQuarter
+        # divisions come from the PartExporter; see stream.tools.getDivisionsPerQuarter
+        self.currentDivisions = getattr(self.parent, 'currentDivisions',
+                                         defaults.divisionsPerQuarter)
 
         if self.parent is None or self.currentDivisions != self.parent.lastDivisions:
             mxDivisions = SubElement(mxAttributes, 'divisions')
