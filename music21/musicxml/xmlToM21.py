@@ -6460,7 +6460,7 @@ class MeasureParser(XMLParserBase):
                 )
 
         mxStaffTuning = mxDetails.findall('staff-tuning')
-        if mxStaffTuning is not None:
+        if mxStaffTuning:
             tuning_pitches = []
             for i in range(len(mxStaffTuning)):
                 staff_tuning = mxStaffTuning[i]
