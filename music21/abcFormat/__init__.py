@@ -2118,6 +2118,23 @@ class ABCHandler:
             self.abcDirectives[directiveKey] = directiveValue
         # environLocal.printDebug(['got comment:', repr(self.strSrc[i:j + 1])])
 
+    def _atLineStart(self) -> bool:
+        r'''
+        Return True if only whitespace (or a byte-order mark) comes before
+        self.pos on its line.
+
+        >>> ah = abcFormat.ABCHandler()
+        >>> ah.strSrc = 'K:C\n  T:Title'
+        >>> ah.pos = 6
+        >>> ah._atLineStart()
+        True
+        >>> ah.pos = 8
+        >>> ah._atLineStart()
+        False
+        '''
+        lineStart = self.strSrc.rfind('\n', 0, self.pos) + 1
+        return not self.strSrc[lineStart:self.pos].strip().strip('\ufeff')
+
     @staticmethod
     def startsMetadata(c: str,
                        cNext: str|None,
@@ -2156,16 +2173,22 @@ class ABCHandler:
         >>> ah.startsMetadata('A', ':', ':')
         False
 
+        A letter that is not a note can have a colon as the first character of its text,
+        e.g. `N::1st Setting`
+
+        >>> ah.startsMetadata('N', ':', ':')
+        True
+
         >>> ah.startsMetadata('A', ':', None)
         False
         '''
-        # TODO: metadata should also be required to be at start of line
-        #     (whitespace is okay)
         if cNext != ':':
             return False
         elif cNextNext is None:
             return False
-        elif cNextNext in ('|', ':'):
+        elif cNextNext == '|':
+            return False
+        elif cNextNext == ':' and c in 'ABCDEFG':
             return False
         elif c == 'w':
             return True  # special case, w:...
@@ -2238,7 +2261,11 @@ class ABCHandler:
                 self.processComment()
                 continue
 
-            if self.startsMetadata(c, cNext, cNextNext):
+            # a letter that could be a note (or w), or any letter before a double colon,
+            # must be at the start of a line (ABC 2.1 section 3); others, such as M: or X:,
+            # are accepted after a barline too, as in testFiles.testPrimitive.
+            if (self.startsMetadata(c, cNext, cNextNext)
+                    and ((c not in 'ABCDEFGw' and cNextNext != ':') or self._atLineStart())):
                 # collect until end of line; add one to get line break
                 j = self._getNextLineBreak(self.strSrc, self.pos)
                 self.skipAhead = j - (self.pos + 1)
@@ -4081,6 +4108,48 @@ class Test(unittest.TestCase):
                 ['E', 'F', 'G', 'A', ':|', '|:', 'B', 'c'],
                 src,
             )
+
+    def testNoteBeforeColonIsNotMetadata(self):
+        '''
+        A note or decoration before a colon in the music does not begin a metadata field.
+
+        AI-assisted (Claude).
+        '''
+        def sources(abcStr):
+            ah = ABCHandler()
+            ah.tokenize(abcStr)
+            return [token.src for token in ah.tokens]
+
+        self.assertEqual(sources('F G A:\nB c'), ['F', 'G', 'A', ':', 'B', 'c'])
+        self.assertEqual(sources('F G A: |\nB c'), ['F', 'G', 'A', ':', '|', 'B', 'c'])
+        self.assertEqual(sources('A::B c'), ['A', ':|', '|:', 'B', 'c'])
+        # indented fields, and a byte-order mark before the first, are still metadata
+        self.assertEqual(sources('X:1\n  A:Someplace\n\tw:la la\nA B'),
+                         ['X:1', 'A:Someplace', 'w:la la', 'A', 'B'])
+        # M: is still metadata after a barline, as in testFiles.testPrimitive
+        self.assertEqual(sources('A B|M:9/8\nA B'), ['A', 'B', '|', 'M:9/8', 'A', 'B'])
+        self.assertEqual(sources('\ufeffX:1\nA B'), ['X:1', 'A', 'B'])
+
+    def testFieldTextStartingWithColon(self):
+        '''
+        A field whose text begins with a colon is metadata, as in the N::1st Setting
+        of oneills1850/1781-1800.abc; a note before a double repeat is not.
+
+        AI-assisted (Claude).
+        '''
+        def sources(abcStr):
+            ah = ABCHandler()
+            ah.tokenize(abcStr)
+            return [token.src for token in ah.tokens]
+
+        self.assertEqual(sources('X:1\nN::1st Setting\nK:C\nA B'),
+                         ['X:1', 'N::1st Setting', 'K:C', 'A', 'B'])
+        self.assertEqual(sources('A B\nw::la la\nA B'),
+                         ['A', 'B', 'w::la la', 'A', 'B'])
+        # a line of music can begin with a note and a double repeat
+        self.assertEqual(sources('E F\nA::B c'), ['E', 'F', 'A', ':|', '|:', 'B', 'c'])
+        # H (fermata) before a double repeat, as in ryansMammoth/EyesRight.abc
+        self.assertEqual(sources('E F H::B c'), ['E', 'F', ':|', '|:', 'B', 'c'])
 
     def testGuineaPig(self):
         ah = ABCHandler()
