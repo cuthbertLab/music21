@@ -6,7 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Joséphine Wolf Oberholtzer
 #
-# Copyright:    Copyright © 2010, 2012-14, '17, '19-20
+# Copyright:    Copyright © 2010, 2012-14, '17, '19-20, '26
 #               Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
@@ -1434,6 +1434,56 @@ class Test(unittest.TestCase):
             fileExtensions=('.xml',),
         )
         self.assertEqual(len(searchResult), 1)
+
+    def testParseEntryFromUnsavedLocalCorpus(self):
+        import shutil
+        import tempfile
+        from unittest import mock
+        from music21.corpus import corpora
+        from music21.corpus import manager
+
+        abcOpus = 'X:1\nT:One\nL:1/4\nK:C\nCDEF|\n\nX:2\nT:Two\nL:1/4\nK:C\nGABc|\n'
+
+        with (
+            tempfile.TemporaryDirectory() as corpusDir,
+            tempfile.TemporaryDirectory() as scratchDir,
+            mock.patch.object(environment.Environment, 'getRootTempDir',
+                              return_value=pathlib.Path(scratchDir)),
+            mock.patch.dict(corpora.LocalCorpus._temporaryLocalPaths),
+            mock.patch.dict(corpora.Corpus._pathsCache),
+            mock.patch.dict(manager._metadataBundles),
+        ):
+            scorePath = pathlib.Path(corpusDir) / 'mine.mxl'
+            shutil.copy(common.getCorpusFilePath() / 'bach' / 'bwv66.6.mxl', scorePath)
+            opusPath = pathlib.Path(corpusDir) / 'tunes.abc'
+            opusPath.write_text(abcOpus, encoding='utf-8')
+
+            lc = corpora.LocalCorpus('testParseEntryFromUnsavedLocalCorpus')
+            self.assertFalse(lc.existsInSettings)
+            lc.addPath(corpusDir)
+            lc.cacheMetadata(useMultiprocessing=False, verbose=False)
+            bundle = lc.metadataBundle
+
+            scoreEntry = bundle.search('mine.mxl', field='sourcePath')[0]
+            score = scoreEntry.parse()
+            self.assertEqual(len(score.parts), 4)
+            self.assertEqual(score.metadata.filePath, str(scoreEntry.sourcePath))
+            self.assertEqual(score.metadata.corpusFilePath, str(scoreEntry.sourcePath))
+
+            tuneEntry = bundle.search('Two', field='title')[0]
+            self.assertEqual(tuneEntry.number, '2')
+            self.assertEqual(tuneEntry.parse().metadata.title, 'Two')
+
+            with mock.patch('music21.corpus.parse') as corpusParse:
+                scoreEntry.parse()
+            corpusParse.assert_called_once_with(scoreEntry.sourcePath)
+
+    def testParseEntryFromCoreCorpus(self):
+        entry = demo_bundle('core').search('bwv66.6')[0]
+        md = entry.parse().metadata
+        self.assertEqual(md.corpusFilePath, 'bach/bwv66.6.mxl')
+        self.assertEqual(pathlib.Path(md.filePath),
+                         common.getCorpusFilePath() / 'bach' / 'bwv66.6.mxl')
 
 # -----------------------------------------------------------------------------
 

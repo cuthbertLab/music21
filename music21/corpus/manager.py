@@ -6,7 +6,7 @@
 #               Joséphine Wolf Oberholtzer
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009, 2013, 2015-17 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009, 2013, 2015-17, 2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -135,8 +135,12 @@ def getWork(
         mxlWorkName = os.path.splitext(workNameJoined)[0] + '.mxl'
         addXMLWarning = True
 
+    # iterateCorpora only knows the corpora in the user settings
+    localCorpora = [corpora.LocalCorpus(name) for name in corpora.LocalCorpus._temporaryLocalPaths]
+    unsavedCorpora = [lc for lc in localCorpora if not lc.existsInSettings]
+
     filePaths = None
-    for corpusObject in iterateCorpora():
+    for corpusObject in [*iterateCorpora(), *unsavedCorpora]:
         workList = corpusObject.getWorkList(workName,
                                             movementNumber,
                                             fileExtensions=fileExtensions)
