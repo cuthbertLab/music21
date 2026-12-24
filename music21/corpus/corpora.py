@@ -577,8 +577,6 @@ class CoreCorpus(Corpus):
         ('webern', 'Anton Webern', True),
     )
 
-    _noCorpus = False
-
     name = 'core'
 
     # PRIVATE PROPERTIES #
@@ -682,20 +680,14 @@ class CoreCorpus(Corpus):
         >>> corpus.corpora.CoreCorpus().noCorpus
         False
         '''
-        if CoreCorpus._noCorpus is not None:
-            return CoreCorpus._noCorpus
-
         # assume that there will always be at least one dir
         for the_dir in common.getCorpusFilePath().iterdir():
             if not the_dir.is_dir():
                 continue
             if the_dir.name in ('_metadataCache', '__pycache__'):
                 continue
-            CoreCorpus._noCorpus = False
             return False
-
-        CoreCorpus._noCorpus = True
-        return CoreCorpus._noCorpus
+        return True
 
 
 # -----------------------------------------------------------------------------

@@ -13,8 +13,8 @@ other restrictions: please see the licenses embedded in individual compositions 
 directories for more details.   
 
 You may have been provided a copy of music21 with the corpus removed for distribution
-or copyright reasons. If so, you will be asked if you wish to download the corpus upon
-first use of the software. If you decide to do so, you are acknowledging that the
+or copyright reasons. If so, you may download the corpus separately from the music21
+website. If you decide to do so, you are acknowledging that the
 corpus is legally allowed to be used in your jurisdiction and that you agree to
 use it within the bounds of the license for each individual composition or repertory.
 

@@ -4,13 +4,16 @@
 #
 # Authors:      Chris Ariza
 #
-# Copyright:    Copyright © 2012 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2012-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 from __future__ import annotations
 
+import pathlib
 import re
+import tempfile
 import unittest
+from unittest import mock
 
 from music21 import common
 from music21 import corpus
@@ -171,6 +174,17 @@ class Test(unittest.TestCase):
 
     def testLocalCorpusCanBeNamedVirtual(self):
         self.assertEqual(corpus.corpora.LocalCorpus('virtual').name, 'virtual')
+
+    def testNoCorpus(self):
+        with tempfile.TemporaryDirectory() as tempDir:
+            corpusPath = pathlib.Path(tempDir)
+            (corpusPath / '_metadataCache').mkdir()
+            (corpusPath / '__pycache__').mkdir()
+            (corpusPath / 'license.txt').touch()
+            with mock.patch('music21.common.getCorpusFilePath', return_value=corpusPath):
+                self.assertTrue(corpus.noCorpus())
+                (corpusPath / 'bach').mkdir()
+                self.assertFalse(corpus.noCorpus())
 
     # def testGetWorkList(self):
     #     self.assertGreaterEqual(len(corpus.corpora.CoreCorpus().getPaths('.md')), 38)
