@@ -4637,11 +4637,7 @@ class Test(unittest.TestCase):
         # # s.show()
 
         s = Stream()
-        qlList = [1/3, ]
-        for ql in qlList:
-            n = note.Note()
-            n.quarterLength = ql
-            s.append(n)
+        s.append(note.Note(quarterLength=1/3))
         postMake = s.makeNotation()
         self.assertEqual(collectTupletType(postMake.flatten().notes), ['startStop'])
         self.assertEqual(collectTupletBracket(postMake.flatten().notes), [False])
