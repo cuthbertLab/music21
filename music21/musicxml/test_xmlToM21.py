@@ -1106,7 +1106,7 @@ class Test(unittest.TestCase):
           <step>D</step>
           <octave>5</octave>
         </pitch>
-        <duration>{defaults.divisionsPerQuarter * 0.5 * (2 / 3) * (2 / 3)}</duration>
+        <duration>{defaults.divisionsPerQuarter * 0.5 * (2/3) * (2/3)}</duration>
         <voice>1</voice>
         <type>eighth</type>
         <time-modification>
@@ -1940,7 +1940,7 @@ class Test(unittest.TestCase):
 
         MP = MeasureParser()
         MP.divisions = 4
-        d = duration.Duration(2 / 3)
+        d = duration.Duration(2/3)
         self.assertEqual(len(d.tuplets), 1)
         mxNoteNoType = EL('<note><pitch><step>D</step><octave>6</octave></pitch>'
                           '<duration>3</duration></note>')
@@ -1991,7 +1991,7 @@ class Test(unittest.TestCase):
 
     def testAdjustTimeAttributesFromMeasure(self):
         # Ignore import artifacts:
-        d = duration.Duration(3 + 3 / 480)
+        d = duration.Duration(3 + 3/480)
         m = stream.Measure([meter.TimeSignature('6/8'), note.Note(duration=d)])
         pp = PartParser()
         pp.lastMeasureOffset = 21.0

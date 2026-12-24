@@ -4119,7 +4119,7 @@ class Test(unittest.TestCase):
 
         fe = features.jSymbolic.StepwiseMotionFeature(s)
         f = fe.extract()
-        self.assertEqual(f.vector, [2 / 3])
+        self.assertEqual(f.vector, [2/3])
 
     def testMelodicThirdsFeature(self):
         from music21 import stream
@@ -4136,7 +4136,7 @@ class Test(unittest.TestCase):
 
         fe = features.jSymbolic.MelodicThirdsFeature(s)
         f = fe.extract()
-        self.assertEqual(f.vector, [1 / 6])
+        self.assertEqual(f.vector, [1/6])
 
     def testMelodicFifthsFeature(self):
         from music21 import stream
@@ -4153,7 +4153,7 @@ class Test(unittest.TestCase):
 
         fe = features.jSymbolic.MelodicFifthsFeature(s)
         f = fe.extract()
-        self.assertEqual(f.vector, [2 / 6])
+        self.assertEqual(f.vector, [2/6])
 
     def testMelodicTritonesFeature(self):
         from music21 import stream
@@ -4170,7 +4170,7 @@ class Test(unittest.TestCase):
 
         fe = features.jSymbolic.MelodicTritonesFeature(s)
         f = fe.extract()
-        self.assertEqual(f.vector, [1 / 6])
+        self.assertEqual(f.vector, [1/6])
 
     def testMelodicOctavesFeature(self):
         from music21 import stream
@@ -4187,7 +4187,7 @@ class Test(unittest.TestCase):
 
         fe = features.jSymbolic.MelodicOctavesFeature(s)
         f = fe.extract()
-        self.assertEqual(f.vector, [1 / 6])
+        self.assertEqual(f.vector, [1/6])
 
     def testDirectionOfMotionFeature(self):
         from music21 import stream
@@ -4254,7 +4254,7 @@ class Test(unittest.TestCase):
             s.append(note.Note(copy.deepcopy(p)))
         fe = features.jSymbolic.DurationOfMelodicArcsFeature(s)
         f = fe.extract()
-        self.assertAlmostEqual(f.vector[0], 8 / 5)
+        self.assertAlmostEqual(f.vector[0], 8/5)
 
     def testSizeOfMelodicArcsFeature(self):
         from music21 import stream
