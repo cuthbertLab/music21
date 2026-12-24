@@ -677,7 +677,7 @@ class Residual:
 
     def _sortKey(self):
         '''
-        Sort by m, then shift; if those are equal, a negated Residual comes first.
+        Give a key that allows Residuals to be sorted with each other.
 
         >>> sieve.Residual(3, 2)._sortKey()
         (3, 2, 0)
