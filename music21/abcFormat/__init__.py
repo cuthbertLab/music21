@@ -2262,8 +2262,8 @@ class ABCHandler:
                 continue
 
             # a letter that could be a note (or w), or any letter before a double colon,
-            # must be at the start of a line; others, such as M: or X:, cannot be music,
-            # so are accepted after a barline too.
+            # must be at the start of a line (ABC 2.1 section 3); others, such as M: or X:,
+            # are accepted after a barline too, as in testFiles.testPrimitive.
             if (self.startsMetadata(c, cNext, cNextNext)
                     and ((c not in 'ABCDEFGw' and cNextNext != ':') or self._atLineStart())):
                 # collect until end of line; add one to get line break
@@ -4126,7 +4126,7 @@ class Test(unittest.TestCase):
         # indented fields, and a byte-order mark before the first, are still metadata
         self.assertEqual(sources('X:1\n  A:Someplace\n\tw:la la\nA B'),
                          ['X:1', 'A:Someplace', 'w:la la', 'A', 'B'])
-        # M: cannot be music, so is still metadata after a barline
+        # M: is still metadata after a barline, as in testFiles.testPrimitive
         self.assertEqual(sources('A B|M:9/8\nA B'), ['A', 'B', '|', 'M:9/8', 'A', 'B'])
         self.assertEqual(sources('\ufeffX:1\nA B'), ['X:1', 'A', 'B'])
 
