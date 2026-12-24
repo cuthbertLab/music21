@@ -165,14 +165,8 @@ class Test(unittest.TestCase):
             lc = corpus.corpora.LocalCorpus(name)
             self.assertEqual(lc.cacheFilePath, rootTempDir / f'local-{name}.p.gz')
 
-    # def testSearch12(self):
-    #     # searching virtual entries
-    #     searchResults = corpus.search('coltrane', field='composer')
-    #     self.assertGreater(len(searchResults), 0)
-    #     # returns items in pairs: url and work number
-    #     self.assertEqual(searchResults[0].sourcePath,
-    #         'http://impromastering.com/uploads/transcription_file/'
-    #         + 'file/196/Giant_Steps__John_Coltrane_C.xml')
+    def testLocalCorpusCanBeNamedVirtual(self):
+        self.assertEqual(corpus.corpora.LocalCorpus('virtual').name, 'virtual')
 
     # def testGetWorkList(self):
     #     self.assertGreaterEqual(len(corpus.corpora.CoreCorpus().getPaths('.md')), 38)

@@ -42,7 +42,7 @@ def cacheMetadata(corpusNames=None,
     localCorporaNames = manager.listLocalCorporaNames(skipNone=True)
 
     if corpusNames is None:
-        corpusNames = localCorporaNames[:] + ['local', 'core', ]  # + 'virtual']
+        corpusNames = localCorporaNames[:] + ['local', 'core']
 
     if not common.isIterable(corpusNames):
         corpusNames = (corpusNames,)
@@ -54,7 +54,6 @@ def cacheMetadata(corpusNames=None,
     failingFilePaths = []
 
     # the core cache is based on local files stored in music21
-    # (no-longer-existent virtual is on-line)
     for corpusName in corpusNames:
         corpusObject = manager.fromName(corpusName)
         failingFilePaths += corpusObject.cacheMetadata(useMultiprocessing, verbose, timer)

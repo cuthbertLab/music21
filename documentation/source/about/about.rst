@@ -201,8 +201,7 @@ To the best of our knowledge, the music (if not the encodings)
 in the corpus are either out of copyright
 in the United States and/or are licensed for non-commercial use.  We also
 aim to have all files out of copyright in the EU and Canada as well.
-These works, along with any works linked
-to in the virtual corpus, may or may not be free in your jurisdiction.
+These works may or may not be free in your jurisdiction.
 If you believe this message to be in
 error regarding one or more works please contact Michael Cuthbert at
 the address provided on the contact page.

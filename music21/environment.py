@@ -12,7 +12,7 @@
 The environment module describes an object for accessing and setting
 variables related to the user's music21 environment. Such variables include
 the location of external applications such as MusicXML readers (e.g. MuseScore),
-whether music21 is allowed to download files directly (via the virtual corpus),
+whether music21 is allowed to download files directly,
 and other settings.
 
 Additional documentation for and examples of using this module are found in

@@ -691,7 +691,7 @@ class MetadataBundle(prebase.ProtoM21Object):
         of a named local corpus or None.
 
         The names 'core' and 'local' refer to the core and local
-        corpora respectively: (virtual corpus is currently offline)
+        corpora respectively:
 
         >>> metadata.bundles.MetadataBundle().name is None
         True
@@ -1270,7 +1270,7 @@ class MetadataBundle(prebase.ProtoM21Object):
         r'''
         Validate each metadata entry in a metadata bundle.
 
-        If the entry represents a non-virtual corpus asset, test that its
+        If the entry represents a corpus asset, test that its
         source path is locatable on disk.  If not, remove the metadata entry
         from the metadata bundle.
         '''

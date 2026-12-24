@@ -979,18 +979,10 @@ class AskAutoDownload(SelectFromList):
                 'be used for commercial uses or have other restrictions: please see the '
                 'licenses embedded in individual compositions or directories for more details.',
                 ' ',
-                'In addition to the corpus distributed with music21, other pieces are not '
-                'included in this distribution, but are indexed as links to other web sites '
-                'where they can be downloaded (the "virtual corpus"). If you would like, music21 '
-                'can help your computer automatically resolve these links and bring them to your '
-                'hard drive for analysis. '
-                # 'See corpus/virtual.py for a list of sites that music21 '
-                # 'might index.',
-                ' ',
                 'To the best of our knowledge, the music (if not the encodings) in the corpus are '
                 'either out of copyright in the United States and/or are licensed for '
-                'non-commercial use. These works, along with any works linked to in the virtual '
-                'corpus, may or may not be free in your jurisdiction. If you believe this message '
+                'non-commercial use. These works may or may not be free in your jurisdiction. '
+                'If you believe this message '
                 'to be in error regarding one or more works please contact '
                 'Michael Cuthbert at michael.asato.cuthbert@gmail.com',
                 ' ',
@@ -1006,7 +998,7 @@ class AskAutoDownload(SelectFromList):
         else:
             return [
                 'Acknowledge these terms and allow music21 to aid in finding pieces in the corpus',
-                'Acknowledge these terms and block the virtual corpus',
+                'Acknowledge these terms and block automatic downloads',
                 'Do not agree to these terms and will not use music21 (agreeing to the terms of '
                 + 'the corpus is mandatory for using the system).'
             ]
