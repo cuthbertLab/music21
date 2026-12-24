@@ -3693,13 +3693,27 @@ class Test(unittest.TestCase):
         self.assertEqual(n1.getOffsetBySite(s), 1.0)
         self.assertEqual(n2.getOffsetBySite(s), 2.0)
 
-    def testInsertAndShiftListDoesNotWarn(self):
+    def testInsertAndShiftListOfTuples(self):
+        n1 = note.Note('G')
+        n2 = note.Note('F#')
+        shifted = note.Note('C')
+        s = Stream()
+        s.insert(1.0, shifted)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            s.insertAndShift([(1.0, n1), (2.0, n2)])
+            s.insertAndShift([])
+        self.assertEqual([(el.offset, el) for el in s],
+                         [(1.0, n1), (2.0, n2), (3.0, shifted)])
+
+    def testInsertAndShiftFlatListDeprecated(self):
         n1 = note.Note('G')
         n2 = note.Note('F#')
         s = Stream()
-        with warnings.catch_warnings():
-            warnings.simplefilter('error')
+        with self.assertWarnsRegex(Music21DeprecationWarning, 'insertAndShift.*v12') as cm:
             s.insertAndShift([1.0, n1, 2.0, n2])
+        self.assertEqual(cm.filename, __file__)
+        self.assertEqual(len(cm.warnings), 1)
         self.assertEqual([(el.offset, el) for el in s], [(1.0, n1), (2.0, n2)])
 
     def testInsertAndShiftBasic(self):
@@ -3827,15 +3841,14 @@ class Test(unittest.TestCase):
             itemList = []
             o = insertOffset
             while o < insertOffset + qL:
-                itemList.append(o)
-                itemList.append(copy.deepcopy(nAlter))
+                itemList.append((o, copy.deepcopy(nAlter)))
                 o += 0.25
             # environLocal.printDebug(['itemList', itemList])
 
             sProc.insertAndShift(itemList)
             self.assertEqual(sProc.highestOffset, newHighOffset)
             self.assertEqual(sProc.highestTime, newHighTime)
-            self.assertEqual(len(sProc), len(s) + len(itemList) / 2)
+            self.assertEqual(len(sProc), len(s) + len(itemList))
 
     def testMetadataOnStream(self):
 

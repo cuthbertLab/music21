@@ -2808,14 +2808,14 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         >>> n1.getOffsetBySite(st2)
         41.0
 
-        In single argument form with a list, the list should contain pairs that alternate
-        offsets and items; the method then, obviously, inserts the items
+        In single argument form with a list, the list should contain tuples of
+        `(offset, element)`; the method then, obviously, inserts the items
         at the specified offsets:
 
         >>> n1 = note.Note('G-')
         >>> n2 = note.Note('F-')
         >>> st3 = stream.Stream()
-        >>> st3.insertAndShift([1.0, n1, 2.0, n2])
+        >>> st3.insertAndShift([(1.0, n1), (2.0, n2)])
         >>> n1.getOffsetBySite(st3)
         1.0
         >>> n2.getOffsetBySite(st3)
@@ -2833,7 +2833,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         >>> n1 = note.Note('G', type='half')
         >>> st4 = stream.Stream()
         >>> st4.repeatAppend(n1, 3)
-        >>> st4.insertAndShift([2.0, note.Note('e'), 4.0, note.Note('f')])
+        >>> st4.insertAndShift([(2.0, note.Note('e')), (4.0, note.Note('f'))])
         >>> st4.show('text')
         {0.0} <music21.note.Note G>
         {2.0} <music21.note.Note E>
@@ -2843,6 +2843,10 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         As an FYI, there is no removeAndShift() function, so the opposite of
         insertAndShift(el) is remove(el, shiftOffsets=True).
+
+        * Changed in v11: a list should contain `(offset, element)` tuples.
+        * Deprecated in v11: a list that alternates offsets and elements; will be
+          removed in v12.
         '''
         # need to find the highest time after the insert
         if itemOrNone is not None:  # we have an offset and an element
@@ -2852,19 +2856,27 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             lowestOffsetInsert = offset
             highestTimeInsert = offset + qL
         elif itemOrNone is None and isinstance(offsetOrItemOrList, list):
+            if not offsetOrItemOrList:
+                return
+            if not isinstance(offsetOrItemOrList[0], tuple):
+                # Deprecated as of v11, to be removed in v12.
+                warnings.warn(
+                    'Stream.insertAndShift() with a list that alternates offsets and '
+                    + 'elements is deprecated and will be removed in v12; use a list of '
+                    + 'tuples: [(offset, element), (offset, element)].',
+                    exceptions21.Music21DeprecationWarning,
+                    stacklevel=2)
+                offsetOrItemOrList = list(
+                    zip(offsetOrItemOrList[::2], offsetOrItemOrList[1::2], strict=True))
+
             # need to find which has the highest endtime (combined offset and dur)
-            insertList = offsetOrItemOrList
             highestTimeInsert = 0.0
             lowestOffsetInsert = None
-            i = 0
-            while i < len(insertList):
-                o = insertList[i]
-                e = insertList[i + 1]
+            for o, e in offsetOrItemOrList:
                 qL = e.duration.quarterLength
                 highestTimeInsert = max(highestTimeInsert, o + qL)
                 if lowestOffsetInsert is None or o < lowestOffsetInsert:
                     lowestOffsetInsert = o
-                i += 2
         else:  # using native offset
             # if hasattr(offsetOrItemOrList, 'duration'):
             insertObject = offsetOrItemOrList
@@ -2926,10 +2938,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         # after shifting all the necessary elements, append new ones
         # these will not be in order
         self.coreElementsChanged()
-        if itemOrNone is None and isinstance(offsetOrItemOrList, list):
-            self.insert(list(zip(offsetOrItemOrList[::2], offsetOrItemOrList[1::2])))
-        else:
-            self.insert(offsetOrItemOrList, itemOrNone)
+        self.insert(offsetOrItemOrList, itemOrNone)
 
     # --------------------------------------------------------------------------
     # searching and replacing routines
