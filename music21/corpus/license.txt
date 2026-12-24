@@ -18,13 +18,15 @@ website. If you decide to do so, you are acknowledging that the
 corpus is legally allowed to be used in your jurisdiction and that you agree to
 use it within the bounds of the license for each individual composition or repertory.
 
-To the best of our knowledge, the each piece of music in the corpus is 
+To the best of our knowledge, each piece of music in the corpus is 
 either out of copyright in the United States or is licensed for use, though there may be
 restrictions on commercial use.
 The encodings may be under copyright but have been licensed for use, though there may be
 restrictions on commercial use.
-These works may or may not be 
-free in your jurisdiction. If you believe this message to be in error regarding one 
-or more works please contact Michael Scott Asato Cuthbert at the address provided on the contact page.
+We aim to have all files be available for similar use in the EU, Canada, and most of
+the rest of the world as well. However, there may be works that are not free in your
+jurisdiction and you should consult your own legal guidance to be sure.
+If you believe this message to be in error regarding one
+or more works please contact Michael Scott Asato Cuthbert at michael.asato.cuthbert@gmail.com.
 
 

@@ -82,10 +82,12 @@ keep the LICENSE file and copyright statements.
 The license applies to all code files that are new to music21 along with
 documentation. Externally provided software (including the MIT-licensed 
 Lilypond/MusicXML test Suite) may have other licenses.  The encoded
-musical scores in the corpus have their own copyrights and licenses. The
-underlying music is believed to be in the public domain in the US, EU, and
-Canada (and most of the world) and the encodings are also either public domain
-or used by permission. For those needing a strict BSD-license of all parts of
+musical scores in the corpus have their own copyrights and licenses: see
+[music21/corpus/license.txt](music21/corpus/license.txt). The
+music is either out of copyright or licensed for use in the US and the encodings
+have been licensed for inclusion. We aim for similar usages in the EU, Canada, and
+most other jurisdictions. (Again see the corpus's license.txt for more information).
+For those needing a strict BSD-license of all parts of
 the music21 system, a no-corpus version of `music21` is available also on GitHub
 or from the FreeBSD repo.
 
