@@ -19,6 +19,9 @@
   quote for nested strings, e.g. `f'the value is {d["key"]}'`, not
   `f"the value is {d["key"]}"`. This is pinned in `pyproject.toml` via
   `[tool.ruff.format] nested-string-quote-style = "alternating"`.
+- Fractions of two integer literals have no spaces around the slash: `1/3`, `offset + 2/3`.
+  All other arithmetic has spaces: `a / b`, `d / 2`, `1.0 / 3`, `x * 7 / 12`.
+  Lint does not check this.
 - Never `eval` or `global`, or a trick that does the same thing.
 - Imports: standard library first, then music21 modules, one per line, alphabetical.
 - New modules open with the `# Name: / # Purpose: / # Authors: / # Copyright: / # License:`

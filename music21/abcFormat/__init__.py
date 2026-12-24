@@ -91,6 +91,7 @@ from music21 import environment
 from music21 import exceptions21
 from music21 import prebase
 
+from music21.abcFormat import testFiles
 from music21.abcFormat import translate
 
 if t.TYPE_CHECKING:
@@ -3584,8 +3585,6 @@ class Test(unittest.TestCase):
         testCopyAll(self, globals())
 
     def testTokenization(self):
-        from music21.abcFormat import testFiles
-
         for (tf, countTokens, noteTokens, chordTokens) in [
             (testFiles.fyrareprisarn, 241, 152, 0),
             (testFiles.mysteryReel, 192, 153, 0),
@@ -3637,8 +3636,6 @@ class Test(unittest.TestCase):
         self.assertEqual(rePitchName.findall(src)[0], 'A')
 
     def testTokenProcessMetadata(self):
-        from music21.abcFormat import testFiles
-
         # noinspection SpellCheckingInspection
         for (tf, titleEncoded, meterEncoded, keyEncoded) in [
             (testFiles.fyrareprisarn, 'Fyrareprisarn', '3/4', 'F'),
@@ -3663,8 +3660,6 @@ class Test(unittest.TestCase):
                         self.assertEqual(token.data, keyEncoded)
 
     def testTokenProcess(self):
-        from music21.abcFormat import testFiles
-
         for tf in [
             testFiles.fyrareprisarn,
             testFiles.mysteryReel,
@@ -3699,8 +3694,6 @@ class Test(unittest.TestCase):
         self.assertEqual(an.getPitchName('_B'), ('B-4', True))
 
     def testSplitByMeasure(self):
-
-        from music21.abcFormat import testFiles
 
         ah = ABCHandler()
         ah.process(testFiles.hectorTheHero)
@@ -3767,8 +3760,6 @@ class Test(unittest.TestCase):
                 self.assertEqual(ahm[i].rightBarToken.src, right)
 
     def testMergeLeadingMetaData(self):
-        from music21.abcFormat import testFiles
-
         # a case of leading and trailing metadata
         ah = ABCHandler()
         ah.process(testFiles.theBeggerBoy)
@@ -3818,8 +3809,6 @@ class Test(unittest.TestCase):
         self.assertTrue(mergedHandlers[0].hasNotes())
 
     def testSplitByReferenceNumber(self):
-        from music21.abcFormat import testFiles
-
         # a case of leading and trailing metadata
         ah = ABCHandler()
         ah.process(testFiles.theBeggerBoy)
@@ -3886,7 +3875,6 @@ class Test(unittest.TestCase):
         self.assertEqual(len(ah), 101)
 
     def testSlurs(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.slurTest)
         self.assertEqual(len(ah), 70)  # number of tokens
@@ -3925,13 +3913,11 @@ class Test(unittest.TestCase):
         ])
 
     def testTies(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.tieTest)
         self.assertEqual(len(ah), 73)  # number of tokens
 
     def testCresc(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.crescTest)
         self.assertEqual(len(ah), 75)
@@ -3943,7 +3929,6 @@ class Test(unittest.TestCase):
         self.assertEqual(i, 1)
 
     def testDim(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.dimTest)
         self.assertEqual(len(ah), 75)
@@ -3955,13 +3940,11 @@ class Test(unittest.TestCase):
         self.assertEqual(i, 1)
 
     def testStaccato(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.staccTest)
         self.assertEqual(len(ah), 80)
 
     def testBow(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.bowTest)
         self.assertEqual(len(ah), 83)
@@ -3977,7 +3960,6 @@ class Test(unittest.TestCase):
         self.assertEqual(downBows, 1)
 
     def testAcc(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.accTest)
         # noinspection SpellCheckingInspection
@@ -4088,7 +4070,6 @@ class Test(unittest.TestCase):
         self.assertEqual(k, 2)
 
     def testGrace(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.graceTest)
         self.assertEqual(len(ah), 85)
@@ -4106,7 +4087,6 @@ class Test(unittest.TestCase):
             )
 
     def testGuineaPig(self):
-        from music21.abcFormat import testFiles
         ah = ABCHandler()
         ah.process(testFiles.guineapigTest)
         self.assertEqual(len(ah), 105)
