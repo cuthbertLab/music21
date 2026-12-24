@@ -435,6 +435,8 @@ Removed and deprecated
        ``partTree`` is ``scoreTree.toPartwiseTimespanTrees()[part]``
    * - ``s.offsetMap(srcObj=other)``
      - ``other.offsetMap()``
+   * - ``corpus.virtual``, ``CorpusWork.virtual``
+     - ``converter.parse(url)``
 
 .. list-table:: Deprecated in v11 (removed in v12 unless noted)
    :header-rows: 1
