@@ -367,7 +367,9 @@ For developers
   compared with a different type, so the other object's ``__eq__`` gets a turn.
 * The test runners import modules the normal way, so a module's tests no
   longer need ``from music21.key import KeySignature`` to compare types.
-* ``music21.test.testSingleCoreAll`` is now ``music21.test.singleCoreAll``.
+* ``music21.test.testSingleCoreAll`` is now ``music21.test.singleCoreAll``, and
+  the other ``test`` modules lose their prefix too: ``test.testRunner`` is
+  ``test.runner``, ``test.test_pitch`` is ``test.pitch``.
 * AI agents get their own instructions, skills and shared memory in
   ``AGENTS.md`` and ``.agents/``.
 * ``from music21 import *`` no longer brings in ``__version__``, ``VERSION``, or

@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:         testLint.py
+# Name:         lint.py
 # Purpose:      Controller for all lint based testing.
 #
 # Authors:      Christopher Ariza
