@@ -98,14 +98,20 @@ def iterateCorpora(returnObjects=True):
     local
 
     * New in v3.
+    * Changed in v11: includes local corpora that have not been saved.
     '''
+    localNames = listLocalCorporaNames()
+    for name, paths in corpora.LocalCorpus._temporaryLocalPaths.items():
+        if paths and name != 'local' and name not in localNames:
+            localNames.append(name)
+
     if returnObjects is True:
         yield corpora.CoreCorpus()
-        for cn in listLocalCorporaNames():
+        for cn in localNames:
             yield corpora.LocalCorpus(cn)
     else:
         yield corpora.CoreCorpus().name
-        for cn in listLocalCorporaNames():
+        for cn in localNames:
             if cn is None:
                 yield 'local'
             else:
@@ -135,12 +141,8 @@ def getWork(
         mxlWorkName = os.path.splitext(workNameJoined)[0] + '.mxl'
         addXMLWarning = True
 
-    # iterateCorpora only knows the corpora in the user settings
-    localCorpora = [corpora.LocalCorpus(name) for name in corpora.LocalCorpus._temporaryLocalPaths]
-    unsavedCorpora = [lc for lc in localCorpora if not lc.existsInSettings]
-
     filePaths = None
-    for corpusObject in [*iterateCorpora(), *unsavedCorpora]:
+    for corpusObject in iterateCorpora():
         workList = corpusObject.getWorkList(workName,
                                             movementNumber,
                                             fileExtensions=fileExtensions)

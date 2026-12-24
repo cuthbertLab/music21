@@ -6,8 +6,7 @@
 #               Michael Scott Asato Cuthbert
 #               Joséphine Wolf Oberholtzer
 #
-# Copyright:    Copyright © 2010, 2012-14, '17, '19-20, '26
-#               Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 from __future__ import annotations
@@ -1477,6 +1476,11 @@ class Test(unittest.TestCase):
             with mock.patch('music21.corpus.parse') as corpusParse:
                 scoreEntry.parse()
             corpusParse.assert_called_once_with(scoreEntry.sourcePath)
+
+            self.assertIn(lc.name, manager.iterateCorpora(returnObjects=False))
+            self.assertEqual(len(manager.search('mine.mxl', field='sourcePath')), 1)
+            lc.removePath(corpusDir)
+            self.assertNotIn(lc.name, manager.iterateCorpora(returnObjects=False))
 
     def testParseEntryFromCoreCorpus(self):
         entry = demo_bundle('core').search('bwv66.6')[0]
