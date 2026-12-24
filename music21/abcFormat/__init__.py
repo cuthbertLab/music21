@@ -139,7 +139,7 @@ _pitchTranslationCache: dict[tuple[str, str, str], tuple[str, bool|None]] = {}
 
 # ------------------------------------------------------------------------------
 # note inclusion of w: for lyrics
-reMetadataTag = re.compile('[A-Zw]:')
+reMetadataTag = re.compile('[A-Za-z]:')
 rePitchName = re.compile('[a-gA-Gz]')
 reChordSymbol = re.compile('"[^"]*"')  # non-greedy
 reChord = re.compile('[.*?]')  # non-greedy
@@ -266,7 +266,7 @@ class ABCMetadata(ABCToken):
         '''
         Called before contextual adjustments and needs
         to have access to data.  Divides a token into
-        .tag (a single capital letter or w) and .data representations.
+        .tag (a single letter) and .data representations.
 
         >>> x = abcFormat.ABCMetadata('T:tagData')
         >>> x.preParse()
@@ -2121,20 +2121,20 @@ class ABCHandler:
     @staticmethod
     def startsMetadata(c: str,
                        cNext: str|None,
-                       cNextNext: str|None) -> bool:
+                       cNextNext: str|None,
+                       *,
+                       inHeader: bool = True) -> bool:
         '''
-        Returns True if this context describes the start of a metadata section, like
+        Returns True if this context, at the start of a line,
+        describes the start of a metadata section (an "information field"), like
 
         A:something
 
-        Metadata: capital letter, with next char as ':' and some following character
+        Metadata: a letter, with next char as ':'
 
         >>> ah = abcFormat.ABCHandler
         >>> ah.startsMetadata('A', ':', 's')
         True
-
-        lowercase w: is a special case for lyric defs
-
         >>> ah.startsMetadata('w', ':', 's')
         True
 
@@ -2143,36 +2143,48 @@ class ABCHandler:
         >>> ah.startsMetadata('A', ' ', 's')
         False
 
-        Pipe or colon after colon indicates not metadata (bar info).
-        For example, we need to avoid misinterpreting repeat bars as metadata,
-        e.g. `dAG FED:|2 dAG FGA|`
+        After the header (which ends with `K:`), letters that could be notes, rests, or
+        spacers are not metadata, so `A:|` and `A::` are a note and a repeat.
 
-        This is incorrect, but we can avoid it by
-        looking for a leading pipe or colon and returning False.
-
-        >>> ah.startsMetadata('A', ':', '|')
+        >>> ah.startsMetadata('A', ':', '|', inHeader=False)
         False
-
-        >>> ah.startsMetadata('A', ':', ':')
+        >>> ah.startsMetadata('A', ':', ':', inHeader=False)
         False
+        >>> ah.startsMetadata('N', ':', ':', inHeader=False)
+        True
 
-        >>> ah.startsMetadata('A', ':', None)
+        `X:` in the body begins the next tune.
+
+        >>> ah.startsMetadata('X', ':', '2', inHeader=False)
+        True
+
+        See https://abcnotation.com/wiki/abc:standard:v2.1#information_fields
+
+        * Changed in v11: follows the ABC 2.1 standard; added `inHeader`.
+        '''
+        if cNext != ':' or not (c.isascii() and c.isalpha()):
+            return False
+        if inHeader:
+            return True
+        if c == 'X':
+            return cNextNext not in ('|', ':')
+        return c not in 'ABCDEFGYZabcdefgxyz'
+
+    def _startsLine(self) -> bool:
+        '''
+        Returns True if only whitespace precedes the current position on its line.
+
+        >>> ah = abcFormat.ABCHandler()
+        >>> ah.strSrc = 'G2 H::'
+        >>> ah.pos = 0
+        >>> ah._startsLine()
+        True
+        >>> ah.pos = 3
+        >>> ah._startsLine()
         False
         '''
-        # TODO: metadata should also be required to be at start of line
-        #     (whitespace is okay)
-        if cNext != ':':
-            return False
-        elif cNextNext is None:
-            return False
-        elif cNextNext in ('|', ':'):
-            return False
-        elif c == 'w':
-            return True  # special case, w:...
-        elif c.isalpha() and c.isupper():
-            return True
-        return False
-
+        lineStart = self.strSrc.rfind('\n', 0, self.pos) + 1
+        return not self.strSrc[lineStart:self.pos].strip()
 
     def tokenize(self, strSrc: str) -> None:
         '''
@@ -2221,6 +2233,7 @@ class ABCHandler:
         accidentalized: dict[str, str] = {}
         accidental: str = ''
         abcPitch: str = ''  # ABC substring defining any pitch within the current token
+        inHeader = True  # a tune's header runs from X: through K:
 
         while self.pos < self.srcLen - 1:
             self.pos += 1
@@ -2238,13 +2251,19 @@ class ABCHandler:
                 self.processComment()
                 continue
 
-            if self.startsMetadata(c, cNext, cNextNext):
+            if (cNext == ':'
+                    and self._startsLine()
+                    and self.startsMetadata(c, cNext, cNextNext, inHeader=inHeader)):
                 # collect until end of line; add one to get line break
                 j = self._getNextLineBreak(self.strSrc, self.pos)
                 self.skipAhead = j - (self.pos + 1)
                 self.currentCollectStr = self.strSrc[self.pos:j].strip()
                 # environLocal.printDebug(['got metadata:', repr(self.currentCollectStr)])
                 self.tokens.append(ABCMetadata(self.currentCollectStr))
+                if c == 'X':
+                    inHeader = True
+                elif c == 'K':
+                    inHeader = False
                 continue
 
             # get bars: if not a space and not alphanumeric
@@ -2848,7 +2867,7 @@ class ABCHandler:
         the tune is available under the dictionary entry None.
 
         >>> abcStr = 'X:5\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
-        >>> abcStr += 'X:6\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
+        >>> abcStr += '\nX:6\nM:6/8\nL:1/8\nK:G\nB3 A3 | G6 | B3 A3 | G6 ||'
         >>> ah = abcFormat.ABCHandler()
         >>> junk = ah.process(abcStr)
         >>> len(ah)
@@ -4081,6 +4100,41 @@ class Test(unittest.TestCase):
                 ['E', 'F', 'G', 'A', ':|', '|:', 'B', 'c'],
                 src,
             )
+
+    def testMetadataValueStartsWithColon(self):
+        # corpus: oneills1850/1781-1800.abc
+        ah = ABCHandler()
+        ah.tokenize('N::1st Setting\nK:G\nG A')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['N::1st Setting', 'K:G', 'G', 'A'],
+        )
+
+    def testDoubleRepeatAfterFermata(self):
+        # corpus: ryansMammoth/EyesRight.abc
+        ah = ABCHandler()
+        ah.tokenize('B G2 H::\nc d')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['B', 'G2', ':|', '|:', 'c', 'd'],
+        )
+
+    def testNoteLettersAreFieldsOnlyInHeader(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nC::anon.\nK:C\nC D\nC::E\nX:2\nC:|anon.|\nK:C\nA:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'C::anon.', 'K:C', 'C', 'D', 'C', ':|', '|:', 'E',
+             'X:2', 'C:|anon.|', 'K:C', 'A', ':|'],
+        )
+
+    def testLowercaseFields(self):
+        ah = ABCHandler()
+        ah.tokenize('X:1\nK:C\nr:a remark\nC D\nw:|la la\nc:|')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'K:C', 'r:a remark', 'C', 'D', 'w:|la la', 'c', ':|'],
+        )
 
     def testGuineaPig(self):
         ah = ABCHandler()
