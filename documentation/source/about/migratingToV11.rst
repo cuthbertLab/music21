@@ -261,6 +261,10 @@ Durations and sorting
   quarterLengths match; type, dots and tuplets are free to be re-expressed.
 * ``FrozenDuration('half')`` equals ``Duration('half')``, and
   ``FrozenDuration.unfreeze()`` returns a Duration that can be changed.
+* Lengths such as 5/6 and 11/3 are tied notes under a simple tuplet, not one note
+  under an odd one: ``Duration(5/6)`` is a triplet quarter tied to a triplet 16th,
+  so its ``type`` is ``'complex'``, not ``'quarter'``.  For the old form, set
+  ``d.forceSingleComponent = True`` before reading ``type`` or ``tuplets``.
 * ``sorting.SortTuple`` is a modern NamedTuple.  ``priority`` and
   ``classSortOrder`` may be floats, and ``modify()`` with a bad field name
   raises ``ValueError``.

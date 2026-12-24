@@ -679,9 +679,18 @@ class Test(unittest.TestCase):
         # Use GEX to go through wellformed object conversion
         gex = GeneralObjectExporter(s)
         tree = et_fromstring(gex.parse().decode('utf-8'))
-        # 3 sixteenth-triplets + 2 sixteenth-triplets
-        # tuplet start, tuplet stop, tuplet start, tuplet stop
-        self.assertEqual(len(tree.findall('.//tuplet')), 4)
+        # quarter-triplet + sixteenth-triplet: tuplet start, tuplet stop
+        self.assertEqual(len(tree.findall('.//tuplet')), 2)
+
+    def testTupletBracketsRemadeAfterSplit(self):
+        # the last sixteenth is bracketed before the first note is split
+        s = stream.Stream()
+        s.append([note.Note(quarterLength=ql) for ql in (5/6, 1/6, 1.0)])
+        tree = et_fromstring(GeneralObjectExporter(s).parse().decode('utf-8'))
+        self.assertEqual([el.text for el in tree.findall('.//type')],
+                         ['quarter', '16th', '16th', 'quarter'])
+        self.assertEqual([el.get('type') for el in tree.findall('.//tuplet')],
+                         ['start', 'stop'])
 
     def testFullMeasureRest(self):
         s = converter.parse('tinynotation: 9/8 r1')

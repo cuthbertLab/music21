@@ -575,27 +575,18 @@ def quarterConversion(
                             tuplet=None)
 
 
-    Since tuplets apply to the entire Duration (since v2), multiple small components may be needed:
+    Since tuplets apply to the entire Duration (since v2), multiple components may be needed:
 
     Duration > 1.0 QL:
 
     >>> duration.quarterConversion(7/3)
-    QuarterLengthConversion(components=(DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5)),
+    QuarterLengthConversion(components=(DurationTuple(type='half', dots=2, quarterLength=3.5),),
                             tuplet=<music21.duration.Tuplet 3/2/eighth>)
 
     Duration < 1.0 QL:
 
     >>> duration.quarterConversion(5/6)
-    QuarterLengthConversion(components=(DurationTuple(type='16th', dots=0, quarterLength=0.25),
-                                        DurationTuple(type='16th', dots=0, quarterLength=0.25),
-                                        DurationTuple(type='16th', dots=0, quarterLength=0.25),
-                                        DurationTuple(type='16th', dots=0, quarterLength=0.25),
+    QuarterLengthConversion(components=(DurationTuple(type='quarter', dots=0, quarterLength=1.0),
                                         DurationTuple(type='16th', dots=0, quarterLength=0.25)),
                             tuplet=<music21.duration.Tuplet 3/2/16th>)
 
@@ -632,17 +623,8 @@ def quarterConversion(
     Another > 1.0 QL case, but over 3.0QL to catch "closest smaller type" being dotted:
 
     >>> duration.quarterConversion(11/3)
-    QuarterLengthConversion(components=(DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5),
-                                        DurationTuple(type='eighth', dots=0, quarterLength=0.5)),
+    QuarterLengthConversion(components=(DurationTuple(type='whole', dots=0, quarterLength=4.0),
+                                        DurationTuple(type='quarter', dots=1, quarterLength=1.5)),
                             tuplet=<music21.duration.Tuplet 3/2/eighth>)
     '''
     # this is a performance-critical operation that has been highly optimized for speed
@@ -720,8 +702,8 @@ def quarterConversion(
                         * tup.numberNotesActual
                     )
                     numComponentsTotal = numComponentsLargestType + numComponentsRemainder
-                    components = [tup.durationActual for i in range(0, numComponentsTotal)]
-                    return QuarterLengthConversion(tuple(components), tup)
+                    writtenLength = numComponentsTotal * tup.durationActual.quarterLength
+                    return QuarterLengthConversion(quarterConversion(writtenLength).components, tup)
 
     # Is it made up of many small types?
     # cannot recursively call, because tuplets are not possible at this stage.
@@ -4275,18 +4257,18 @@ class Test(unittest.TestCase):
         # BUG: The "total" QL is being annotated on each component QL.
         # Fix in fullName()?
         self.assertEqual(
-            ('16th Triplet (5/6 QL) tied to ' * 4)
+            'Quarter Triplet (5/6 QL) tied to '
             + '16th Triplet (5/6 QL) (5/6 total QL)',
             Duration(fractions.Fraction(5 / 6)).fullName
         )
         self.assertEqual(
-            ('32nd Triplet (5/12 QL) tied to ' * 4)
+            'Eighth Triplet (5/12 QL) tied to '
             + '32nd Triplet (5/12 QL) (5/12 total QL)',
             Duration(fractions.Fraction(5 / 12)).fullName
         )
         self.assertEqual(
-            ('Dotted Eighth Quintuplet (6 3/5 QL) tied to ' * 10)
-            + 'Dotted Eighth Quintuplet (6 3/5 QL) (6 3/5 total QL)',
+            'Breve Quintuplet (6 3/5 QL) tied to '
+            + '16th Quintuplet (6 3/5 QL) (6 3/5 total QL)',
             Duration(fractions.Fraction(33 / 5)).fullName
         )
 
