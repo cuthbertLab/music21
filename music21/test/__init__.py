@@ -1,9 +1,10 @@
 '''
-Tests for music21.  Come v12, they leave the nest: `test` moves out of the inner
-`music21` directory to a sunny spot of its own!
+Tests for music21.  In v12 these will be moved up a directory (next to docs, making the
+inner music21 directory just for code and corpus).
 '''
 from __future__ import annotations
 
+# List and import every test module here or multiprocessTest will not run it.
 __all__ = [
     'base',
     'beam',
@@ -18,7 +19,7 @@ __all__ = [
     'serialization',
 ]
 
-# multiprocessTest skips any module here that is not imported
+# List and import every test module here or multiprocessTest will not run it.
 from music21.test import base
 from music21.test import beam
 from music21.test import chord

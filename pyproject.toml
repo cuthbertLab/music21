@@ -192,25 +192,14 @@ multiline-quotes = 'single'
 docstring-quotes = 'single'
 
 [tool.pytest.ini_options]
-addopts = ['--doctest-modules', '-p', 'music21.test.pytest_plugin']
-doctest_optionflags = ['NORMALIZE_WHITESPACE', 'ELLIPSIS']
-# defaults are test_*.py and *_test.py; add tests.py so that
-# music21's house style (e.g. stream/tests.py, humdrum/tests.py) is picked up
-# during directory-based collection.  music21/test modules are listed by name, since
-# others there (e.g. timeGraphs.py) should not be collected.  --doctest-modules collects
-# doctests from every .py regardless of this list.
-python_files = [
-    'test_*.py',
-    '*_test.py',
-    'tests.py',
-    'music21/test/base.py',
-    'music21/test/beam.py',
-    'music21/test/chord.py',
-    'music21/test/clef.py',
-    'music21/test/expressions.py',
-    'music21/test/interval.py',
-    'music21/test/metadata.py',
-    'music21/test/note.py',
-    'music21/test/pitch.py',
-    'music21/test/repeat.py',
+addopts = [
+    '--doctest-modules',
+    '-p', 'music21.test.pytest_plugin',
+    '--ignore=music21/test/performance.py',  # slow benchmarks
 ]
+doctest_optionflags = ['NORMALIZE_WHITESPACE', 'ELLIPSIS']
+# Look in every file, but collect only unittest.TestCase classes (which pytest always
+# collects) and doctests, not helpers such as testCopyAll().
+python_files = ['*.py']
+python_classes = []
+python_functions = []
