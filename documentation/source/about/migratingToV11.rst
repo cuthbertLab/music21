@@ -307,7 +307,8 @@ File formats
   ``common.fileTools.MAX_UNCOMPRESSED_BYTES`` (on ``fileTools``, not on
   ``common``).
 * **configure**: choosing MuseScore as the MusicXML reader also sets
-  ``musescoreDirectPNGPath``.
+  ``musescoreDirectPNGPath``.  ``configure.AskAutoDownload`` is gone; to let
+  ``converter.parse()`` read URLs, run ``environment.set('autoDownload', 'allow')``.
 
 
 figuredBass, features, tree

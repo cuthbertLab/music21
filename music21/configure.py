@@ -960,95 +960,6 @@ class SelectFromList(Dialog):
         return rawParsed
 
 
-class AskAutoDownload(SelectFromList):
-    '''
-    General class to select values from a list.
-    '''
-
-    def __init__(self, default=1, tryAgain=True, promptHeader=None):
-        super().__init__(default=default, tryAgain=tryAgain, promptHeader=promptHeader)
-
-    def _rawIntroduction(self):
-        '''
-        Return a multiline presentation of an introduction.
-        '''
-        return ['The BSD-licensed music21 software is distributed with a corpus of encoded '
-                'compositions which are distributed with the permission of the encoders '
-                '(and, where needed, the composers or arrangers) and where permitted under '
-                'United States copyright law. Some encodings included in the corpus may not '
-                'be used for commercial uses or have other restrictions: please see the '
-                'licenses embedded in individual compositions or directories for more details.',
-                ' ',
-                'To the best of our knowledge, the music (if not the encodings) in the corpus are '
-                'either out of copyright in the United States and/or are licensed for '
-                'non-commercial use. These works may or may not be free in your jurisdiction. '
-                'If you believe this message '
-                'to be in error regarding one or more works please contact '
-                'Michael Cuthbert at michael.asato.cuthbert@gmail.com',
-                ' ',
-                'Would you like to:'
-                ]
-
-    def _getValidResults(self, force=None):
-        '''
-        Just return number options.
-        '''
-        if force is not None:
-            return force
-        else:
-            return [
-                'Acknowledge these terms and allow music21 to aid in finding pieces in the corpus',
-                'Acknowledge these terms and block automatic downloads',
-                'Do not agree to these terms and will not use music21 (agreeing to the terms of '
-                + 'the corpus is mandatory for using the system).'
-            ]
-
-    def _evaluateUserInput(self, raw):
-        '''
-        Evaluate the user's string entry after parsing; do not return None:
-        either return a valid response, default if available, IncompleteInput, NoInput objects.
-        '''
-        rawParsed = self._parseUserInput(raw)
-        # if NoInput: and a default, return default
-        if isinstance(rawParsed, NoInput):
-            if self._default is not None:
-                # do not return the default, as this here is a number
-                # and proper results are file paths. thus, set rawParsed
-                # to default; will get converted later
-                rawParsed = self._default
-
-        # could be IncompleteInput, NoInput, or a proper, valid answer
-        if isinstance(rawParsed, DialogError):  # keep as is
-            return rawParsed
-
-        if 1 <= rawParsed <= 3:
-            return rawParsed
-        else:
-            return IncompleteInput(rawParsed)
-
-    def _performAction(self, simulate=False):
-        '''
-        Override base.
-        '''
-        result = self.getResult()
-        if result in [1, 2, 3]:
-            # noinspection PyTypeChecker
-            reload(environment)
-            # us = environment.UserSettings()
-            if result == 1:
-                # calling this function will check to see if a file is created
-                environment.set('autoDownload', 'allow')
-                # us['autoDownload'] = 'allow'  # automatically writes
-            elif result == 2:
-                # us['autoDownload'] = 'deny'  # automatically writes
-                environment.set('autoDownload', 'deny')
-            elif result == 3:
-                raise DialogException('user selected an option that terminates configuration.')
-
-        if result in [1, 2]:
-            self._writeToUser([f"Auto Download set to: {environment.get('autoDownload')}", ' '])
-
-
 class SelectFilePath(SelectFromList):
     '''
     General class to select values from a list.
@@ -1335,9 +1246,6 @@ class ConfigurationAssistant:
 
     def getDialogs(self):
         d = SelectMusicXMLReader(default=1)
-        self._dialogs.append(d)
-
-        d = AskAutoDownload(default=True)
         self._dialogs.append(d)
 
         d = AskSendInstallationReport(default=True)
@@ -1661,12 +1569,6 @@ class Test(unittest.TestCase):
 
     def testGetUserData(self):
         unused_d = AskSendInstallationReport()
-        # d.askUser()
-        # d.getResult()
-        # d.performAction()
-
-    def testGetUserData2(self):
-        unused_d = AskAutoDownload()
         # d.askUser()
         # d.getResult()
         # d.performAction()
