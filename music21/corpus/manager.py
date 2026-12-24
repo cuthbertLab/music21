@@ -18,7 +18,7 @@ seemed inappropriate since these work across corpora.
 '''
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 import pathlib
 import os
 import typing as t
@@ -45,7 +45,7 @@ _metadataBundles: dict[str, bundles.MetadataBundle|None] = {
 # -----------------------------------------------------------------------------
 
 
-def fromName(name):
+def fromName(name: str|None) -> corpora.Corpus:
     '''
     Instantiate a specific corpus based on `name`:
 
@@ -72,7 +72,19 @@ def fromName(name):
         return corpora.LocalCorpus(name=name)
 
 
-def iterateCorpora(returnObjects=True):
+# TODO(v12): separate into iterateCorporaNames and iterateCorpora
+#    so there is a standard return type for each.
+@t.overload
+def iterateCorpora(returnObjects: t.Literal[True] = True) -> Iterator[corpora.Corpus]:
+    ...
+
+
+@t.overload
+def iterateCorpora(returnObjects: t.Literal[False]) -> Iterator[str]:
+    ...
+
+
+def iterateCorpora(returnObjects: bool = True) -> Iterator[corpora.Corpus|str]:
     '''
     a generator that iterates over the corpora (either as objects or as names)
     for use in pan corpus searching.
