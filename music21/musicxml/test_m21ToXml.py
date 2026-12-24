@@ -1363,7 +1363,7 @@ class TestExternal(unittest.TestCase):
         if self.show:
             print(fp)
 
-        with io.open(fp, encoding='utf-8') as f:
+        with open(fp, encoding='utf-8') as f:
             v2 = f.read()
         differ = list(difflib.ndiff(v.splitlines(), v2.splitlines()))
         for i, line in enumerate(differ):

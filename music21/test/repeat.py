@@ -21,7 +21,7 @@ from music21 import repeat
 from music21 import spanner
 from music21 import stream
 
-environLocal = environment.Environment('test.test_repeat')
+environLocal = environment.Environment('test.repeat')
 
 
 # ------------------------------------------------------------------------------

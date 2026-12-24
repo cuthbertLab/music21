@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:         testSerialization.py
+# Name:         serialization.py
 # Purpose:      tests for serializing music21 objects
 #
 # Authors:      Michael Scott Asato Cuthbert
@@ -16,7 +16,7 @@ import music21  # needed to do fully-qualified isinstance name checking
 from music21 import environment
 from music21 import freezeThaw
 
-environLocal = environment.Environment('test.testSerialization')
+environLocal = environment.Environment('test.serialization')
 
 
 # ------------------------------------------------------------------------------

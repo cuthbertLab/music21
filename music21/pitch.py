@@ -5547,7 +5547,7 @@ class Pitch(prebase.ProtoM21Object):
 
 
 # ------------------------------------------------------------------------------
-# nearly all tests moved to test_pitch.py
+# nearly all tests moved to test/pitch.py
 
 class Test(unittest.TestCase):
     def testCopyAndDeepcopy(self) -> None:

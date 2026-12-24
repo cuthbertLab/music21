@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:         testPerformance.py
+# Name:         performance.py
 # Purpose:      Tests keep track of long-term performance targets
 #
 # Authors:      Christopher Ariza
@@ -24,7 +24,7 @@ from music21 import corpus
 from music21 import environment
 from music21.musicxml.m21ToXml import GeneralObjectExporter as GEX
 
-environLocal = environment.Environment('test.testPerformance')
+environLocal = environment.Environment('test.performance')
 
 # ------------------------------------------------------------------------------
 

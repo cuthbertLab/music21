@@ -12,34 +12,19 @@ Every function, method and class needs documentation and at least one passing
 test. See `documentation/source/developerReference/testing.ipynb` for the
 project's own account of testing; this skill covers how to run what is there.
 
-## One module: pytest with explicit file paths
+## One module or package: pytest
 
 ```bash
-uv run pytest music21/abcFormat/__init__.py music21/abcFormat/translate.py
+uv run pytest music21/note.py
+uv run pytest music21/abcFormat
 ```
 
-`pyproject.toml` `[tool.pytest.ini_options]` already wires up everything:
+`pyproject.toml` `[tool.pytest.ini_options]` already wires up everything: doctests
+and `Test(unittest.TestCase)` classes are collected from every `.py`, and
+`music21/test/pytest_plugin.py` is loaded. Do not pass `--doctest-modules` yourself.
 
-```
-addopts = ['--doctest-modules', '-p', 'music21.test.pytest_plugin']
-doctest_optionflags = ['NORMALIZE_WHITESPACE', 'ELLIPSIS']
-```
-
-So do not pass `--doctest-modules` yourself -- doctests in every `.py` are
-collected automatically, and `music21/test/pytest_plugin.py` is loaded.
-
-Pass explicit file paths so the in-module `Test(unittest.TestCase)` classes run
-too. `python_files = ['test_*.py', '*_test.py', 'tests.py']`, so for a module
-that keeps its `Test` class inside `__init__.py` / `translate.py` (e.g.
-`abcFormat`), pointing pytest at the directory collects ONLY doctests and
-silently skips the unittest classes:
-
-- `uv run pytest music21/abcFormat/` -> ~43 items (doctests only)
-- `uv run pytest music21/abcFormat/__init__.py music21/abcFormat/translate.py`
-  -> ~82 items (doctests **and** `Test` methods)
-
-Modules whose tests live in a `tests.py` are already picked up by the directory
-form; the gotcha is specifically a `Test` class in a non-`tests.py` file.
+Plain `test...` functions and classes that are not a `unittest.TestCase` are not
+collected. `test/performance.py` is ignored.
 
 A module also runs its own tests directly, via the `mainTest` call at the foot
 of each file:
@@ -55,7 +40,7 @@ uv run python music21/note.py testHello    # one test method
 the project intends:
 
 - It runs `stripAddresses(example.want, '0x...')` (from
-  `music21.test.testRunner`) on every doctest, so a docstring that hardcodes
+  `music21.test.runner`) on every doctest, so a docstring that hardcodes
   `<music21.abcFormat.ABCHandler object at 0x10b0cf5f8>` is normalized and DOES
   pass. The literal hex address in the docstring is expected and fine.
 - It injects the `music21.__all__` names plus `music21` itself into the doctest

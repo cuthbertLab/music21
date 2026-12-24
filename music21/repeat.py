@@ -2439,19 +2439,9 @@ class RepeatFinder:
         # and then to the repeated sections that happen earlier.
         # We sort the tuples of mGroups accordingly
 
-        # def myComp(x, y):
-        #     if len(x[0]) != len(y[0]):
-        #         return len(y[0])-len(x[0])
-        #     elif x[0][0] != y[0][0]:
-        #         return x[0][0]-y[0][0]
-        #     else:
-        #         return x[1][0] - y[1][0]
-
         mGroups = sorted(mGroups,
                          key=lambda x: (-1 * len(x[0]), x[0][0], x[1][0])
                          )
-
-        # mGroups = sorted(mGroups, cmp=myComp)
 
         if inPlace:
             s = self.s
@@ -2574,21 +2564,12 @@ class RepeatFinder:
         # only want long enough measure groups
 
         # sort them giving first priority to larger groups, then to groups that occur earlier
-        # def aGoodOrder(x, y):
-        #     if len(x[0]) != len(y[0]):
-        #         return len(y[0]) - len(x[0])
-        #     elif x[0][0] != y[0][0]:
-        #         return x[0][0] - y[0][0]
-        #     else:
-        #         return x[1][0] - y[1][0]
-
-        # mGroups = sorted(mGroups, cmp=aGoodOrder)
         mGroups = sorted(mGroups, key=lambda x: (-1 * len(x[0]), x[0][0], x[1][0]))
         return mGroups
 
 
 # ------------------------------------------------------------------------------
-# Tests have been moved to test/test_repeat.py in order to get better import tests.
+# Tests have been moved to test/repeat.py in order to get better import tests.
 # define presented order in documentation
 _DOC_ORDER = [RepeatExpression, RepeatExpressionMarker, Coda, Segno, Fine,
               RepeatExpressionCommand, DaCapo, DaCapoAlFine,
