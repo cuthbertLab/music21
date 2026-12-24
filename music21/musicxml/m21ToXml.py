@@ -4088,7 +4088,7 @@ class MeasureExporter(XMLExporterBase):
         if (isinstance(chordOrN, note.NotRest)
                 and chordOrN.hasVolumeInformation()
                 and chordOrN.volume.velocityScalar is not None):
-            vel = chordOrN.volume.velocityScalar * 100 * (127 / 90)
+            vel = chordOrN.volume.velocityScalar * 100 * (127/90)
             mxNote.set('dynamics', f'{vel:.2f}')
 
         # TODO: attr: end-dynamics

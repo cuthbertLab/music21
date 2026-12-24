@@ -503,8 +503,8 @@ class Test(unittest.TestCase):
         self.assertEqual(str(s.flatten().pitches[0]), 'A2')
 
         self.assertEqual(features.vectorById(s, 'p20'),
-                         [3 / 16, 1 / 16, 0.0, 3 / 16, 1 / 16,
-                          0.0, 3 / 16, 1 / 16, 0.0, 3 / 16, 1 / 16, 0.0])
+                         [3/16, 1/16, 0.0, 3/16, 1/16,
+                          0.0, 3/16, 1/16, 0.0, 3/16, 1/16, 0.0])
         self.assertEqual([x.nameWithOctave for x in s.flatten().pitches],
                          ['A2', 'B-3', 'A2', 'A2', 'C3', 'C#4', 'C3', 'C3', 'E-3',
                           'E4', 'E-3', 'E-3', 'F#3', 'G4', 'F#3', 'F#3', 'A3',
@@ -520,8 +520,8 @@ class Test(unittest.TestCase):
         self.assertEqual(str(s1.flatten().pitches[0]), 'C3')
 
         self.assertEqual(features.vectorById(s1, 'p20'),
-                         [15 * (1 / 36), 5 / 36, 0.0, 0.0, 0.0, 0.0,
-                          1 / 12, 1 / 36, 0.0, 1 / 4, 1 / 12, 0.0])
+                         [15 * (1/36), 5/36, 0.0, 0.0, 0.0, 0.0,
+                          1/12, 1/36, 0.0, 1/4, 1/12, 0.0])
 
         self.assertEqual([x.nameWithOctave for x in s1.flatten().pitches],
                          ['C3', 'C#4', 'C3', 'C3', 'E-3', 'E4', 'E-3',

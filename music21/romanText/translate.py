@@ -1706,23 +1706,23 @@ m1 C: I'''
         c = converter.parse('m1 C: I b2.66 V', format='romantext')
         n1 = c.flatten().notes[0]
         n2 = c.flatten().notes[1]
-        self.assertEqual(n1.duration.quarterLength, common.opFrac(5 / 3))
-        self.assertEqual(n2.offset, common.opFrac(5 / 3))
-        self.assertEqual(n2.duration.quarterLength, common.opFrac(7 / 3))
+        self.assertEqual(n1.duration.quarterLength, common.opFrac(5/3))
+        self.assertEqual(n2.offset, common.opFrac(5/3))
+        self.assertEqual(n2.duration.quarterLength, common.opFrac(7/3))
 
         c = converter.parse('TimeSignature: 6/8\nm1 C: I b2.66 V', format='romantext')
         n1 = c.flatten().notes[0]
         n2 = c.flatten().notes[1]
-        self.assertEqual(n1.duration.quarterLength, 5 / 2)
-        self.assertEqual(n2.offset, 5 / 2)
-        self.assertEqual(n2.duration.quarterLength, 1 / 2)
+        self.assertEqual(n1.duration.quarterLength, 5/2)
+        self.assertEqual(n2.offset, 5/2)
+        self.assertEqual(n2.duration.quarterLength, 1/2)
 
         c = converter.parse('m1 C: I b2.66.5 V', format='romantext')
         n1 = c.flatten().notes[0]
         n2 = c.flatten().notes[1]
-        self.assertEqual(n1.duration.quarterLength, common.opFrac(11 / 6))
-        self.assertEqual(n2.offset, common.opFrac(11 / 6))
-        self.assertEqual(n2.duration.quarterLength, common.opFrac(13 / 6))
+        self.assertEqual(n1.duration.quarterLength, common.opFrac(11/6))
+        self.assertEqual(n2.offset, common.opFrac(11/6))
+        self.assertEqual(n2.duration.quarterLength, common.opFrac(13/6))
 
     def testCopyEmptyMeasures(self):
         from music21 import converter

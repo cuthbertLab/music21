@@ -1480,7 +1480,7 @@ class Test(unittest.TestCase):
         s = Stream()
         n = note.Note()
         s.insert(Fraction(5, 6), n)
-        at = 1 / 3 + 0.5  # slightly below 5/6
+        at = 1/3 + 0.5  # slightly below 5/6
         self.assertEqual(list(s.getElementsByOffset(at)), [n])
         self.assertEqual(list(s.getElementsByOffset(at, at)), [n])
 
@@ -3010,8 +3010,8 @@ class Test(unittest.TestCase):
 
         p = Part()
         p.insert(0, meter.TimeSignature('2/4'))
-        tuplet1 = note.Note('E-4', quarterLength=1 / 3)
-        tuplet2 = note.Note('F#4', quarterLength=2 / 3)
+        tuplet1 = note.Note('E-4', quarterLength=1/3)
+        tuplet2 = note.Note('F#4', quarterLength=2/3)
         p.repeatAppend(tuplet1, 10)
         p.repeatAppend(tuplet2, 7)
         ex = p.makeNotation()
@@ -4484,7 +4484,7 @@ class Test(unittest.TestCase):
         # case of incomplete, single tuplet ending the Stream
         # remove bracket
         s = Stream()
-        qlList = [1, 2, 0.5, 1 / 6]
+        qlList = [1, 2, 0.5, 1/6]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4519,7 +4519,7 @@ class Test(unittest.TestCase):
             return post
 
         s = Stream()
-        qlList = [1, 1 / 3, 1 / 3, 1 / 3, 1, 1]
+        qlList = [1, 1/3, 1/3, 1/3, 1, 1]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4529,7 +4529,7 @@ class Test(unittest.TestCase):
         # s.show()
 
         s = Stream()
-        qlList = [1, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1, 1]
+        qlList = [1, 1/6, 1/6, 1/6, 1/6, 1/6, 1/6, 1, 1]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4543,7 +4543,7 @@ class Test(unittest.TestCase):
 
         # case of tuplet ending the Stream
         s = Stream()
-        qlList = [1, 2, 0.5, 1 / 6, 1 / 6, 1 / 6, ]
+        qlList = [1, 2, 0.5, 1/6, 1/6, 1/6, ]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4554,7 +4554,7 @@ class Test(unittest.TestCase):
 
         # case of incomplete, single tuplets in the middle of a Stream
         s = Stream()
-        qlList = [1, 1 / 3, 1, 1 / 3, 1, 1 / 3]
+        qlList = [1, 1/3, 1, 1/3, 1, 1/3]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4567,7 +4567,7 @@ class Test(unittest.TestCase):
 
         # diverse groups that sum to a whole
         s = Stream()
-        qlList = [1, 1 / 3, 2 / 3, 2 / 3, 1 / 6, 1 / 6, 1]
+        qlList = [1, 1/3, 2/3, 2/3, 1/6, 1/6, 1]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4578,7 +4578,7 @@ class Test(unittest.TestCase):
 
         # diverse groups that sum to a whole
         s = Stream()
-        qlList = [1, 1 / 3, 2 / 3, 1, 1 / 6, 1 / 3, 1 / 3, 1 / 6]
+        qlList = [1, 1/3, 2/3, 1, 1/6, 1/3, 1/3, 1/6]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4592,7 +4592,7 @@ class Test(unittest.TestCase):
 
         # quintuplets
         s = Stream()
-        qlList = [1, 1 / 5, 1 / 5, 1 / 10, 1 / 10, 1 / 5, 1 / 5, 2.0]
+        qlList = [1, 1/5, 1/5, 1/10, 1/10, 1/5, 1/5, 2.0]
         for ql in qlList:
             n = note.Note()
             n.quarterLength = ql
@@ -4637,11 +4637,7 @@ class Test(unittest.TestCase):
         # # s.show()
 
         s = Stream()
-        qlList = [1 / 3, ]
-        for ql in qlList:
-            n = note.Note()
-            n.quarterLength = ql
-            s.append(n)
+        s.append(note.Note(quarterLength=1/3))
         postMake = s.makeNotation()
         self.assertEqual(collectTupletType(postMake.flatten().notes), ['startStop'])
         self.assertEqual(collectTupletBracket(postMake.flatten().notes), [False])
@@ -5488,9 +5484,9 @@ class Test(unittest.TestCase):
 
         # cannot map 0.3333 into 0.5, so this raises an exception
         self.assertRaises(StreamException,
-                          lambda: s.sliceByQuarterLengths(1 / 3, inPlace=False))
+                          lambda: s.sliceByQuarterLengths(1/3, inPlace=False))
 
-        post = s.sliceByQuarterLengths(1 / 6, inPlace=False)
+        post = s.sliceByQuarterLengths(1/6, inPlace=False)
         self.assertEqual([n.tie.type for n in post.notesAndRests],
                          ['start', 'continue', 'continue', 'continue', 'continue', 'stop',
                           'start', 'continue', 'continue', 'continue', 'continue', 'continue',
@@ -5645,7 +5641,7 @@ class Test(unittest.TestCase):
         n1 = note.Note()
         n1.quarterLength = 2
         n2 = note.Note()
-        n2.quarterLength = 1 / 3
+        n2.quarterLength = 1/3
         n3 = note.Note()
         n3.quarterLength = 0.5
         n4 = note.Note()
@@ -6989,7 +6985,7 @@ class Test(unittest.TestCase):
     def testMakeNotationByMeasuresA(self):
         m = Measure()
         m.repeatAppend(note.Note('c#', quarterLength=0.5), 4)
-        m.repeatAppend(note.Note('c', quarterLength=1 / 3), 6)
+        m.repeatAppend(note.Note('c', quarterLength=1/3), 6)
         # calls makeAccidentals, makeBeams, makeTuplets
         m.makeNotation(inPlace=True)
 
@@ -7011,7 +7007,7 @@ class Test(unittest.TestCase):
     def testMakeNotationByMeasuresB(self):
         m = Measure()
         m.repeatAppend(note.Note('c#', quarterLength=0.5), 4)
-        m.repeatAppend(note.Note('c', quarterLength=1 / 3), 6)
+        m.repeatAppend(note.Note('c', quarterLength=1/3), 6)
         GEX = m21ToXml.GeneralObjectExporter()
         raw = GEX.parse(m).decode('utf-8')
         self.assertGreater(raw.find('<beam number="1">begin</beam>'), 0, raw)
@@ -8247,7 +8243,7 @@ class Test(unittest.TestCase):
     def testChordifyG(self):
         # testing a problem in triplets in makeChords
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 3), 6)
+        s.repeatAppend(note.Note('G4', quarterLength=1/3), 6)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -8256,7 +8252,7 @@ class Test(unittest.TestCase):
 
         # try with small divisions
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 6), 12)
+        s.repeatAppend(note.Note('G4', quarterLength=1/6), 12)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -8264,7 +8260,7 @@ class Test(unittest.TestCase):
             self.assertEqual(len(c), 2)
 
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 12), 24)
+        s.repeatAppend(note.Note('G4', quarterLength=1/12), 24)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -8272,7 +8268,7 @@ class Test(unittest.TestCase):
             self.assertEqual(len(c), 2)
 
         s = Stream()
-        s.repeatAppend(note.Note('G4', quarterLength=1 / 24), 48)
+        s.repeatAppend(note.Note('G4', quarterLength=1/24), 48)
         s.insert(0, note.Note('C4', quarterLength=2))
         chords = s.chordify()
         # s.chordify().show('t')
@@ -9176,14 +9172,14 @@ class Test(unittest.TestCase):
         self.assertEqual(getDivisions(Stream()), defaults.divisionsPerQuarter)
 
         s = Stream()
-        s.append(note.Note(quarterLength=1 / 3))
-        s.append(chord.Chord('C4 E4 G4', quarterLength=1 / 4))
-        s.append(note.Rest(quarterLength=1 / 7))
+        s.append(note.Note(quarterLength=1/3))
+        s.append(chord.Chord('C4 E4 G4', quarterLength=1/4))
+        s.append(note.Rest(quarterLength=1/7))
         self.assertEqual(getDivisions(s), defaults.divisionsPerQuarter)
 
         s = Stream()
-        s.append(note.Note(quarterLength=1 / 11))
-        s.append(note.Note(quarterLength=1 / 13))
+        s.append(note.Note(quarterLength=1/11))
+        s.append(note.Note(quarterLength=1/13))
         self.assertEqual(getDivisions(s), defaults.divisionsPerQuarter * 11 * 13)
         self.assertEqual(getDivisions(s, minimum=32), 32 * 11 * 13)
 # -----------------------------------------------------------------------------
