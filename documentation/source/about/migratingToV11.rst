@@ -309,8 +309,9 @@ File formats
 * **configure**: choosing MuseScore as the MusicXML reader also sets
   ``musescoreDirectPNGPath``.  ``configure.AskAutoDownload`` is gone; to let
   ``converter.parse()`` read URLs, run ``environment.set('autoDownload', 'allow')``.
-  ``configure.AskSendInstallationReport`` and ``configure.getUserData()`` are gone,
-  with no replacement.
+  ``configure.AskSendInstallationReport``, ``configure.getUserData()`` and
+  ``Dialog.prependPromptHeader()`` are gone, with no replacement;
+  ``configure.getSitePackages()`` was ``sysconfig.get_path('purelib')``.
 
 
 figuredBass, features, tree

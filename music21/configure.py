@@ -14,7 +14,6 @@ import os
 import pathlib
 import re
 import sys
-import sysconfig
 import textwrap
 import unittest
 import webbrowser
@@ -47,28 +46,11 @@ reMuseScoreName = re.compile(r'MuseScore|mscore', IGNORECASE)
 reDoricoApp = re.compile(r'Dorico.*\.app', IGNORECASE)
 reDoricoExe = re.compile(r'Dorico.*\.exe', IGNORECASE)
 
-urlMusic21 = 'https://www.music21.org/music21docs/'
 urlMuseScore = 'https://www.musescore.org'
 urlGettingStarted = 'https://www.music21.org/music21docs/'
 urlMusic21List = 'https://groups.google.com/g/music21list'
 
 LINE_WIDTH = 78
-
-# ------------------------------------------------------------------------------
-# class Action(threading.Thread):
-#     '''
-#     A thread-based action for performing remote actions, like downloading
-#     or opening in a webbrowser.
-#     '''
-#     def __init__ (self, prompt, timeOutTime):
-#         super().__init__()
-#         self.status = None
-#
-#     def run(self):
-#         pass
-
-
-# ------------------------------------------------------------------------------
 
 
 def writeToUser(msg, wrapLines=True, linesPerPage=20):
@@ -116,35 +98,6 @@ def writeToUser(msg, wrapLines=True, linesPerPage=20):
         sys.stdout.write(line)
         sys.stdout.flush()
         lineCount += 1
-
-
-def getSitePackages():
-    # Good enough for all but Red Hat (uses "platlib" but unsupported by us)
-    return sysconfig.get_path('purelib')
-
-
-def _crawlPathUpward(start, target):
-    '''
-    Ascend up paths given a start; return when target file has been found.
-    '''
-    lastDir = start
-    thisDir = lastDir
-    match = None
-    # first, ascend upward
-    while True:
-        environLocal.printDebug(f'at dir: {thisDir}')
-        if match is not None:
-            break
-        for fn in sorted(os.listdir(thisDir)):
-            if fn == target:
-                match = os.path.join(thisDir, fn)
-                break
-        lastDir = thisDir
-        thisDir, junk = os.path.split(thisDir)
-        if thisDir == lastDir:  # at top level
-            break
-    return match
-
 
 
 # ------------------------------------------------------------------------------
@@ -224,8 +177,6 @@ class Dialog:
     def __init__(self, default=None, tryAgain=True, promptHeader=None):
         # store the result obtained from the user
         self._result = None
-        # store a previously entered value, permitting undoing an action
-        self._resultPrior = None
         # set the default
         # parse the default to permit expressive flexibility
         defaultCooked = self._parseUserInput(default)
@@ -266,26 +217,6 @@ class Dialog:
             return KeyInterruptError()
         except Exception:  # pylint: disable=broad-exception-caught
             return DialogError()
-
-    def prependPromptHeader(self, msg):
-        '''
-        Add a message to the front of the stored prompt header.
-
-        >>> d = configure.Dialog()
-        >>> d.prependPromptHeader('test')
-        >>> d._promptHeader
-        'test'
-
-        >>> d = configure.Dialog(promptHeader='this is it')
-        >>> d.prependPromptHeader('test')
-        >>> d._promptHeader
-        'test this is it'
-        '''
-        msg = msg.strip()
-        if self._promptHeader is not None:
-            self._promptHeader = f'{msg} {self._promptHeader}'
-        else:
-            self._promptHeader = msg
 
     def appendPromptHeader(self, msg):
         '''
@@ -1188,9 +1119,6 @@ class ConfigurationAssistant:
 
         writeToUser(msg)
 
-    def _conclusion(self):
-        pass
-
     def _hr(self):
         '''
         Draw a line
@@ -1230,66 +1158,7 @@ class ConfigurationAssistant:
                 # a user may have selected an option that requires breaking
                 break
 
-        # self._hr()
-        self._conclusion()
 
-
-# ------------------------------------------------------------------------------
-# for time-out gather of arguments: possibly look at:
-# https://code.activestate.com/recipes/576780/
-# http://www.garyrobinson.net/2009/10/non-blocking-raw_input-for-python.html
-# class Prompt(threading.Thread):
-#     def __init__ (self, prompt, timeOutTime):
-#         super().__init__()
-#         self.status = None
-#         self.timeLeft = timeOutTime
-#         self.prompt = prompt
-#
-#     def removeTime(self, value):
-#         self.timeLeft -= value
-#
-#     def printPrompt(self):
-#         sys.stdout.write(f'{self.prompt}: ')
-#
-#     def run(self):
-#         self.printPrompt()  # print on first call
-#         self.status = input()
-#
-#
-# def getResponseOrTimeout(prompt='provide a value', timeOutTime=16):
-#
-#     current = Prompt(prompt=prompt, timeOutTime=timeOutTime)
-#     current.start()
-#     reportInterval = 4
-#     updateInterval = 1
-#     intervalCount = 0
-#
-#     post = None
-#     while True:
-#     # for host in range(60, 70):
-#         if not current.isAlive() or current.status is not None:
-#             break
-#         if current.timeLeft <= 0:
-#             break
-#         time.sleep(updateInterval)
-#         current.removeTime(updateInterval)
-#
-#         if intervalCount % reportInterval == reportInterval - 1:
-#             sys.stdout.write(f'\n time out in {current.timeLeft} seconds\n')
-#             current.printPrompt()
-#
-#         intervalCount += 1
-#     # for o in objList:
-#         # can have timeout argument, otherwise blocks
-#         # o.join()  # wait until the thread terminates
-#
-#     post = current.status
-#     # this thread will remain active until the user provides values
-#
-#     if post == None:
-#         print('got no value')
-#     else:
-#         print(f'got: {post}')
 # ------------------------------------------------------------------------------
 # define presented order in documentation
 _DOC_ORDER: list[type] = []
