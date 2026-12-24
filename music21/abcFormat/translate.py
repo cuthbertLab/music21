@@ -193,14 +193,12 @@ def abcToStreamPart(
             # must have a time signature in this bar, or defined recently
             # could use getTimeSignatures() on Stream
 
-            if barCount == 1 and dst.timeSignature is not None:  # easy case
-                # can only do this b/c ts is defined
-                if dst.barDurationProportion() < 1.0:
-                    dst.padAsAnacrusis()
-                    dst.number = 0
-                    # environLocal.printDebug([
-                    #    'incompletely filled Measure found on abc import; ',
-                    #    'interpreting as a anacrusis:', 'paddingLeft:', dst.paddingLeft])
+            # an incomplete first bar is a pickup, numbered 0
+            if (barCount == 1
+                    and dst.timeSignature is not None
+                    and dst.barDurationProportion() < 1.0):
+                dst.padAsAnacrusis()
+                dst.number = 0
             else:
                 dst.number = measureNumber
                 measureNumber += 1
@@ -689,11 +687,11 @@ def reBar(music21Part: stream.Part, *, inPlace: bool = False) -> stream.Part|Non
     the new time signature is indicated, and the measure following returns to the last time
     signature, except in the case that a new time signature is indicated.
 
-    >>> music21Part.measure(15).show('text')
+    >>> music21Part.measure(16).show('text')
     {0.0} <music21.note.Note A>
     {1.0} <music21.note.Note A>
 
-    >>> music21Part.measure(16).show('text')
+    >>> music21Part.measure(17).show('text')
     {0.0} <music21.note.Note A>
     {0.5} <music21.note.Note B->
     {1.0} <music21.note.Note A>
@@ -944,6 +942,22 @@ class Test(unittest.TestCase):
         self.assertEqual(m1.notesAndRests[0].beat, 4.5)
         self.assertEqual(n1.getOffsetBySite(m1) + m1.paddingLeft, 3.75)
         self.assertEqual(m1.notesAndRests[1].beat, 4.75)
+
+    def testMeasureNumbersWithAndWithoutPickup(self):
+        '''
+        A full first measure is 1, with or without a meter; a pickup is 0.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        def numbers(text):
+            s = converter.parse(text, format='abc')
+            return [m.number for m in s.parts[0].getElementsByClass(stream.Measure)]
+
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc|d e f g|\n'), [0, 1])
 
     def testOpusImport(self):
         from music21 import corpus
@@ -1362,14 +1376,14 @@ w:first second third
         from music21 import converter
         s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd e5/4 |', format='abc')
         measures = s.parts.first().getElementsByClass(stream.Measure)
-        self.assertEqual([m.number for m in measures], [0, 1, 2, 3])
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4])
         self.assertEqual([n.name for n in measures[1].notes], ['E'])
         self.assertEqual(measures[1].highestTime, 0.625)
         self.assertEqual([n.name for n in measures[3].notes], ['E'])
 
         s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd | abcdef |', format='abc')
         measures = s.parts.first().getElementsByClass(stream.Measure)
-        self.assertEqual([m.number for m in measures], [0, 1, 2, 3, 4])
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4, 5])
         self.assertEqual([n.name for n in measures[4].notes], ['E', 'F'])
         self.assertEqual(measures[4].timeSignature.ratioString, '1/4')
 
