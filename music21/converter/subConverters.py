@@ -440,7 +440,10 @@ class ConverterLilypond(SubConverter):
               coloredVariants: bool = False,
               **keywords) -> pathlib.Path:  # pragma: no cover
         from music21 import lily
-        assert not isinstance(fp, IOBase)
+        if isinstance(fp, IOBase):
+            raise SubConverterException(
+                'LilyPond cannot write to a file-like object; '
+                + 'use a file path instead.')
         conv = lily.translate.LilypondConverter()
         conv.coloredVariants = coloredVariants
         conv.loadFromMusic21Object(obj)
@@ -974,7 +977,10 @@ class ConverterMusicXML(SubConverter):
         if fp is None:
             fpPath = self.getTemporaryFile()
         else:
-            assert not isinstance(fp, IOBase)
+            if isinstance(fp, IOBase):
+                raise SubConverterException(
+                    'MusicXML cannot write to a file-like object at this time; '
+                    + 'use a file path instead.')
             fpPath = common.cleanpath(fp, returnPathlib=True)
 
         if not fpPath.suffix or fpPath.suffix == '.mxl':
@@ -1166,13 +1172,16 @@ class ConverterMidi(SubConverter):
               encoding: str = '',
               **keywords) -> pathlib.Path:  # pragma: no cover
         from music21.midi import translate as midiTranslate
+        if isinstance(fp, IOBase):
+            raise SubConverterException(
+                'MIDI cannot write to a file-like object at this time; '
+                + 'use a file path instead.')
         if fp is None:
             fp = self.getTemporaryFile()
 
         mf = midiTranslate.music21ObjectToMidiFile(obj, addStartDelay=addStartDelay,
                                                    addEndDelay=addEndDelay,
                                                    encoding=encoding or self.encoding)
-        assert not isinstance(fp, IOBase)
         mf.open(fp, 'wb')  # write binary
         mf.write()
         mf.close()
@@ -1710,6 +1719,15 @@ class Test(unittest.TestCase):
                 self.assertIsInstance(fp, pathlib.Path)
                 self.assertTrue(fp.exists())
                 fp.unlink()
+
+    def testWriteToFileLikeObjectRaises(self):
+        from io import BytesIO
+        from music21 import converter
+        s = converter.parse('tinyNotation: 4/4 c1')
+        for fmt, name in (('lilypond', 'LilyPond'), ('musicxml', 'MusicXML'), ('midi', 'MIDI')):
+            with self.subTest(fmt=fmt):
+                with self.assertRaisesRegex(SubConverterException, f'{name} cannot write'):
+                    s.write(fmt, fp=BytesIO())
 
     def testClercqTemperleyDataNotOpenedAsFile(self):
         import tempfile
