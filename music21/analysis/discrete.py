@@ -1271,10 +1271,6 @@ class MelodicIntervalDiversity(DiscreteAnalysis):
                     else:
                         found[i.directedName][1] += 1  # increment counter
 
-#         def compare(x, y):
-#             return abs(x.chromatic.semitones) - abs(y.chromatic.semitones)
-#         found.sort(cmp=compare)
-
         return found
 
     def process(self, sStream, ignoreDirection=True):
