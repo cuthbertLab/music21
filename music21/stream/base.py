@@ -8759,7 +8759,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         >>> s = stream.Stream()
         >>> s.repeatAppend(note.Note(), 8)
-        >>> s.insert([(6, tempo.MetronomeMark(number=240))])
+        >>> s.insert(6, tempo.MetronomeMark(number=240))
         >>> s.metronomeMarkBoundaries()
         [(0.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>),
          (6.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]

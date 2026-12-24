@@ -5186,9 +5186,7 @@ class Test(unittest.TestCase):
                    ])
 
         s = Score()
-        s.insert([(0, p1)])
-        s.insert([(0, p2)])
-        s.insert([(0, p3)])
+        s.insert([(0, p1), (0, p2), (0, p3)])
 
         post = s.flatten().chordify()
         # post.show('t')
@@ -7457,7 +7455,7 @@ class Test(unittest.TestCase):
     def testAccumulatedTimeA(self):
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([(0, tempo.MetronomeMark(number=60))])
+        s.insert(0, tempo.MetronomeMark(number=60))
         mmBoundaries = s.metronomeMarkBoundaries()
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 1), 1.0)
         self.assertEqual(s._accumulatedSeconds(mmBoundaries, 0, 2), 2.0)
@@ -7516,7 +7514,7 @@ class Test(unittest.TestCase):
         # Change mid-stream
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([(6, tempo.MetronomeMark(number=240))])
+        s.insert(6, tempo.MetronomeMark(number=240))
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>), '
                          + '(6.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]')
@@ -7524,7 +7522,7 @@ class Test(unittest.TestCase):
         # one at the start of the stream
         s = Stream()
         s.repeatAppend(note.Note(), 8)
-        s.insert([(0, tempo.MetronomeMark(number=240))])
+        s.insert(0, tempo.MetronomeMark(number=240))
         self.assertEqual(str(s.metronomeMarkBoundaries()),
                          '[(0.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]')
 
@@ -7532,7 +7530,7 @@ class Test(unittest.TestCase):
         # one start stream
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([(0, tempo.MetronomeMark(number=60))])
+        s.insert(0, tempo.MetronomeMark(number=60))
 
         sMap = s._getSecondsMap()
         sMapStr = '['  # construct string from dict in fixed order
@@ -7559,7 +7557,7 @@ class Test(unittest.TestCase):
 
         s = Stream()
         s.repeatAppend(note.Note(), 2)
-        s.insert([(0, tempo.MetronomeMark(number=15))])
+        s.insert(0, tempo.MetronomeMark(number=15))
 
         sMap = s._getSecondsMap()
         sMapStr = '['  # construct string from dict in fixed order
