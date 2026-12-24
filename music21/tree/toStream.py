@@ -15,16 +15,12 @@ None of these things work acceptably yet.  This is super beta.
 '''
 from __future__ import annotations
 
-from music21 import common
 from music21.exceptions21 import TreeException
 from music21.tree import timespanTree
 
 
-@common.deprecated('v7', 'v8', 'use chordify() instead')
 def chordified(timespans, templateStream=None):  # pragma: no cover
     r'''
-    DEPRECATED -- DO NOT USE.  Use stream.chordify() instead.
-
     Creates a score from the PitchedTimespan objects stored in this
     offset-tree.
 
@@ -118,11 +114,11 @@ def chordified(timespans, templateStream=None):  # pragma: no cover
             outputStream.append(element)
         return outputStream
 
-@common.deprecated('v7', 'v8', 'use chordify() instead')
+
 def partwise(tsTree: 'music21.tree.timespanTree.TimespanTree',
              templateStream: 'music21.stream.Score'):  # pragma: no cover
     '''
-    DEPRECATED in v7 -- use chordify()
+    Creates a Score with one chordified Part for each Part in `templateStream`.
     '''
     from music21 import stream
     treeMapping = tsTree.toPartwiseTimespanTrees()

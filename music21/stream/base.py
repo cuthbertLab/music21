@@ -6608,7 +6608,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         b.coreElementsChanged()
         return a, b
 
-    def offsetMap(self, srcObj=None):
+    def offsetMap(self):
         '''
         Returns a list where each element is a NamedTuple
         consisting of the 'offset' of each element in a stream, the
@@ -6633,9 +6633,6 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         Needed for makeMeasures and a few other places.
 
-        The Stream source of elements is self by default,
-        unless a `srcObj` is provided.  (this will be removed in v.8)
-
         >>> s = stream.Stream()
         >>> s.repeatAppend(note.Note(), 8)
         >>> for om in s.offsetMap():
@@ -6648,20 +6645,20 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         OffsetMap(element=<music21.note.Note C>, offset=5.0, endTime=6.0, voiceIndex=None)
         OffsetMap(element=<music21.note.Note C>, offset=6.0, endTime=7.0, voiceIndex=None)
         OffsetMap(element=<music21.note.Note C>, offset=7.0, endTime=8.0, voiceIndex=None)
+
+        * Changed in v11: `srcObj` is removed.
         '''
-        if srcObj is None:
-            srcObj = self
         # assume that flat/sorted options will be set before processing
         offsetMap = []  # list of start, start+dur, element
-        if srcObj.hasVoices():
+        if self.hasVoices():
             groups = []
-            for i, v in enumerate(srcObj.voices):
+            for i, v in enumerate(self.voices):
                 groups.append((v.flatten(), i))
-            elsNotOfVoice = srcObj.getElementsNotOfClass('Voice')
+            elsNotOfVoice = self.getElementsNotOfClass('Voice')
             if elsNotOfVoice:
                 groups.insert(0, (elsNotOfVoice.stream(), None))
         else:  # create a single collection
-            groups = [(srcObj, None)]
+            groups = [(self, None)]
         # environLocal.printDebug(['offsetMap', groups])
         for group, voiceIndex in groups:
             for e in group._elements:

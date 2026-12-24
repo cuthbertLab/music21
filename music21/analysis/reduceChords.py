@@ -126,14 +126,11 @@ class ChordReducer:
         #    reduction.append(part)
 
         # TODO: make chordified a method on TimespanTree and move stream.chordify guts there
-        #   then use that and remove this deprecated call.
-        import warnings
-        with warnings.catch_warnings():  # catch deprecation warning
-            warnings.simplefilter('ignore', category=exceptions21.Music21DeprecationWarning)
-            chordifiedReduction = tree.toStream.chordified(
-                scoreTree,
-                templateStream=inputScore,
-            )
+        #   then use that and remove this call.
+        chordifiedReduction = tree.toStream.chordified(
+            scoreTree,
+            templateStream=inputScore,
+        )
         chordifiedPart = stream.Part()
         for measure in chordifiedReduction.getElementsByClass(stream.Measure):
             reducedMeasure = self.reduceMeasureToNChords(
