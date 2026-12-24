@@ -434,6 +434,8 @@ Removed and deprecated
        ``c[i].noteheadFill``, ``c[i].stemDirection``.  ``getColor`` fell back
        to ``c.style.color``; ``setColor(v)`` with no target colored the chord
        and every note; the other setters with no target changed ``c[0]``.
+   * - ``s.insert([0.0, n1, 1.0, n2])``
+     - ``s.insert([(0.0, n1), (1.0, n2)])``
    * - ``c.inversion(n)``  (warns from v12, removed in v13)
      - ``c.setInversion(n, inPlace=True)``; ``transposeOnSet=`` is ``transpose=``
    * - ``roman.figureTupleSolo``

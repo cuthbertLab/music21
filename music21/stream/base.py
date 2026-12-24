@@ -2240,18 +2240,13 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         30.0
 
         In single argument form with a list, the list should
-        contain pairs that alternate
-        offsets and items; the method then, obviously, inserts the items
-        at the specified offsets.
-
-        Note: This functionality will be deprecated in v9 and replaced
-        with a list of tuples of [(offset, element), (offset, element)]
-        and removed in v10
+        contain tuples of `(offset, element)`; the method then, obviously,
+        inserts the items at the specified offsets.
 
         >>> n1 = note.Note('G')
         >>> n2 = note.Note('F#')
         >>> st3 = stream.Stream()
-        >>> st3.insert([1.0, n1, 2.0, n2])
+        >>> st3.insert([(1.0, n1), (2.0, n2)])
         >>> n1.getOffsetBySite(st3)
         1.0
         >>> n2.getOffsetBySite(st3)
@@ -2279,6 +2274,10 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         Traceback (most recent call last):
         music21.exceptions21.StreamException: Cannot insert item 'hello' to
             stream -- is it a music21 object?
+
+        * Changed in v11: a list should contain `(offset, element)` tuples.
+        * Deprecated in v11: a list that alternates offsets and elements; will be
+          removed in v12.
         '''
         # environLocal.printDebug(['self', self, 'offsetOrItemOrList',
         #              offsetOrItemOrList, 'itemOrNone', itemOrNone,
@@ -2288,6 +2287,21 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
             offset = offsetOrItemOrList
             item = itemOrNone
         elif itemOrNone is None and isinstance(offsetOrItemOrList, list):
+            if not offsetOrItemOrList:
+                return
+            if isinstance(offsetOrItemOrList[0], tuple):
+                for offset, item in offsetOrItemOrList:
+                    self.insert(offset, item,
+                                ignoreSort=ignoreSort, setActiveSite=setActiveSite)
+                return
+
+            # Deprecated as of v11, to be removed in v12.
+            warnings.warn(
+                'Stream.insert() with a list that alternates offsets and elements is '
+                + 'deprecated and will be removed in v12; use a list of tuples: '
+                + '[(offset, element), (offset, element)].',
+                exceptions21.Music21DeprecationWarning,
+                stacklevel=2)
             i = 0
             while i < len(offsetOrItemOrList):
                 offset = offsetOrItemOrList[i]
@@ -2912,7 +2926,10 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
         # after shifting all the necessary elements, append new ones
         # these will not be in order
         self.coreElementsChanged()
-        self.insert(offsetOrItemOrList, itemOrNone)
+        if itemOrNone is None and isinstance(offsetOrItemOrList, list):
+            self.insert(list(zip(offsetOrItemOrList[::2], offsetOrItemOrList[1::2])))
+        else:
+            self.insert(offsetOrItemOrList, itemOrNone)
 
     # --------------------------------------------------------------------------
     # searching and replacing routines
@@ -8733,7 +8750,7 @@ class Stream[M21ObjType: base.Music21Object](core.StreamCore):
 
         >>> s = stream.Stream()
         >>> s.repeatAppend(note.Note(), 8)
-        >>> s.insert([6, tempo.MetronomeMark(number=240)])
+        >>> s.insert([(6, tempo.MetronomeMark(number=240))])
         >>> s.metronomeMarkBoundaries()
         [(0.0, 6.0, <music21.tempo.MetronomeMark animato Quarter=120>),
          (6.0, 8.0, <music21.tempo.MetronomeMark Quarter=240>)]
