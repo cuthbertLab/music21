@@ -956,7 +956,7 @@ class Key(KeySignature, scale.DiatonicScale):
 
         self.tonic = tonicPitch
         self.type: str = mode
-        self.mode: str = mode
+        self._mode = mode
 
         # build the network for the appropriate scale
         if self._abstract is not None:
@@ -972,6 +972,45 @@ class Key(KeySignature, scale.DiatonicScale):
 
     def _reprInternal(self):
         return 'of ' + str(self)
+
+    @property
+    def mode(self) -> str:
+        '''
+        The mode of the key, such as 'major', 'minor' or 'dorian'.
+        Setting it rebuilds the scale, so the pitches follow; the
+        number of sharps is the key signature's and does not change.
+
+        >>> k = key.Key('G')
+        >>> k.mode = 'Minor'
+        >>> k
+        <music21.key.Key of g minor>
+        >>> k.type
+        'minor'
+        >>> [p.name for p in k.pitches]
+        ['G', 'A', 'B-', 'C', 'D', 'E-', 'F', 'G']
+        >>> k.sharps
+        1
+        '''
+        return t.cast(str, self._mode)
+
+    @mode.setter
+    def mode(self, value: str) -> None:
+        value = value.lower()
+        # Shallow copies, such as those from roman's key cache, share the
+        # abstract scale, so change a copy of it.
+        abstract = self._abstract
+        if isinstance(abstract, scale.AbstractDiatonicScale):
+            abstract = copy.copy(abstract)
+            abstract.buildNetwork(value)
+            self._abstract = abstract
+        self._mode = value
+        self.type = value
+
+    def __setstate__(self, state: dict[str, t.Any]):
+        # older pickles hold `mode` as a plain attribute
+        if 'mode' in state:
+            state['_mode'] = state.pop('mode')
+        super().__setstate__(state)
 
     def __str__(self):
         # string representation needs to be complete, as is used
@@ -1410,6 +1449,45 @@ class Test(unittest.TestCase):
             ks = KeySignature(sharps=None)
         self.assertEqual(ks.sharps, 0)
         self.assertTrue(ks.isNonTraditional)
+
+    def testSetModeRebuildsScale(self):
+        '''
+        Setting the mode changes the type and pitches, but not the sharps, and
+        leaves a key that shares the abstract scale alone.
+
+        AI-assisted (Claude).
+        '''
+        k = Key('G')
+        k.mode = 'minor'
+        self.assertEqual(str(k), 'g minor')
+        self.assertEqual(k.type, 'minor')
+        self.assertEqual([p.name for p in k.pitches],
+                         ['G', 'A', 'B-', 'C', 'D', 'E-', 'F', 'G'])
+        self.assertEqual(k.sharps, 1)
+
+        k.mode = 'Dorian'
+        self.assertEqual(k.mode, 'dorian')
+        self.assertEqual([p.name for p in k.pitches],
+                         ['G', 'A', 'B-', 'C', 'D', 'E', 'F', 'G'])
+
+        original = Key('D')
+        shallow = copy.copy(original)
+        shallow.mode = 'minor'
+        self.assertEqual([p.name for p in original.pitches],
+                         ['D', 'E', 'F#', 'G', 'A', 'B', 'C#', 'D'])
+
+    def testKeyPickledWithModeAttributeLoads(self):
+        '''
+        Keys pickled when `mode` was a plain attribute still load.
+
+        AI-assisted (Claude).
+        '''
+        state = Key('e').__getstate__()
+        state['mode'] = state.pop('_mode')
+        k = Key.__new__(Key)
+        k.__setstate__(state)
+        self.assertEqual(k.mode, 'minor')
+        self.assertEqual(str(k), 'e minor')
 
 
 # ------------------------------------------------------------------------------
