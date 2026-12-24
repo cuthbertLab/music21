@@ -423,6 +423,9 @@ Removed and deprecated
      - ``ValueError``
    * - ``CTSong.toScore()`` in ``romanText.clercqTemperley``
      - ``toPart()``
+   * - ``tree.toStream.partwise(scoreTree, score)``
+     - for each part, ``tree.toStream.chordified(partTree, part)``, where
+       ``partTree`` is ``scoreTree.toPartwiseTimespanTrees()[part]``
    * - ``s.offsetMap(srcObj=other)``
      - ``other.offsetMap()``
 

@@ -115,23 +115,6 @@ def chordified(timespans, templateStream=None):  # pragma: no cover
         return outputStream
 
 
-def partwise(tsTree: 'music21.tree.timespanTree.TimespanTree',
-             templateStream: 'music21.stream.Score'):  # pragma: no cover
-    '''
-    Creates a Score with one chordified Part for each Part in `templateStream`.
-    '''
-    from music21 import stream
-    treeMapping = tsTree.toPartwiseTimespanTrees()
-    outputScore = stream.Score()
-    for part in templateStream.parts:
-        partwiseTimespans = treeMapping.get(part, None)
-        if partwiseTimespans is None:
-            continue
-        outputPart = chordified(partwiseTimespans, part)
-        outputScore.append(outputPart)
-    return outputScore
-
-
 _DOC_ORDER = ()
 
 # -----------------------------------------------------------------------------
