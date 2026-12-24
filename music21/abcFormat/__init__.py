@@ -2119,8 +2119,7 @@ class ABCHandler:
 
     def _atLineStart(self) -> bool:
         r'''
-        Return True if only whitespace (or a byte-order mark) comes before
-        self.pos on its line.
+        Return True if only whitespace comes before self.pos on its line.
 
         >>> ah = abcFormat.ABCHandler()
         >>> ah.strSrc = 'K:C\n  T:Title'
@@ -2132,7 +2131,7 @@ class ABCHandler:
         False
         '''
         lineStart = self.strSrc.rfind('\n', 0, self.pos) + 1
-        return not self.strSrc[lineStart:self.pos].strip().strip('\ufeff')
+        return not self.strSrc[lineStart:self.pos].strip()
 
     @staticmethod
     def startsMetadata(c: str,
@@ -4182,12 +4181,11 @@ class Test(unittest.TestCase):
         self.assertEqual(sources('F G A:\nB c'), ['F', 'G', 'A', ':', 'B', 'c'])
         self.assertEqual(sources('F G A: |\nB c'), ['F', 'G', 'A', ':', '|', 'B', 'c'])
         self.assertEqual(sources('A::B c'), ['A', ':|', '|:', 'B', 'c'])
-        # indented fields, and a byte-order mark before the first, are still metadata
+        # indented fields are still metadata
         self.assertEqual(sources('X:1\n  A:Someplace\n\tw:la la\nA B'),
                          ['X:1', 'A:Someplace', 'w:la la', 'A', 'B'])
         # M: is still metadata after a barline, as in testFiles.testPrimitive
         self.assertEqual(sources('A B|M:9/8\nA B'), ['A', 'B', '|', 'M:9/8', 'A', 'B'])
-        self.assertEqual(sources('\ufeffX:1\nA B'), ['X:1', 'A', 'B'])
 
     def testFieldTextStartingWithColon(self):
         '''
