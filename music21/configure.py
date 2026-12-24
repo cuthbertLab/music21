@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 import pathlib
 import re
-import time
 import sys
 import sysconfig
 import textwrap
@@ -122,34 +121,6 @@ def writeToUser(msg, wrapLines=True, linesPerPage=20):
 def getSitePackages():
     # Good enough for all but Red Hat (uses "platlib" but unsupported by us)
     return sysconfig.get_path('purelib')
-
-
-def getUserData():
-    '''
-    Return a dictionary with user data.
-    '''
-    post = {}
-    try:
-        import music21  # pylint: disable=redefined-outer-name
-        post['music21.version'] = music21.__version__
-    except ImportError:
-        post['music21.version'] = 'None'
-
-    if hasattr(os, 'uname'):
-        uname = os.uname()
-        post['os.uname'] = f'{uname[0]}, {uname[2]}, {uname[4]}'
-    else:  # catch all
-        post['os.uname'] = 'None'
-
-    post['time.gmtime'] = time.strftime('%a, %d %b %Y %H:%M:%S', time.gmtime())
-    post['time.timezone'] = time.timezone
-
-    tzname = time.tzname
-    if len(tzname) == 2 and tzname[1] not in [None, 'None', '']:
-        post['time.tzname'] = tzname[1]
-    else:
-        post['time.tzname'] = tzname[0]
-    return post
 
 
 def _crawlPathUpward(start, target):
@@ -740,66 +711,6 @@ class AskOpenInBrowser(YesOrNo):
         # perform action
 
 
-class AskSendInstallationReport(YesOrNo):
-    '''
-    Ask the user if they want to send a report
-    regarding their system and usage.
-    '''
-    def __init__(self, default=True, tryAgain=True,
-                 promptHeader=None, additionalEntries=None):
-        super().__init__(default=default, tryAgain=tryAgain, promptHeader=promptHeader)
-
-        if additionalEntries is None:
-            additionalEntries = {}
-        self._additionalEntries = additionalEntries
-
-        msg = ('Would you like to send a pre-formatted email to music21 regarding your '
-               'installation? Installation reports help us make music21 work better for you')
-        self.appendPromptHeader(msg)
-
-    def _getMailToStr(self):
-        # noinspection PyListCreation
-        body = []
-        body.append('Please send the following email; your return email address '
-                    'will never be used in any way.')
-        body.append('')
-        body.append('The following information on your installation '
-                    'will be used only for research.')
-        body.append('')
-
-        userData = getUserData()
-        # add any additional entries; this is used for adding the original egg info
-        userData.update(self._additionalEntries)
-        for key in sorted(userData):
-            body.append(f'{key} // {userData[key]}')
-        body.append('python version:')
-        body.append(sys.version)
-
-        body.append('')
-        body.append('Below, please provide a few words about what sorts of tasks '
-                    'or problems you plan to explore with music21. Any information on '
-                    'your background is also appreciated (e.g., amateur musician, '
-                    'computer programmer, professional music researcher). Thanks!')
-        body.append('')
-
-        platform = common.getPlatform()
-        if platform == 'win':  # need to add proper return carriage for win
-            body = '%0D%0A'.join(body)
-        else:
-            body = '\n'.join(body)
-
-        msg = f'''mailto:music21stats@gmail.com?subject=music21 Installation Report&body={body}'''
-        return msg  # pass this to webbrowser
-
-    def _performAction(self, simulate=False):
-        '''
-        The action here is to open the stored URL in a browser, if the user agrees.
-        '''
-        result = self.getResult()
-        if result is True:
-            webbrowser.open(self._getMailToStr())
-
-
 # ------------------------------------------------------------------------------
 class SelectFromList(Dialog):
     '''
@@ -1248,9 +1159,6 @@ class ConfigurationAssistant:
         d = SelectMusicXMLReader(default=1)
         self._dialogs.append(d)
 
-        d = AskSendInstallationReport(default=True)
-        self._dialogs.append(d)
-
         d = AskOpenInBrowser(
             urlTarget=urlMusic21List,
             prompt='The music21 discussion group provides a forum for '
@@ -1566,12 +1474,6 @@ class Test(unittest.TestCase):
 
     def testConfigurationAssistant(self):
         unused_ca = ConfigurationAssistant(simulate=True)
-
-    def testGetUserData(self):
-        unused_d = AskSendInstallationReport()
-        # d.askUser()
-        # d.getResult()
-        # d.performAction()
 
     def testAnyKey(self):
         unused_d = AnyKey()

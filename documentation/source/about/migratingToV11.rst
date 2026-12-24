@@ -309,6 +309,8 @@ File formats
 * **configure**: choosing MuseScore as the MusicXML reader also sets
   ``musescoreDirectPNGPath``.  ``configure.AskAutoDownload`` is gone; to let
   ``converter.parse()`` read URLs, run ``environment.set('autoDownload', 'allow')``.
+  ``configure.AskSendInstallationReport`` and ``configure.getUserData()`` are gone,
+  with no replacement.
 
 
 figuredBass, features, tree
