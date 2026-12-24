@@ -423,6 +423,16 @@ Removed and deprecated
    * - ``alteredDegrees`` arguments in ``scale.intervalNetwork``,
        ``IntervalNetwork.processAlteredNodes`` and ``getUnalteredPitch``
      - intervals that already hold the altered pitches
+   * - ``tie.TieException`` (``except Music21Exception`` no longer catches a bad
+       tie type either)
+     - ``ValueError``
+   * - ``CTSong.toScore()`` in ``romanText.clercqTemperley``
+     - ``toPart()``
+   * - ``tree.toStream.partwise(scoreTree, score)``
+     - for each part, ``tree.toStream.chordified(partTree, part)``, where
+       ``partTree`` is ``scoreTree.toPartwiseTimespanTrees()[part]``
+   * - ``s.offsetMap(srcObj=other)``
+     - ``other.offsetMap()``
 
 .. list-table:: Deprecated in v11 (removed in v12 unless noted)
    :header-rows: 1
