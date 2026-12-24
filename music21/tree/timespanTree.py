@@ -130,8 +130,10 @@ class TimespanTree(trees.OffsetTree):
     ...             scoreTree.removeTimespan(horizontality[2])
     ...             scoreTree.insert(merged)
 
-    >>> #_DOCS_SHOW newBach = tree.toStream.partwise(scoreTree, templateStream=bach)
-    >>> #_DOCS_SHOW newBach.parts['#Alto'].measure(7).show('text')
+    >>> alto = bach.parts['#Alto']
+    >>> altoTree = scoreTree.toPartwiseTimespanTrees()[alto]
+    >>> newAlto = tree.toStream.chordified(altoTree, templateStream=alto)
+    >>> newAlto.measure(7).show('text')
     {0.0} <music21.chord.Chord F#4>
     {1.5} <music21.chord.Chord F#3>
     {2.0} <music21.chord.Chord C#4>

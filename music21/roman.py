@@ -456,8 +456,6 @@ def correctSuffixForChordQuality(chordObj, inversionString):
 
 def _postFigureFromChordAndKey(chordObj: chord.Chord, keyObj: key.Key) -> str:
     '''
-    (Note: this will become a private function by v10.)
-
     Returns the post-RN figure for a given chord in a given key.
 
     If keyObj is none, it uses the root as a major key:
