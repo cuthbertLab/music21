@@ -29,14 +29,12 @@ environLocal = environment.Environment(__file__)
 # -----------------------------------------------------------------------------
 
 
-class Corpus(prebase.ProtoM21Object):
+class Corpus(prebase.ProtoM21Object, metaclass=abc.ABCMeta):
     r'''
     Abstract base class of all corpora subclasses.
     '''
 
     # CLASS VARIABLES #
-
-    __metaclass__ = abc.ABCMeta
 
     # TODO: this is volatile -- should be elsewhere
     _acceptableExtensions: list[str] = [

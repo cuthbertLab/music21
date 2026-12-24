@@ -591,7 +591,6 @@ class _EnvironmentCore:
         graphicsPath
         ...
         '''
-        # list() is for python3 compatibility
         return list(self._ref.keys())
 
     def getRootTempDir(self):

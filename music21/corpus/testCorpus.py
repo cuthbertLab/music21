@@ -18,6 +18,10 @@ from music21 import corpus
 
 class Test(unittest.TestCase):
 
+    def testCorpusIsAbstract(self):
+        with self.assertRaises(TypeError):
+            corpus.corpora.Corpus()  # pylint: disable=abstract-class-instantiated
+
     def testGetPaths(self):
         for known in [
             'schumann_clara/opus17/movement3.xml',

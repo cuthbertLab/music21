@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:         test.test_pitch.py
+# Name:         test.pitch.py
 # Purpose:      music21 tests for pitches
 #
 # Authors:      Michael Scott Asato Cuthbert

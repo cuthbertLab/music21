@@ -93,7 +93,7 @@ def samplesFromRecording(seconds=10.0,
             wf.setframerate(recordSampleRate)
             wf.writeframes(data)
             wf.close()
-        except IOError:
+        except OSError:
             raise RecordingException(f'Cannot open {waveFilename} for writing.')
     return storedWaveSampleList
 
