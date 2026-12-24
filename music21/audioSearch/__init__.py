@@ -62,6 +62,7 @@ from music21 import scale
 from music21 import stream
 
 from music21.audioSearch import recording
+from music21.audioSearch import scoreFollower
 from music21.audioSearch import transcriber
 
 environLocal = environment.Environment('audioSearch')
