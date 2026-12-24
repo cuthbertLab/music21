@@ -40,7 +40,6 @@ if t.TYPE_CHECKING:
 _metadataBundles: dict[str, bundles.MetadataBundle|None] = {
     'core': None,
     'local': None,
-    # 'virtual': None,
 }
 
 # -----------------------------------------------------------------------------
@@ -65,13 +64,8 @@ def fromName(name):
     >>> corpus.manager.fromName('testDummy')
     <music21.corpus.corpora.LocalCorpus: 'testDummy'>
     '''
-    # >>> corpus.manager.fromName('virtual')
-    # <music21.corpus.corpora.VirtualCorpus>
-
     if name == 'core':
         return corpora.CoreCorpus()
-    # elif name == 'virtual':
-    #     return corpora.VirtualCorpus()
     elif name == 'local':
         return corpora.LocalCorpus()
     else:
@@ -107,12 +101,10 @@ def iterateCorpora(returnObjects=True):
     '''
     if returnObjects is True:
         yield corpora.CoreCorpus()
-        # yield corpora.VirtualCorpus()
         for cn in listLocalCorporaNames():
             yield corpora.LocalCorpus(cn)
     else:
         yield corpora.CoreCorpus().name
-        # yield corpora.VirtualCorpus().name
         for cn in listLocalCorporaNames():
             if cn is None:
                 yield 'local'
@@ -297,8 +289,6 @@ def search(
 
     See usersGuide (chapter 11) for more information on searching
     '''
-    # >>> corpus.search('coltrane', corpusNames=('virtual',))
-    # <music21.metadata.bundles.MetadataBundle {1 entry}>
     if isinstance(fileExtensions, str):
         fileExtensions = (fileExtensions,)
 

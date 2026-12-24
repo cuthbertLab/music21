@@ -487,7 +487,7 @@ AB|cdec BcdB|ABAF GFE2|cdec BcdB|c2A2 A2:|
 
 % comment line
 
-E2E EFE|E2E EFG|\\
+E2E EFE|E2E EFG|\
 M:9/8
 A2G F2E D2|]
 
