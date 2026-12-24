@@ -3315,16 +3315,16 @@ class ABCHandler:
         [1, 4, 7, 11]
         '''
         barIndices = []
-        inOpeningMetadata = True
+        beforeFirstNoteOrBar = True
         for i, token in enumerate(self.tokens):
             if isinstance(token, ABCBar):
                 barIndices.append(i)
-                inOpeningMetadata = False
-            elif inOpeningMetadata and isinstance(token, ABCNote):
+                beforeFirstNoteOrBar = False
+            elif beforeFirstNoteOrBar and isinstance(token, ABCNote):
                 # notes begin without a bar line: the last metadata is the boundary
                 if i > 0 and isinstance(self.tokens[i - 1], ABCMetadata):
                     barIndices.append(i - 1)
-                inOpeningMetadata = False
+                beforeFirstNoteOrBar = False
 
         return barIndices
 

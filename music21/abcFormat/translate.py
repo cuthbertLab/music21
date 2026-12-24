@@ -183,7 +183,7 @@ def abcToStreamPart(
         # ql = 0  # might not be zero if there is a pickup
 
         postTransposition, clefSet = parseTokens(
-            mh, dst, p, useMeasures, lyricTargets
+            mh, dst, p, lyricTargets
         )
 
         # append measure to part; in the case of trailing metadata
@@ -292,7 +292,6 @@ def parseTokens(
     mh: abcFormat.ABCHandler,
     dst: stream.Measure|stream.Part,
     p: stream.Part,
-    useMeasures: bool,
     lyricTargets: list[note.GeneralNote],
 ) -> tuple[int, bool]:
     '''
@@ -309,7 +308,7 @@ def parseTokens(
                 addABCLyrics(t.data, lyricTargets)
                 lyricTargets.clear()
             postTransposition, clefSet = metadataToM21Object(
-                t, dst, postTransposition, clefSet, useMeasures
+                t, dst, postTransposition, clefSet
             )
         elif isinstance(t, abcFormat.ABCNote):
             m21Note = parseABCNote(t, dst)
@@ -470,7 +469,6 @@ def metadataToM21Object(
     dst: stream.Measure|stream.Part,
     postTransposition: int,
     clefSet: bool,
-    useMeasures: bool,
 ) -> tuple[int, bool]:
     '''
     Parse a single ABCMetadata token, that does not represent what
@@ -482,22 +480,13 @@ def metadataToM21Object(
 
     Returns the changed transposition and whether clef was set.
     '''
-    # after a note, or after the last measure, a change belongs where it was written
-    atMeasureStart = (useMeasures
-                      and isinstance(dst, stream.Measure)
-                      and dst.highestTime == 0)
     if t.isMeter():
         ts = t.getTimeSignatureObject()
         if ts is not None:  # can be None
-            if atMeasureStart:
-                dst.timeSignature = ts
-            else:
-                dst.coreAppend(ts)
+            dst.coreAppend(ts)
     elif t.isKey():
         ks = t.getKeySignatureObject()
-        if ks is not None and atMeasureStart:
-            dst.keySignature = ks
-        elif ks is not None:
+        if ks is not None:
             dst.coreAppend(ks)
         # check for clef information sometimes stored in key
         clefObj, transposition = t.getClefObject()
@@ -506,10 +495,7 @@ def metadataToM21Object(
             clefSet = False
             # environLocal.printDebug(['found clef in key token:', t,
             #     clefObj, transposition])
-            if atMeasureStart:
-                dst.clef = clefObj
-            else:
-                dst.coreAppend(clefObj)
+            dst.coreAppend(clefObj)
             postTransposition = transposition
     elif t.isTempo():
         mmObj = t.getMetronomeMarkObject()
@@ -1030,11 +1016,11 @@ w:hel-lo world * one two three four
                     for m in s[stream.Measure]]
 
         self.assertEqual(changes('M:3/4\n'),
-                         [(0, '4/4', 0), (1, None, None), (2, '3/4', None), (3, None, None)])
+                         [(1, '4/4', 0), (2, None, None), (3, '3/4', None), (4, None, None)])
         self.assertEqual(changes('K:D\n'),
-                         [(0, '4/4', 0), (1, None, None), (2, None, 2), (3, None, None)])
+                         [(1, '4/4', 0), (2, None, None), (3, None, 2), (4, None, None)])
         self.assertEqual(changes('M:3/4\nK:D\n'),
-                         [(0, '4/4', 0), (1, None, None), (2, '3/4', 2), (3, None, None)])
+                         [(1, '4/4', 0), (2, None, None), (3, '3/4', 2), (4, None, None)])
 
     def testFieldWithinMeasure(self):
         '''
