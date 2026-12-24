@@ -2827,7 +2827,7 @@ class RichMetadata(Metadata):
 
 
 # -----------------------------------------------------------------------------
-# tests are in test/test_metadata
+# tests are in test/metadata
 _DOC_ORDER: DocOrder = [Metadata, RichMetadata, AmbitusShort]
 
 

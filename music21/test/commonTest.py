@@ -95,7 +95,7 @@ def defaultDoctestSuite(name=None):
         s1 = doctest.DocTestSuite(**keywords)
     return s1
 
-# from testRunner
+# from test/runner
 # more silent type
 
 
@@ -189,11 +189,11 @@ class ModuleGather:
 
         self.moduleSkip = [
             'singleCoreAll.py',
-            'testExternal.py',
-            'testDefault.py',
+            'test/external.py',
+            'test/default.py',
             'testInstallation.py',
-            'testLint.py',
-            'testPerformance.py',
+            'test/lint.py',
+            'test/performance.py',
             'timeGraphs.py',
             'timeGraphImportStar.py',
             'multiprocessTest.py',
@@ -207,7 +207,7 @@ class ModuleGather:
         self.moduleSkipExtended = self.moduleSkip + [
             'configure.py',  # runs oddly
 
-            'testSerialization.py',
+            'test/serialization.py',
             'mptCurses.py',
             'memoryUsage.py',
 

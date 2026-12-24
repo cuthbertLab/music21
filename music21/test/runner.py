@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# Name:         testRunner.py
+# Name:         runner.py
 # Purpose:      Music21 testing suite
 #
 # Authors:      Michael Scott Asato Cuthbert
@@ -9,7 +9,7 @@
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
-The testRunner module contains the all important "mainTest" function that runs tests
+The runner module contains the all important "mainTest" function that runs tests
 in a given module.  Except for the one instance of "defaultImports", everything here
 can run on any system, not just music21.
 '''
@@ -47,7 +47,7 @@ def addDocAttrTestsToSuite(suite,
     >>> s1TestsBefore = len(s1._tests)
     >>> before = set(s1._tests)
     >>> allLocals = [getattr(chord, x) for x in dir(chord)]
-    >>> test.testRunner.addDocAttrTestsToSuite(s1, allLocals)
+    >>> test.runner.addDocAttrTestsToSuite(s1, allLocals)
     >>> s1TestsAfter = len(s1._tests)
     >>> s1TestsAfter - s1TestsBefore
     4
@@ -106,7 +106,7 @@ def windowsPaths(want: str) -> str:
     Change the PosixPaths a doctest expects into WindowsPaths that may start
     with a drive.
 
-    >>> from music21.test.testRunner import windowsPaths
+    >>> from music21.test.runner import windowsPaths
     >>> windowsPaths("PosixPath('/Applications/Finale Reader.app')")
     "WindowsPath('...Applications/Finale Reader.app')"
     >>> windowsPaths("PosixPath('scores/a.xml')")
@@ -125,7 +125,7 @@ def stripAddresses(textString, replacement='ADDRESS') -> str:
     that a function gives an expected result even if the result
     contains references to memory locations.  So for instance:
 
-    >>> stripA = test.testRunner.stripAddresses
+    >>> stripA = test.runner.stripAddresses
     >>> stripA('{0.0} <music21.clef.TrebleClef object at 0x02A87AD0>')
     '{0.0} <music21.clef.TrebleClef object at ADDRESS>'
 

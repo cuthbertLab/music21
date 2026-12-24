@@ -2871,7 +2871,7 @@ class ArpeggioMarkSpanner(spanner.Spanner):
 
 
 # ------------------------------------------------------------------------------
-# Tests moved to test/test_expressions
+# Tests moved to test/expressions
 
 
 # ------------------------------------------------------------------------------

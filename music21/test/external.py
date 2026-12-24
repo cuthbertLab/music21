@@ -1,24 +1,20 @@
 # ------------------------------------------------------------------------------
-# Name:         testDefault.py
-# Purpose:      Controller for all tests in music21 in the default Environment.
+# Name:         external.py
+# Purpose:      Controller for all tests employing external software and
+#               human-confirmation. Uses TestExternal classes in modules.
 #
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 from __future__ import annotations
 
-import sys
 from music21.test import singleCoreAll as test
 
 # ------------------------------------------------------------------------------
 if __name__ == '__main__':
-
-    if len(sys.argv) >= 2:
-        test.main(sys.argv[1:], restoreEnvironmentDefaults=True)
-    else:
-        test.main(restoreEnvironmentDefaults=True)
+    test.main('external')
 
 

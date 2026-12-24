@@ -29,7 +29,8 @@ So do not pass `--doctest-modules` yourself -- doctests in every `.py` are
 collected automatically, and `music21/test/pytest_plugin.py` is loaded.
 
 Pass explicit file paths so the in-module `Test(unittest.TestCase)` classes run
-too. `python_files = ['test_*.py', '*_test.py', 'tests.py']`, so for a module
+too. `python_files` has `test_*.py`, `*_test.py`, `tests.py`, and the test modules
+in `music21/test/` by name (add new ones there and in its `__init__.py`), so for a module
 that keeps its `Test` class inside `__init__.py` / `translate.py` (e.g.
 `abcFormat`), pointing pytest at the directory collects ONLY doctests and
 silently skips the unittest classes:
@@ -55,7 +56,7 @@ uv run python music21/note.py testHello    # one test method
 the project intends:
 
 - It runs `stripAddresses(example.want, '0x...')` (from
-  `music21.test.testRunner`) on every doctest, so a docstring that hardcodes
+  `music21.test.runner`) on every doctest, so a docstring that hardcodes
   `<music21.abcFormat.ABCHandler object at 0x10b0cf5f8>` is normalized and DOES
   pass. The literal hex address in the docstring is expected and fine.
 - It injects the `music21.__all__` names plus `music21` itself into the doctest
