@@ -360,6 +360,9 @@ For developers
     mxDir=..., totalOffset=...)`` and ``setSoundTempo(mp, ...)`` are module
     functions.
   * Noteworthy: ``NWCObject`` has no ``staffParent``.
+  * SubConverters: ``parseData()`` and ``parseFile()`` always return None.
+    Afterward read ``.stream``, or ``.data`` for Humdrum's spine parser.  The
+    first argument of every ``parseData()`` is ``dataString``.
 * ``EqualSlottedObjectMixin`` returns ``NotImplemented`` rather than False when
   compared with a different type, so the other object's ``__eq__`` gets a turn.
 * The test runners import modules the normal way, so a module's tests no
