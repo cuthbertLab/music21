@@ -3260,28 +3260,29 @@ class ABCHandler:
     def tokensToBarIndices(self) -> list[int]:
         '''
         Return a list of indices indicating which tokens in self.tokens are
-        bar lines or the last piece of metadata before a note or chord.
+        bar lines or the end of the metadata that opens the tune.
+
+        Metadata after the first note or bar line does not mark a boundary: it
+        belongs to the measure that it is in.
+
+        >>> ah = abcFormat.ABCHandler()
+        >>> ah.process('L:1/4\\nK:C\\nCD|EF|\\nK:G\\nGA|')
+        >>> [token.src for token in ah.tokens]
+        ['L:1/4', 'K:C', 'C', 'D', '|', 'E', 'F', '|', 'K:G', 'G', 'A', '|']
+        >>> ah.tokensToBarIndices()
+        [1, 4, 7, 11]
         '''
         barIndices = []
-        tNext = None
+        inOpeningMetadata = True
         for i, token in enumerate(self.tokens):
-            try:
-                tNext = self.tokens[i + 1]
-            except IndexError:
-                tNext = None
-
-            # either we get a bar, or we just complete metadata and
-            # possibly encounter a note (a pickup)
-            if isinstance(token, ABCBar):  # or (barCount == 0 and noteCount > 0):
-                # environLocal.printDebug(['splitByMeasure()', 'found bar', token])
-                barIndices.append(i)  # store position
-                # barCount += 1  # not used
-            # case of end of metadata and start of notes in a pickup
-            # tag the last metadata as the end
-            elif (isinstance(token, ABCMetadata)
-                  and tNext is not None
-                  and isinstance(tNext, (ABCNote, ABCChord))):
-                barIndices.append(i)  # store position
+            if isinstance(token, ABCBar):
+                barIndices.append(i)
+                inOpeningMetadata = False
+            elif inOpeningMetadata and isinstance(token, ABCNote):
+                # notes begin without a bar line: the last metadata is the boundary
+                if i > 0 and isinstance(self.tokens[i - 1], ABCMetadata):
+                    barIndices.append(i - 1)
+                inOpeningMetadata = False
 
         return barIndices
 
