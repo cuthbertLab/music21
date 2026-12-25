@@ -197,11 +197,13 @@ may not be used for commercial uses
 or have other restrictions: please see the licenses embedded in individual
 compositions or directories for more details.
 
-To the best of our knowledge, the music (if not the encodings)
-in the corpus are either out of copyright
-in the United States and/or are licensed for non-commercial use.  We also
-aim to have all files out of copyright in the EU and Canada as well.
-These works may or may not be free in your jurisdiction.
-If you believe this message to be in
-error regarding one or more works please contact Michael Cuthbert at
-the address provided on the contact page.
+To the best of our knowledge, each piece of music in the corpus is
+either out of copyright in the United States or is licensed for use, though there may be
+restrictions on commercial use.
+The encodings may be under copyright but have been licensed for use, though there may be
+restrictions on commercial use.
+We aim to have all files be available for similar use in the EU, Canada, and most of
+the rest of the world as well. However, there may be works that are not free in your
+jurisdiction and you should consult your own legal guidance to be sure.
+If you believe this message to be in error regarding one
+or more works please contact Michael Scott Asato Cuthbert at michael.asato.cuthbert@gmail.com.

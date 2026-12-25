@@ -183,7 +183,7 @@ def abcToStreamPart(
         # ql = 0  # might not be zero if there is a pickup
 
         postTransposition, clefSet = parseTokens(
-            mh, dst, p, useMeasures, lyricTargets
+            mh, dst, p, lyricTargets
         )
 
         # append measure to part; in the case of trailing metadata
@@ -193,14 +193,12 @@ def abcToStreamPart(
             # must have a time signature in this bar, or defined recently
             # could use getTimeSignatures() on Stream
 
-            if barCount == 1 and dst.timeSignature is not None:  # easy case
-                # can only do this b/c ts is defined
-                if dst.barDurationProportion() < 1.0:
-                    dst.padAsAnacrusis()
-                    dst.number = 0
-                    # environLocal.printDebug([
-                    #    'incompletely filled Measure found on abc import; ',
-                    #    'interpreting as a anacrusis:', 'paddingLeft:', dst.paddingLeft])
+            # an incomplete first bar is a pickup, numbered 0
+            if (barCount == 1
+                    and dst.timeSignature is not None
+                    and dst.barDurationProportion() < 1.0):
+                dst.padAsAnacrusis()
+                dst.number = 0
             else:
                 dst.number = measureNumber
                 measureNumber += 1
@@ -294,7 +292,6 @@ def parseTokens(
     mh: abcFormat.ABCHandler,
     dst: stream.Measure|stream.Part,
     p: stream.Part,
-    useMeasures: bool,
     lyricTargets: list[note.GeneralNote],
 ) -> tuple[int, bool]:
     '''
@@ -311,7 +308,7 @@ def parseTokens(
                 addABCLyrics(t.data, lyricTargets)
                 lyricTargets.clear()
             postTransposition, clefSet = metadataToM21Object(
-                t, dst, postTransposition, clefSet, useMeasures
+                t, dst, postTransposition, clefSet
             )
         elif isinstance(t, abcFormat.ABCNote):
             m21Note = parseABCNote(t, dst)
@@ -472,7 +469,6 @@ def metadataToM21Object(
     dst: stream.Measure|stream.Part,
     postTransposition: int,
     clefSet: bool,
-    useMeasures: bool,
 ) -> tuple[int, bool]:
     '''
     Parse a single ABCMetadata token, that does not represent what
@@ -487,17 +483,10 @@ def metadataToM21Object(
     if t.isMeter():
         ts = t.getTimeSignatureObject()
         if ts is not None:  # can be None
-            # should append at the right position
-            if useMeasures:  # assume at start of measures
-                dst.timeSignature = ts
-            else:
-                dst.coreAppend(ts)
+            dst.coreAppend(ts)
     elif t.isKey():
         ks = t.getKeySignatureObject()
-        if ks is not None and useMeasures:
-            # assume at start of measures
-            dst.keySignature = ks
-        elif ks is not None:
+        if ks is not None:
             dst.coreAppend(ks)
         # check for clef information sometimes stored in key
         clefObj, transposition = t.getClefObject()
@@ -506,10 +495,7 @@ def metadataToM21Object(
             clefSet = False
             # environLocal.printDebug(['found clef in key token:', t,
             #     clefObj, transposition])
-            if useMeasures:  # assume at start of measures
-                dst.clef = clefObj
-            else:
-                dst.coreAppend(clefObj)
+            dst.coreAppend(clefObj)
             postTransposition = transposition
     elif t.isTempo():
         mmObj = t.getMetronomeMarkObject()
@@ -687,11 +673,11 @@ def reBar(music21Part: stream.Part, *, inPlace: bool = False) -> stream.Part|Non
     the new time signature is indicated, and the measure following returns to the last time
     signature, except in the case that a new time signature is indicated.
 
-    >>> music21Part.measure(15).show('text')
+    >>> music21Part.measure(16).show('text')
     {0.0} <music21.note.Note A>
     {1.0} <music21.note.Note A>
 
-    >>> music21Part.measure(16).show('text')
+    >>> music21Part.measure(17).show('text')
     {0.0} <music21.note.Note A>
     {0.5} <music21.note.Note B->
     {1.0} <music21.note.Note A>
@@ -943,6 +929,22 @@ class Test(unittest.TestCase):
         self.assertEqual(n1.getOffsetBySite(m1) + m1.paddingLeft, 3.75)
         self.assertEqual(m1.notesAndRests[1].beat, 4.75)
 
+    def testMeasureNumbersWithAndWithoutPickup(self):
+        '''
+        A full first measure is 1, with or without a meter; a pickup is 0.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        def numbers(text):
+            s = converter.parse(text, format='abc')
+            return [m.number for m in s.parts[0].getElementsByClass(stream.Measure)]
+
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nL:1/4\nK:C\nc d e f|g a b c|\n'), [1, 2])
+        self.assertEqual(numbers('X:1\nM:4/4\nL:1/4\nK:C\nc|d e f g|\n'), [0, 1])
+
     def testOpusImport(self):
         from music21 import corpus
         from music21 import abcFormat
@@ -984,6 +986,61 @@ w:hel-lo world * one two three four
         self.assertEqual(notes[3].lyrics, [])
         self.assertEqual([m21Note.lyric for m21Note in notes[4:]],
                          ['one', 'two', 'three', 'four'])
+
+    def testLyricsAfterEachLine(self):
+        '''
+        Each w: line belongs to the notes before it, though it follows a barline.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        src = 'M:2/4\nL:1/4\nK:C\nCD|EF|\nw:a b c d\nGA|Bc|\nw:e f g h\ncB|AG|]\nw:i j k l\n'
+        s = converter.parse(src, format='abc')
+        self.assertEqual([n.lyric for n in s.recurse().notes], list('abcdefghijkl'))
+
+    def testFieldAfterBarline(self):
+        '''
+        A meter or key change is kept whether one field or two follow the barline.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        def changes(fields):
+            src = 'M:4/4\nL:1/4\nK:C\nCDEF|GABc|\n' + fields + 'GAB|cBA|]\n'
+            s = converter.parse(src, format='abc')
+            return [(m.number,
+                     m.timeSignature.ratioString if m.timeSignature else None,
+                     m.keySignature.sharps if m.keySignature else None)
+                    for m in s[stream.Measure]]
+
+        self.assertEqual(changes('M:3/4\n'),
+                         [(1, '4/4', 0), (2, None, None), (3, '3/4', None), (4, None, None)])
+        self.assertEqual(changes('K:D\n'),
+                         [(1, '4/4', 0), (2, None, None), (3, None, 2), (4, None, None)])
+        self.assertEqual(changes('M:3/4\nK:D\n'),
+                         [(1, '4/4', 0), (2, None, None), (3, '3/4', 2), (4, None, None)])
+
+    def testFieldWithinMeasure(self):
+        '''
+        A field between barlines does not end the measure, and applies from where it is.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+        from music21 import key
+
+        src = 'M:4/4\nL:1/4\nK:C\nCDEF|FG\nK:D\nFG|FEDC|]\nK:C\n'
+        s = converter.parse(src, format='abc')
+        measures = list(s[stream.Measure])
+        self.assertEqual([m.duration.quarterLength for m in measures], [4.0, 4.0, 4.0])
+        self.assertEqual([n.pitch.name for n in measures[1].notes], ['F', 'G', 'F#', 'G'])
+        self.assertEqual([(ks.offset, ks.sharps) for ks in measures[1][key.KeySignature]],
+                         [(2.0, 2)])
+        # a field after the last barline does not replace the opening key.
+        part = s.parts.first()
+        self.assertIsNone(part.keySignature)
 
     def testLyricsIgnoreSyllablesAfterLastNote(self):
         '''AI-assisted regression coverage for surplus lyric syllables.'''
@@ -1305,14 +1362,14 @@ w:first second third
         from music21 import converter
         s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd e5/4 |', format='abc')
         measures = s.parts.first().getElementsByClass(stream.Measure)
-        self.assertEqual([m.number for m in measures], [0, 1, 2, 3])
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4])
         self.assertEqual([n.name for n in measures[1].notes], ['E'])
         self.assertEqual(measures[1].highestTime, 0.625)
         self.assertEqual([n.name for n in measures[3].notes], ['E'])
 
         s = converter.parse('M:2/4\nL:1/8\nK:C\nabcd e5/4 | abcd | abcdef |', format='abc')
         measures = s.parts.first().getElementsByClass(stream.Measure)
-        self.assertEqual([m.number for m in measures], [0, 1, 2, 3, 4])
+        self.assertEqual([m.number for m in measures], [1, 2, 3, 4, 5])
         self.assertEqual([n.name for n in measures[4].notes], ['E', 'F'])
         self.assertEqual(measures[4].timeSignature.ratioString, '1/4')
 

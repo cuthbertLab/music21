@@ -334,7 +334,11 @@ File formats
   ``common.fileTools.MAX_UNCOMPRESSED_BYTES`` (on ``fileTools``, not on
   ``common``).
 * **configure**: choosing MuseScore as the MusicXML reader also sets
-  ``musescoreDirectPNGPath``.
+  ``musescoreDirectPNGPath``.  ``configure.AskAutoDownload`` is gone; to let
+  ``converter.parse()`` read URLs, run ``environment.set('autoDownload', 'allow')``.
+  ``configure.AskSendInstallationReport``, ``configure.getUserData()`` and
+  ``Dialog.prependPromptHeader()`` are gone, with no replacement;
+  ``configure.getSitePackages()`` was ``sysconfig.get_path('purelib')``.
 
 
 figuredBass, features, tree
@@ -375,7 +379,8 @@ For developers
 
   * ABC: ``ABCChord.parse()`` takes the key signature first, like
     ``ABCNote.parse()``, so call it with keywords; ``translate.parseTokens()``
-    needs a ``lyricTargets`` list.
+    needs a ``lyricTargets`` list.  It and ``translate.metadataToM21Object()``
+    no longer take ``useMeasures``.
   * LilyPond: tuplets are ``\tuplet`` actual/normal, so
     ``setContextForTimeFraction(3, 2)`` (was ``2, 3``) and
     ``LyPrefixCompositeMusic(type='tuplet', fraction='3/2')``; ``type='times'``
