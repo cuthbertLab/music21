@@ -1002,6 +1002,9 @@ class Key(KeySignature, scale.DiatonicScale):
         >>> k
         <music21.key.Key of G dorian>
 
+        Modes without an established signature, such as 'hypodorian',
+        leave the number of sharps alone.
+
         The mode is stored as the scale's `.type`, so reading either gives the
         same value.  Set `.mode` and not `.type`, which does not rebuild the scale.
 
@@ -1025,7 +1028,8 @@ class Key(KeySignature, scale.DiatonicScale):
             abstract.buildNetwork(value)
             self._abstract = abstract
         self.type = value
-        self.sharps = pitchToSharps(self.tonic, value)
+        if value in modeSharpsAlter:
+            self.sharps = pitchToSharps(self.tonic, value)
 
     def __str__(self):
         # string representation needs to be complete, as is used
@@ -1506,6 +1510,18 @@ class Test(unittest.TestCase):
         k.sharps = 0
         k.mode = 'Minor'
         self.assertEqual(k.sharps, 0)
+
+    def testSetHypoModeKeepsSharps(self):
+        '''
+        Modes without an established signature leave the sharps alone.
+
+        AI-assisted (Claude).
+        '''
+        k = Key('D', 'dorian')
+        k.mode = 'hypodorian'
+        self.assertEqual(k.sharps, 0)
+        self.assertEqual([p.name for p in k.pitches],
+                         ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'A'])
 
     def testDeriveByDegreeSharps(self):
         '''

@@ -128,7 +128,8 @@ To keep the old signature, set it after the mode:
    * - ``k.mode = 'dorian'``
      - ``oldSharps = k.sharps; k.mode = 'dorian'; k.sharps = oldSharps``
 
-An unknown mode now raises ``ScaleException``.
+Modes without an established signature, such as ``'hypodorian'``, still leave
+the sharps alone.  An unknown mode now raises ``ScaleException``.
 
 
 Chord indexing gets simpler
