@@ -104,6 +104,34 @@ Assigning ``ks.sharps = None`` does not warn but breaks the signature, and
 ``key.sharpsToPitch(None)`` raises; use ``0``.
 
 
+Setting a Key's mode changes its pitches and sharps
+---------------------------------------------------
+
+Before v11, ``k.mode = 'minor'`` changed only the name of the key.  Now the
+scale and the signature follow:
+
+>>> k = key.Key('G')
+>>> k.mode = 'minor'
+>>> k.sharps
+-2
+>>> k == key.Key('g')
+True
+
+To keep the old signature, set it after the mode:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - Before v11
+     - v11
+   * - ``k.mode = 'dorian'``
+     - ``oldSharps = k.sharps; k.mode = 'dorian'; k.sharps = oldSharps``
+
+Modes without an established signature, such as ``'hypodorian'``, still leave
+the sharps alone.  An unknown mode now raises ``ScaleException``.
+
+
 Chord indexing gets simpler
 ---------------------------
 
