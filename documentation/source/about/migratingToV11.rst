@@ -352,7 +352,8 @@ For developers
 
   * ABC: ``ABCChord.parse()`` takes the key signature first, like
     ``ABCNote.parse()``, so call it with keywords; ``translate.parseTokens()``
-    needs a ``lyricTargets`` list.
+    needs a ``lyricTargets`` list.  It and ``translate.metadataToM21Object()``
+    no longer take ``useMeasures``.
   * LilyPond: tuplets are ``\tuplet`` actual/normal, so
     ``setContextForTimeFraction(3, 2)`` (was ``2, 3``) and
     ``LyPrefixCompositeMusic(type='tuplet', fraction='3/2')``; ``type='times'``
