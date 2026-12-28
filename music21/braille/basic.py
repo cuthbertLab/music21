@@ -53,6 +53,7 @@ says in English what each sign means:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import copy
 import re
 import typing as t
@@ -729,7 +730,7 @@ def noteToBraille(
     B quarter ⠺
     Note-fermata: Shape square: ⠰⠣⠇
 
-    A trill comes before the note:
+    Trills, turns, and mordents come before the note, even a turn that is printed after it:
 
     >>> trilledNote = note.Note('E5')
     >>> trilledNote.expressions.append(expressions.Trill())
@@ -737,6 +738,22 @@ def noteToBraille(
     ⠖⠨⠫
     >>> trilledNote.editorial.brailleEnglish
     ['Trill ⠖', 'Octave 5 ⠨', 'E quarter ⠫']
+
+    >>> turnAfterNote = note.Note('E5')
+    >>> turnAfterNote.expressions.append(expressions.Turn(delay=0.5))
+    >>> print(noteToBraille(turnAfterNote))
+    ⠲⠨⠫
+    >>> turnAfterNote.editorial.brailleEnglish
+    ['Delayed turn ⠲', 'Octave 5 ⠨', 'E quarter ⠫']
+
+    A mordent with a line through it, which goes down, is called a lower mordent:
+
+    >>> mordentNote = note.Note('E5')
+    >>> mordentNote.expressions.append(expressions.Mordent())
+    >>> print(noteToBraille(mordentNote))
+    ⠐⠖⠇⠨⠫
+    >>> mordentNote.editorial.brailleEnglish
+    ['Lower mordent ⠐⠖⠇', 'Octave 5 ⠨', 'E quarter ⠫']
 
     So does the sign for a grace note: ⠢ for a short one (with a slash), and ⠐⠢
     for a long one (without).
@@ -802,7 +819,8 @@ def noteToBraille(
     Octave 4 ⠐
     C quarter ⠹
 
-    * Changed in v11: writes the signs for trills, grace notes, 256ths, scoops, and falloffs.
+    * Changed in v11: writes the signs for trills, turns, mordents, grace notes, 256ths,
+      scoops, and falloffs.
     '''
     # Note: beamStatus is a helper that we hope to remove
     # when moving all the translation features to an object class.
@@ -882,7 +900,9 @@ def noteToBraille(
     for brailleArticulation in yieldBrailleArticulations(music21Note):
         noteTrans.append(brailleArticulation)
 
-    handleTrills(music21Note, noteTrans)
+    for englishName, brailleSign in yieldOrnamentSigns(music21Note):
+        noteTrans.append(brailleSign)
+        music21Note.editorial.brailleEnglish.append(f'{englishName} {brailleSign}')
 
     # accidental
     # ----------
@@ -1002,10 +1022,10 @@ def partsWithoutSigns(noteOrRest: note.Note|note.Rest) -> list[str]:
     Does not look at performance techniques, such as string numbers.
 
     >>> n = note.Note('F4')
-    >>> n.expressions.append(expressions.Turn())
+    >>> n.expressions.append(expressions.Tremolo())
     >>> n.articulations.append(articulations.Doit())
     >>> braille.basic.partsWithoutSigns(n)
-    ['doit', 'turn']
+    ['doit', 'tremolo']
 
     AI-assisted (Claude).
     '''
@@ -1020,10 +1040,10 @@ def partsWithoutSigns(noteOrRest: note.Note|note.Rest) -> list[str]:
                 and articulation.name not in lookup.slidesAfterNote):
             parts.append(articulation.name)
     for expr in noteOrRest.expressions:
-        if isTrill(expr):
-            accidental = shownTrillAccidental(expr)
-            if accidental is not None and accidental.name not in lookup.accidentals:
-                parts.append(f'trill accidental {accidental.name}')
+        if ornamentName(expr) is not None:
+            for accidentalOf, accidental in shownOrnamentAccidentals(expr).items():
+                if accidental.name not in lookup.accidentals:
+                    parts.append(f'{accidentalOf} accidental {accidental.name}')
         elif isinstance(expr, expressions.Ornament):
             parts.append(expr.name)
         elif (isinstance(expr, expressions.Fermata)
@@ -1092,64 +1112,93 @@ def handleValueSign(noteOrRest: note.GeneralNote, noteTrans: list[str]):
             f'Value sign: {englishNames[valueSign]} {brailleSign}')
 
 
-def isTrill(expr: expressions.Expression) -> t.TypeGuard[expressions.Trill]:
+def ornamentName(expr: expressions.Expression) -> str|None:
     '''
-    True for an expression printed as *tr*.  A Shake has its own printed symbol.
+    Returns the name in `braille.lookup.ornaments` for a trill, turn, or mordent,
+    or None for any other expression.
 
-    >>> braille.basic.isTrill(expressions.HalfStepTrill())
-    True
-    >>> braille.basic.isTrill(expressions.Shake())
-    False
+    >>> braille.basic.ornamentName(expressions.HalfStepTrill())
+    'trill'
+    >>> braille.basic.ornamentName(expressions.InvertedMordent())
+    'upper mordent'
+    >>> braille.basic.ornamentName(expressions.Turn(delay=1.0))
+    'delayed turn'
     '''
-    return isinstance(expr, expressions.Trill) and not isinstance(expr, expressions.Shake)
+    if isinstance(expr, expressions.Trill) and not isinstance(expr, expressions.Shake):
+        return 'trill'
+    if isinstance(expr, expressions.Turn):
+        name = 'inverted turn' if isinstance(expr, expressions.InvertedTurn) else 'turn'
+        return f'delayed {name}' if expr.isDelayed else name
+    if isinstance(expr, expressions.InvertedMordent):
+        return 'upper mordent'
+    if isinstance(expr, expressions.Mordent):
+        return 'lower mordent'
+    return None
 
 
-def shownTrillAccidental(trill: expressions.Trill) -> pitch.Accidental|None:
+def shownOrnamentAccidentals(ornament: expressions.Expression) -> dict[str, pitch.Accidental]:
     '''
-    Returns the accidental printed with a trill, or None if there is none to print.
+    Returns the accidentals printed with a trill, turn, or mordent, by what they belong to.
 
-    >>> trill = expressions.Trill(accidental=pitch.Accidental('sharp'))
-    >>> braille.basic.shownTrillAccidental(trill)
-    <music21.pitch.Accidental sharp>
-    >>> trill.accidental.displayStatus = False
-    >>> braille.basic.shownTrillAccidental(trill) is None
-    True
+    >>> turn = expressions.Turn(upperAccidental=pitch.Accidental('flat'),
+    ...                         lowerAccidental=pitch.Accidental('sharp'))
+    >>> braille.basic.shownOrnamentAccidentals(turn)
+    {'upper turn': <music21.pitch.Accidental flat>,
+     'lower turn': <music21.pitch.Accidental sharp>}
+    >>> turn.upperAccidental.displayStatus = False
+    >>> braille.basic.shownOrnamentAccidentals(turn)
+    {'lower turn': <music21.pitch.Accidental sharp>}
     '''
-    accidental = trill.accidental
-    if trill.ornamentalPitch is not None:
-        accidental = trill.ornamentalPitch.accidental
-    if accidental is None or accidental.displayStatus is False:
-        return None
-    if accidental.displayStatus is None and trill.accidental is None:
-        return None  # it is only implied by the key signature
-    return accidental
+    shown: dict[str, pitch.Accidental] = {}
+
+    def addIfShown(name: str,
+                   accidental: pitch.Accidental|None,
+                   ornamentalPitch: pitch.Pitch|None):
+        isImplied = accidental is None  # by the key signature, unless its status says otherwise
+        if ornamentalPitch is not None:
+            accidental = ornamentalPitch.accidental
+        if accidental is None or accidental.displayStatus is False:
+            return
+        if accidental.displayStatus is None and isImplied:
+            return
+        shown[name] = accidental
+
+    if isinstance(ornament, expressions.Trill):
+        addIfShown('trill', ornament.accidental, ornament.ornamentalPitch)
+    elif isinstance(ornament, expressions.GeneralMordent):
+        addIfShown('mordent', ornament.accidental, ornament.ornamentalPitch)
+    elif isinstance(ornament, expressions.Turn):
+        addIfShown('upper turn', ornament.upperAccidental, ornament.upperOrnamentalPitch)
+        addIfShown('lower turn', ornament.lowerAccidental, ornament.lowerOrnamentalPitch)
+    return shown
 
 
-def handleTrills(music21Note: note.GeneralNote, noteTrans: list[str]):
+def yieldOrnamentSigns(music21Note: note.GeneralNote) -> Iterator[tuple[str, str]]:
     '''
-    Adds the sign for each trill on a note, after the accidental of the trill, if any.
+    Yields the English name and the braille of each sign for the trills, turns, and
+    mordents of a note.  The accidentals of an ornament come before it.
 
     >>> n = note.Note('A5')
-    >>> n.expressions.append(expressions.Trill(accidental=pitch.Accidental('flat')))
-    >>> n.editorial.brailleEnglish = []
-    >>> signs = []
-    >>> braille.basic.handleTrills(n, signs)
-    >>> signs
-    ['⠣', '⠖']
-    >>> n.editorial.brailleEnglish
-    ['Trill accidental flat ⠣', 'Trill ⠖']
+    >>> n.expressions.append(expressions.Turn(lowerAccidental=pitch.Accidental('sharp')))
+    >>> for englishName, brailleSign in braille.basic.yieldOrnamentSigns(n):
+    ...     print(englishName, brailleSign)
+    Lower turn accidental sharp ⠠⠩
+    Turn ⠠⠲
+
+    AI-assisted (Claude).
     '''
     for expr in music21Note.expressions:
-        if not isTrill(expr):
+        name = ornamentName(expr)
+        if name is None:
             continue
-        accidental = shownTrillAccidental(expr)
-        if accidental is not None and accidental.name in lookup.accidentals:
-            accidentalBraille = lookup.accidentals[accidental.name]
-            noteTrans.append(accidentalBraille)
-            music21Note.editorial.brailleEnglish.append(
-                f'Trill accidental {accidental.name} {accidentalBraille}')
-        noteTrans.append(lookup.ornaments['trill'])
-        music21Note.editorial.brailleEnglish.append(f'Trill {lookup.ornaments["trill"]}')
+        for accidentalOf, accidental in shownOrnamentAccidentals(expr).items():
+            if accidental.name not in lookup.accidentals:
+                continue
+            brailleAccidental = lookup.accidentals[accidental.name]
+            if accidentalOf == 'lower turn':
+                brailleAccidental = lookup.lowerTurnAccidentalPrefix + brailleAccidental
+            yield f'{accidentalOf.capitalize()} accidental {accidental.name}', brailleAccidental
+        yield name.capitalize(), lookup.ornaments[name]
 
 
 def handleArticulations(music21Note, noteTrans: list[str], upperFirstInFingering=True):
@@ -2326,13 +2375,13 @@ class Test(unittest.TestCase):
             (koronNote, '⠜⠢⠔⠐⠻'),
             (altered(note.Note('F4'), expression=roundFermata), '⠜⠢⠔⠐⠻'),
             (altered(note.Rest(), expression=roundFermata), '⠜⠢⠔⠄⠧'),
-            (altered(note.Note('F4'), expression=expressions.Turn()), '⠜⠢⠔⠐⠻'),
+            (altered(note.Note('F4'), expression=expressions.Tremolo()), '⠜⠢⠔⠐⠻'),
             (altered(note.Note('F4'), expression=expressions.Trill(accidental=koron)),
              '⠜⠢⠔⠄⠖⠐⠻'),
             (altered(note.Note('F4'), articulation=articulations.Doit()), '⠜⠢⠔⠐⠻'),
             (chord.Chord([microtonal('F4'), 'D4']), '⠜⠢⠔⠐⠻⠬'),
             (chord.Chord(['F4', microtonal('D4')]), '⠐⠻⠜⠢⠔⠄⠬'),
-            (altered(chord.Chord(['F4', 'D4']), expression=expressions.Turn()), '⠜⠢⠔⠐⠻⠬'),
+            (altered(chord.Chord(['F4', 'D4']), expression=expressions.Tremolo()), '⠜⠢⠔⠐⠻⠬'),
         ):
             stderr = io.StringIO()
             with self.subTest(el=el, expected=expected), contextlib.redirect_stderr(stderr):
@@ -2358,6 +2407,61 @@ class Test(unittest.TestCase):
         n = note.Note('F4', type='quarter', dots=1)
         n.articulations = [articulations.Falloff(), articulations.Scoop(), articulations.Tenuto()]
         self.assertEqual(noteToBraille(n), '⠸⠦⠣⠄⠉⠐⠻⠄⠉⠣⠃')
+
+    def testTurnsAndMordents(self):
+        '''
+        The expected braille follows Music Braille Code 2015, Examples 16.4-1, 16.4.1-1,
+        and 16.5-1, and Table 16(B) and (C).
+
+        AI-assisted (Claude).
+        '''
+        from music21 import chord
+        from music21 import pitch
+
+        def ornamented(n, ornament):
+            n.expressions.append(ornament)
+            return n
+
+        flat = pitch.Accidental('flat')
+        sharp = pitch.Accidental('sharp')
+        natural = pitch.Accidental('natural')
+        for n, ornament, expected in (
+            (note.Note('G3'), expressions.Turn(), '⠠⠲⠸⠳'),
+            (note.Note('C4'), expressions.InvertedTurn(), '⠠⠲⠇⠐⠹'),
+            (note.Note('B-2', type='half'), expressions.Turn(delay=1.0), '⠲⠣⠘⠞'),
+            (note.Note('G3', type='half'), expressions.InvertedTurn(delay=1.0), '⠲⠇⠸⠗'),
+            (note.Note('A4'), expressions.Turn(delay=1.0, upperAccidental=flat), '⠣⠲⠐⠪'),
+            (note.Note('B4'), expressions.Turn(delay=1.0, lowerAccidental=sharp), '⠠⠩⠲⠐⠺'),
+            (note.Note('D5', type='half'),
+             expressions.Turn(delay=1.0, upperAccidental=flat, lowerAccidental=sharp),
+             '⠣⠠⠩⠲⠨⠕'),
+            (note.Note('D5'), expressions.Turn(lowerAccidental=sharp), '⠠⠩⠠⠲⠨⠱'),
+            (note.Note('F3'), expressions.Mordent(), '⠐⠖⠇⠸⠻'),
+            (note.Note('F3'), expressions.InvertedMordent(), '⠐⠖⠸⠻'),
+            (note.Note('F2'), expressions.InvertedMordent(accidental=natural), '⠡⠐⠖⠘⠻'),
+            (note.Note('F3'), expressions.Mordent(accidental=sharp), '⠩⠐⠖⠇⠸⠻'),
+            (note.Note('F3'), expressions.HalfStepMordent(), '⠐⠖⠇⠸⠻'),
+        ):
+            with self.subTest(ornament=ornament.name):
+                self.assertEqual(noteToBraille(ornamented(n, ornament)), expected)
+                self.assertEqual(partsWithoutSigns(n), [])
+
+        triad = ornamented(chord.Chord('A4 F5', type='half'), expressions.Turn())
+        self.assertEqual(chordToBraille(triad), '⠠⠲⠨⠟⠴')
+
+    def testTurnAccidentalsOnlyIfShown(self):
+        from music21 import converter
+        from music21 import pitch
+
+        s = converter.parse('tinyNotation: 4/4 A2 A2')
+        first, second = s.recurse().notes
+        for n in (first, second):
+            n.expressions.append(expressions.Turn(
+                upperAccidental=pitch.Accidental('flat'),
+                lowerAccidental=pitch.Accidental('sharp')))
+        s.makeNotation(inPlace=True, cautionaryNotImmediateRepeat=False)
+        self.assertEqual(noteToBraille(first), '⠣⠠⠩⠠⠲⠸⠎')
+        self.assertEqual(noteToBraille(second), '⠠⠲⠸⠎')
 
 
 if __name__ == '__main__':

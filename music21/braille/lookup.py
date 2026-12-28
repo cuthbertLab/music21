@@ -310,9 +310,19 @@ graceNotes = {
     'doubled short': _B[26] + _B[26],  # starts four or more in a row; 'short' marks the last
 }
 
+# A delayed turn is printed after the note, not above or below it.
+# An upper mordent has no line through it; a lower one does.
+# [Music Braille Code 2015, 16.3-16.5; Table 16(B) and (C)]
 ornaments = {
     'trill': _B[235],
+    'turn': _B[6] + _B[256],
+    'inverted turn': _B[6] + _B[256] + _B[123],
+    'delayed turn': _B[256],
+    'delayed inverted turn': _B[256] + _B[123],
+    'upper mordent': _B[5] + _B[235],
+    'lower mordent': _B[5] + _B[235] + _B[123],
 }
+lowerTurnAccidentalPrefix = _B[6]
 
 textExpressions = {
     'crescendo': _B[345] + _B[14] + _B[1235] + _B[3],

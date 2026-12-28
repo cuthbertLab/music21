@@ -2349,6 +2349,11 @@ def areGroupingsIdentical(noteGroupingA, noteGroupingB):
         for (elementA, elementB) in zip(noteGroupingA, noteGroupingB):
             if elementA != elementB:
                 return False
+            # equal ornaments can still differ in their accidentals or delay
+            if (isinstance(elementA, note.GeneralNote)
+                    and (list(basic.yieldOrnamentSigns(elementA))
+                         != list(basic.yieldOrnamentSigns(elementB)))):
+                return False
         return True
     return False
 
@@ -2836,6 +2841,30 @@ class Test(unittest.TestCase):
         self.assertEqual([n.beamStart for n in left.notes], [True, False, False, False] * 2)
         self.assertEqual([n.beamStart for n in right.notes], [True, False, False, False])
         self.assertEqual(ts.priority, 22)
+
+    def testMeasuresWithDifferentOrnaments(self):
+        '''
+        Measures are not repeats if their ornaments have different signs.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import pitch
+
+        sharp = pitch.Accidental('sharp')
+        for ornament, changed in (
+            (expressions.Turn(), expressions.Turn(delay=1.0)),
+            (expressions.Turn(upperAccidental=sharp), expressions.Turn(lowerAccidental=sharp)),
+            (expressions.Mordent(), expressions.Mordent(accidental=sharp)),
+            (expressions.Trill(), expressions.Trill(accidental=sharp)),
+        ):
+            groupings = []
+            for expr in (ornament, copy.deepcopy(ornament), changed):
+                n = note.Note('C5')
+                n.expressions.append(expr)
+                groupings.append([dynamics.Dynamic('p'), n])
+            with self.subTest(ornament=ornament.name, changed=changed.name):
+                self.assertTrue(areGroupingsIdentical(groupings[0], groupings[1]))
+                self.assertFalse(areGroupingsIdentical(groupings[0], groupings[2]))
 
 
 if __name__ == '__main__':
