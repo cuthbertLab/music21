@@ -4281,7 +4281,7 @@ class MeasureParser(XMLParserBase):
     ) -> None:
         self.deferredSpannerStops[(className, idLocal)] = (totalOffset, targetLast, stopObj)
 
-    def _setLineStopAttributes(self, sp: spanner.Spanner, mxObj: ET.Element) -> None:
+    def _setLineStopAttributes(self, sp: spanner.Line, mxObj: ET.Element) -> None:
         if mxObj.tag == 'dashes':
             sp.endTick = 'none'
             sp.lineType = 'dashed'
@@ -4301,10 +4301,10 @@ class MeasureParser(XMLParserBase):
     ) -> None:
         # A stop earlier in the measure than this start is a stray stop and
         # does not belong to this spanner; discard it.
-        key = (className, idLocal)
-        if key not in self.deferredSpannerStops:
+        stopKey = (className, idLocal)
+        if stopKey not in self.deferredSpannerStops:
             return
-        stopOffset, targetLast, stopObj = self.deferredSpannerStops.pop(key)
+        stopOffset, targetLast, stopObj = self.deferredSpannerStops.pop(stopKey)
         if stopOffset is not None and startOffset is not None and stopOffset < startOffset:
             warnings.warn(
                 f"'{stopObj.tag}' stop without start in m. {self.measureNumber}",
@@ -4312,7 +4312,7 @@ class MeasureParser(XMLParserBase):
                 stacklevel=2,
             )
             return
-        if className == 'Line':
+        if className == 'Line' and isinstance(sp, spanner.Line):
             self._setLineStopAttributes(sp, stopObj)
         sp.completeStatus = True
         if targetLast is not None:

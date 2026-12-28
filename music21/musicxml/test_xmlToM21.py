@@ -934,7 +934,7 @@ class Test(unittest.TestCase):
                  '<time><beats>4</beats><beat-type>4</beat-type></time>'
                  '<clef><sign>G</sign><line>2</line></clef></attributes>')
 
-        def note(step, octave=4, dur=1, voice=1):
+        def noteXml(step, octave=4, dur=1, voice=1):
             kind = {1: 'quarter', 4: 'whole'}[dur]
             return (f'<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>'
                     f'<duration>{dur}</duration><voice>{voice}</voice>'
@@ -956,13 +956,13 @@ class Test(unittest.TestCase):
         }
         for tag, (stop, start, spClass) in cases.items():
             with self.subTest(tag=tag):
-                bar = ('<measure number="1">' + attrs + note('C') + note('D')
-                       + direction(stop) + note('E') + note('F')
-                       + '<backup><duration>4</duration></backup>'
-                       + direction(start) + note('C', 3, 4, voice=2) + '</measure>')
+                measureXml = ('<measure number="1">' + attrs + noteXml('C') + noteXml('D')
+                              + direction(stop) + noteXml('E') + noteXml('F')
+                              + '<backup><duration>4</duration></backup>'
+                              + direction(start) + noteXml('C', 3, 4, voice=2) + '</measure>')
                 with warnings.catch_warnings(record=True) as wList:
                     warnings.simplefilter('always')
-                    s = converter.parseData(head + bar + '</part></score-partwise>',
+                    s = converter.parseData(head + measureXml + '</part></score-partwise>',
                                             format='musicxml')
                 self.assertFalse([w for w in wList if tag in str(w.message).lower()])
                 spans = list(s.spannerBundle.getByClass(spClass))
