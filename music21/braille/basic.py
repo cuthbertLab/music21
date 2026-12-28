@@ -1806,6 +1806,9 @@ class Test(unittest.TestCase):
         ):
             self.assertEqual(clefToBraille(clefClass(), keyboardHandSwitched=True), brailleClef)
 
+    def testHyphen(self):
+        self.assertEqual(wordToBraille('B-flat'), '⠠⠃⠤⠋⠇⠁⠞')
+
 
 if __name__ == '__main__':
     import music21
