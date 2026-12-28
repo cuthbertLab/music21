@@ -389,6 +389,23 @@ class Test(unittest.TestCase):
                                            note.Note('C#4')])
         self.assertEqual(NoteGroupingTranscriber().transcribeGroup(grouping), '⠜⠏⠄⠩⠐⠹')
 
+    def testNoteAfterPartlyTranscribedNote(self):
+        '''
+        Tests that the first note after a music asterisk has an octave mark even if it would
+        not normally need one.  The next note follows the normal rules.
+        '''
+        import contextlib
+        import io
+
+        from music21 import note
+        from music21.braille.segment import BrailleElementGrouping
+
+        microtonal = note.Note('D4')
+        microtonal.pitch.microtone = 20
+        grouping = BrailleElementGrouping([note.Note('C4'), microtonal, note.Note('E4')])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(NoteGroupingTranscriber().transcribeGroup(grouping), '⠐⠹⠜⠢⠔⠐⠱⠫')
+
 
 if __name__ == '__main__':
     import music21

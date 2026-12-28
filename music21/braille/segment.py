@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections import deque, namedtuple
 import copy
 import enum
+import itertools
 import typing as t
 import unittest
 
@@ -639,6 +640,7 @@ class BrailleSegment(text.BrailleText):
             brailleInaccord = symbols['full_inaccord'] if seen_voice else ''
             brailleInaccord += ngMod.transcribeNoteGrouping(noteGrouping)
             self.addInaccord(brailleInaccord)
+            self._cleanupAttributes(noteGrouping)
             seen_voice = True
 
 
@@ -1072,6 +1074,9 @@ class BrailleSegment(text.BrailleText):
                     allNotes[noteIndexStart + 1].tie = None
                     music21NoteStart.shortSlur = True
                 music21NoteStart.tie = None
+            if articName not in lookup.beforeNoteExpr and articName not in lookup.bowingSymbols:
+                return  # only the signs in these two tables can be doubled
+
             numSequential = 0
             for noteIndexContinue in range(noteIndexStart + 1, len(allNotes)):
                 music21NoteContinue = allNotes[noteIndexContinue]
@@ -1934,8 +1939,10 @@ def getRawSegments(music21Part,
 
     startANewSegment: bool = False
 
+    prepareValueSigns(music21Part)
     for music21Measure in music21Part.getElementsByClass(stream.Measure):
         prepareBeamedNotes(music21Measure)
+        prepareGraceNotes(music21Measure)
         brailleElements = extractBrailleElements(music21Measure)
         ordinal: int = 0
         previousAffinityCode = Affinity._LOWEST  # -1
@@ -2200,6 +2207,80 @@ def prepareBeamedNotes(music21Measure):
             allNotesAndRests[noteIndex].beamContinue = True
 
 
+def prepareGraceNotes(music21Measure: stream.Measure):
+    '''
+    Finds which braille sign goes before each grace note in a measure, and stores the name of
+    the sign as `.graceSign` on the note.  (Music Braille Code 2015, 16.2)
+
+    A single grace note is 'short' if it has a slash.  If not, as in an appoggiatura, it is
+    'unslashed':
+
+    >>> appoggiatura = note.Note('C5', type='eighth').getGrace(appoggiatura=True)
+    >>> m = stream.Measure([appoggiatura, note.Note('B4')])
+    >>> braille.segment.prepareGraceNotes(m)
+    >>> appoggiatura.graceSign
+    'unslashed'
+
+    Grace notes in a row are all short, with or without slashes.  To save space, four or more
+    in a row have a doubled sign on the first note and then no sign until the last:
+
+    >>> m = stream.Measure()
+    >>> for name in ('C5', 'D5', 'E5', 'F5'):
+    ...     m.append(note.Note(name, type='16th').getGrace())
+    >>> m.append(note.Note('G5'))
+    >>> braille.segment.prepareGraceNotes(m)
+    >>> [n.graceSign for n in m.notes[:4]]
+    ['doubled_short', '', '', 'short']
+
+    AI-assisted (Claude).
+    '''
+    def isGrace(generalNote: note.GeneralNote) -> bool:
+        return generalNote.duration.isGrace
+
+    for measureOrVoice in (music21Measure, *music21Measure.voices):
+        for areGraceNotes, group in itertools.groupby(measureOrVoice.notesAndRests, isGrace):
+            if not areGraceNotes:
+                continue
+            graceNotes = list(group)
+            if len(graceNotes) == 1:
+                signs = ['short' if graceNotes[0].duration.slash else 'unslashed']
+            elif len(graceNotes) < 4:
+                signs = ['short'] * len(graceNotes)
+            else:
+                signs = ['doubled_short', *[''] * (len(graceNotes) - 2), 'short']
+            for graceNote, sign in zip(graceNotes, signs):
+                graceNote.graceSign = sign
+
+
+def prepareValueSigns(music21Part: stream.Part):
+    '''
+    Finds where a part needs value signs because of its 256th notes, and stores the name of
+    each sign as `.valueSign` on the note or rest.  (Music Braille Code 2015, 2.4 and 2.4.1)
+
+    A 256th note looks like a 16th or a whole note in braille.  So one sign goes before the
+    first 256th in a row, and another goes before the note that follows the last one:
+
+    >>> m = stream.Measure()
+    >>> m.repeatAppend(note.Note('C5', type='256th'), 3)
+    >>> m.append(note.Note('D5'))
+    >>> braille.segment.prepareValueSigns(stream.Part([m]))
+    >>> [n.valueSign for n in m.notes]
+    ['xsmall', '', '', 'larger']
+    '''
+    in256ths = False
+    for noteOrRest in music21Part.recurse().notesAndRests:
+        durationType = noteOrRest.duration.type
+        if durationType not in lookup.rests:
+            continue  # no braille for this duration
+        is256th = durationType == '256th'
+        if is256th:
+            noteOrRest.valueSign = '' if in256ths else 'xsmall'
+        elif in256ths:
+            isSmall = durationType in ('16th', '32nd', '64th', '128th')
+            noteOrRest.valueSign = 'smaller' if isSmall else 'larger'
+        in256ths = is256th
+
+
 def setAffinityCode(music21Object: base.Music21Object):
     '''
     Takes in a :class:`~music21.base.Music21Object`, and does two things:
@@ -2274,6 +2355,11 @@ def areGroupingsIdentical(noteGroupingA, noteGroupingB):
     if len(noteGroupingA) == len(noteGroupingB):
         for (elementA, elementB) in zip(noteGroupingA, noteGroupingB):
             if elementA != elementB:
+                return False
+            # two turns are equal in music21 even if their accidentals or delays differ
+            if (isinstance(elementA, note.GeneralNote)
+                    and (list(basic.yieldOrnamentSigns(elementA))
+                         != list(basic.yieldOrnamentSigns(elementB)))):
                 return False
         return True
     return False
@@ -2414,6 +2500,7 @@ def splitMeasure(music21Measure, beatDivisionOffset=0, useTimeSignature=None):
     leftMeasure.insert(endOffsetZero, r0)
 
     r1 = note.Rest(quarterLength=endOffsetZero)
+    r1.priority = ts.priority  # puts the rest after the TimeSignature, so it has a .beat
     rightMeasure.insert(0.0, r1)
 
     ts0_delete = False
@@ -2658,6 +2745,135 @@ class Test(unittest.TestCase):
                 seg[SegmentKey(i, 0, Affinity.NOTEGROUP)].extend(elements)
             with self.subTest(lineLength=lineLength):
                 self.assertEqual(seg.transcribe(), expected)
+
+    def testGraceNoteRuns(self):
+        '''
+        Tests that a single unslashed grace note has the sign for an appoggiatura, but that
+        several in a row have the sign for short grace notes.  (Music Braille Code 2015, 16.2)
+        '''
+        def transcribe(numGraceNotes):
+            m = stream.Measure(number=1)
+            for unused_i in range(numGraceNotes):
+                graceNote = note.Note('C5', type='16th').getGrace()
+                graceNote.duration.slash = False
+                m.append(graceNote)
+            m.append(note.Note('D5', type='whole'))
+            segments = getRawSegments(stream.Part([m]))
+            segments[0].addGroupingAttributes()
+            self.assertTrue(all(hasattr(n, 'graceSign') for n in m.notes[:-1]))
+            segments[0].transcribe()
+            self.assertFalse(any(hasattr(n, 'graceSign') for n in m.notes))
+            return segments[0].brailleText.replace(symbols['space'], '')
+
+        self.assertEqual(transcribe(1), '⠼⠁⠐⠢⠨⠽⠵')
+        self.assertEqual(transcribe(2), '⠼⠁⠢⠨⠽⠢⠽⠵')
+        self.assertEqual(transcribe(5), '⠼⠁⠢⠢⠨⠽⠽⠽⠽⠢⠽⠵')
+
+    def testGraceNotesInVoices(self):
+        m = stream.Measure(number=1)
+        for pitchName in ('C5', 'C4'):
+            v = stream.Voice()
+            for unused_i in range(2):
+                graceNote = note.Note(pitchName, type='16th').getGrace()
+                graceNote.duration.slash = False
+                v.append(graceNote)
+            v.append(note.Note(pitchName, type='whole'))
+            m.insert(0, v)
+        segments = getRawSegments(stream.Part([m]))
+        segments[0].transcribe()
+        for expected in ('⠢⠨⠽⠢⠽⠽', '⠢⠐⠽⠢⠽⠽'):
+            self.assertIn(expected, segments[0].brailleText)
+        self.assertFalse(any(hasattr(n, 'graceSign') for n in m.recurse().notes))
+
+    def testValueSigns(self):
+        '''
+        Tests that only the first of several 256ths in a row has a value sign, even across a
+        barline.  The first longer note after them needs its own value sign.
+        (Music Braille Code 2015, 2.4 and 2.4.1)
+
+        AI-assisted (Claude).
+        '''
+        def transcribe(*types):
+            m = stream.Measure([note.Note('C5', type='256th'), note.Rest(type='256th')], number=1)
+            m2 = stream.Measure([note.Note('C5', type=t) for t in types], number=2)
+            segments = getRawSegments(stream.Part([m, m2]))
+            segments[0].addGroupingAttributes()
+            segments[0].transcribe()
+            self.assertFalse(any(hasattr(n, 'valueSign') for n in (*m.notesAndRests, *m2.notes)))
+            return segments[0].brailleText
+
+        start = '⠼⠁⠀⠰⠣⠂⠨⠽⠍⠀'
+        self.assertEqual(transcribe('256th', 'quarter', 'eighth'), start + '⠽⠘⠣⠂⠹⠙')
+        self.assertEqual(transcribe('16th', '256th'), start + '⠠⠣⠂⠽⠰⠣⠂⠽')
+        self.assertEqual(transcribe('whole', '16th'), start + '⠘⠣⠂⠽⠽')
+
+    def testBeamed256ths(self):
+        '''
+        Tests that in a beamed group of 256ths, only the first is written as a 256th.  The
+        others are written as eighth notes.  (Music Braille Code 2015, Example 2.4.1-1)
+        '''
+        notes = [note.Note(name, type='256th') for name in 'E4 F4 G4 A4 B4 C5 D5 E5'.split()]
+        for n in notes:
+            n.beams.fill('256th', type='continue')
+        notes[0].beams.setAll('start')
+        notes[-1].beams.setAll('stop')
+        segments = getRawSegments(stream.Part([stream.Measure(notes, number=1)]))
+        segments[0].transcribe()
+        self.assertEqual(segments[0].brailleText, '⠼⠁⠀⠰⠣⠂⠐⠯⠛⠓⠊⠚⠙⠑⠋')
+
+    def testSlidesAreNotDoubled(self):
+        from music21 import articulations
+
+        m = stream.Measure([note.Note('C5') for unused_i in range(4)], number=1)
+        for n in m.notes:
+            n.articulations = [articulations.Scoop(), articulations.Accent()]
+        segments = getRawSegments(stream.Part([m]))
+        segments[0].fixArticulations()
+        numArticulations = [len(n.articulations) for n in m.notes]
+        self.assertEqual(numArticulations, [3, 1, 1, 2])  # only the accents are doubled
+
+    def testSplitMeasureWithPriorities(self):
+        '''
+        Tests that a measure can be split even if its TimeSignature has a high priority.  In
+        Humdrum scores, the priority of every element is its line number in the file.
+        '''
+        ts = meter.TimeSignature('3/4')
+        ts.priority = 22
+        m = stream.Measure()
+        for i, name in enumerate('CDEFGABCDEFG'):
+            n = note.Note(name, type='16th')
+            n.priority = 23 + i
+            m.append(n)
+
+        left, right = splitMeasure(m, useTimeSignature=ts)
+        self.assertEqual([n.beamStart for n in left.notes], [True, False, False, False] * 2)
+        self.assertEqual([n.beamStart for n in right.notes], [True, False, False, False])
+        self.assertEqual(ts.priority, 22)
+
+    def testMeasuresWithDifferentOrnaments(self):
+        '''
+        Tests that a measure is not written as a repeat of the one before it if their
+        ornaments are different.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import pitch
+
+        sharp = pitch.Accidental('sharp')
+        for ornament, changed in (
+            (expressions.Turn(), expressions.Turn(delay=1.0)),
+            (expressions.Turn(upperAccidental=sharp), expressions.Turn(lowerAccidental=sharp)),
+            (expressions.Mordent(), expressions.Mordent(accidental=sharp)),
+            (expressions.Trill(), expressions.Trill(accidental=sharp)),
+        ):
+            groupings = []
+            for expr in (ornament, copy.deepcopy(ornament), changed):
+                n = note.Note('C5')
+                n.expressions.append(expr)
+                groupings.append([dynamics.Dynamic('p'), n])
+            with self.subTest(ornament=ornament.name, changed=changed.name):
+                self.assertTrue(areGroupingsIdentical(groupings[0], groupings[1]))
+                self.assertFalse(areGroupingsIdentical(groupings[0], groupings[2]))
 
 
 if __name__ == '__main__':

@@ -90,13 +90,16 @@ import re
 import unittest
 
 from music21 import base
+from music21 import environment
 from music21 import exceptions21
 from music21 import metadata
 from music21 import stream
 
-from music21.braille.basic import wordToBraille
+from music21.braille.basic import addAsterisk, splitUnknownCharacters, wordToBraille
 from music21.braille.lookup import alphabet
 from music21.braille import segment
+
+environRules = environment.Environment('braille/translate.py')
 
 
 # -----------------------------------------------------------------------------
@@ -506,10 +509,14 @@ def metadataToString(music21Metadata: metadata.Metadata, returnBrailleUnicode=Fa
         n = ' '.join(re.findall(r'([A-Z]*[a-z]+)', uniqueName))
         outString = f'{n.title()}: {value}'
         if returnBrailleUnicode:
-            outTemp = []
-            for word in outString.split():
-                outTemp.append(wordToBraille(word))
-            outString = alphabet[' '].join(outTemp)
+            brailleLabel = [wordToBraille(word) for word in f'{n.title()}:'.split()]
+            text, unknown = splitUnknownCharacters(str(value))
+            brailleValue = alphabet[' '].join([wordToBraille(word) for word in text.split()])
+            if unknown:
+                environRules.warn(
+                    f"{n.title()}: '{unknown}' in '{value}' cannot be transcribed to braille.")
+                brailleValue = addAsterisk(brailleValue, unknown)
+            outString = alphabet[' '].join([*brailleLabel, brailleValue])
         allBrailleLines.append(outString)
     return '\n'.join(sorted(allBrailleLines))
 
@@ -807,6 +814,17 @@ class Test(unittest.TestCase):
         s = corpus.parse('beach')
         full_score_measure_1 = s.measure(1)
         _ = objectToBraille(full_score_measure_1)
+
+    def testUnknownCharactersInMetadata(self):
+        import contextlib
+        import io
+
+        md = metadata.Metadata(title='Koto 箏')
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            title = metadataToString(md, returnBrailleUnicode=True)
+        self.assertEqual(title, '⠠⠞⠊⠞⠇⠑⠒⠀⠜⠢⠔⠠⠅⠕⠞⠕')
+        self.assertIn('cannot be transcribed to braille', stderr.getvalue())
 
 
 if __name__ == '__main__':
