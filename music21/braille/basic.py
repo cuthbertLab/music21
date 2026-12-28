@@ -90,6 +90,7 @@ beamStatus: dict[str, bool] = {}
 
 # Attributes that the translator currently sets on Music21Objects
 # that should be cleaned up after transcription
+# TODO: store these in Editorial or in some sort of a translator object or mapping in the future
 TEMPORARY_ATTRIBUTES = ['beginLongBracketSlur',
                         'endLongBracketSlur',
                         'beginLongDoubleSlur',
@@ -1143,23 +1144,26 @@ def ornamentName(expr: expressions.Expression) -> str|None:
     Returns the braille name for a trill, turn, or mordent. Returns None for any other expression.
     The names are the keys of `braille.lookup.ornaments`.
 
-    A standard mordent is called a lower mordent in braille, and an inverted mordent is
-    called an upper mordent:
+    A standard mordent, with a line through it, is called a lower mordent in braille, and an
+    inverted mordent is called an upper mordent:
 
     >>> braille.basic.ornamentName(expressions.Mordent())
     'lower_mordent'
     >>> braille.basic.ornamentName(expressions.InvertedMordent())
     'upper_mordent'
 
-    A turn printed after its note, instead of above or below it, has its own name:
+    A turn that is printed after its note (a "delayed turn") gets a different ornamentName
+    than a normal turn (printed above or below a tone):
 
     >>> braille.basic.ornamentName(expressions.Turn())
     'turn'
     >>> braille.basic.ornamentName(expressions.Turn(delay=1.0))
     'delayed_turn'
 
-    All trills look the same in print, so they have the same name:
+    Whole-step and half-step trills are both simply called "trill":
 
+    >>> braille.basic.ornamentName(expressions.WholeStepTrill())
+    'trill'
     >>> braille.basic.ornamentName(expressions.HalfStepTrill())
     'trill'
     '''
@@ -1360,7 +1364,8 @@ def tempoTextToBraille(
     Takes in a :class:`~music21.tempo.TempoText` and returns its representation in braille
     as a string in UTF-8 unicode. The tempo text is returned uncentered, and is split around
     the comma, each split returned on a separate line. If the text does not end in punctuation,
-    the literary period required at the end of every tempo text expression in braille is added.
+    a literary period is added at the end of the tempo text expression (required by
+    Braille Music).
 
     >>> from music21.braille.basic import tempoTextToBraille
     >>> print(tempoTextToBraille(tempo.TempoText('Lento assai, cantante e tranquillo')))
@@ -2031,6 +2036,8 @@ def wordToBraille(sampleWord: str, isTextExpression=False) -> str:
 
     Accents come before their letters.  A grave accent is ⠘⠡:
 
+    >>> print(wordToBraille('piu'))
+    ⠏⠊⠥
     >>> print(wordToBraille('più'))
     ⠏⠊⠘⠡⠥
 
@@ -2303,8 +2310,8 @@ class Test(unittest.TestCase):
             ('señor', '⠎⠑⠘⠻⠝⠕⠗'),
             ('Dvořák', '⠠⠙⠧⠕⠘⠬⠗⠘⠌⠁⠅'),
             ('Å', '⠠⠘⠫⠁'),
-            ('Bjørn', '⠠⠃⠚⠈⠡⠕⠗⠝'),
-            ('Białka', '⠠⠃⠊⠁⠈⠡⠇⠅⠁'),
+            ('Sundfør', '⠠⠎⠥⠝⠙⠋⠈⠡⠕⠗'),
+            ('Lutosławski', '⠠⠇⠥⠞⠕⠎⠈⠡⠇⠁⠺⠎⠅⠊'),
         ):
             with self.subTest(word=word):
                 self.assertEqual(wordToBraille(word), expected)
