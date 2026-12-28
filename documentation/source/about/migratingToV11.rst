@@ -438,6 +438,9 @@ Removed and deprecated
      - ``PitchFigureTuple``, ``degFromRefPitch``
    * - ``common.enums.StrEnumMeta``, ``ContainsMeta``
      - not needed
+   * - ``common.preparePathClassesForUnpickling``,
+       ``common.restorePathClassesAfterUnpickling``
+     - not needed
    * - ``pitch.accidentalModifiersSorted``
      - ``pitch.accidentalNameToModifier``
    * - ``midi.translate.midiEventsToInstrument``

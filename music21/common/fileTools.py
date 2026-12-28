@@ -32,8 +32,6 @@ __all__ = [
     'readZipMember',
     'readPickleGzip',
     'cd',
-    'preparePathClassesForUnpickling',
-    'restorePathClassesAfterUnpickling',
     'runSubprocessCapturingStderr',
 ]
 
@@ -106,7 +104,6 @@ def readPickleGzip(filePath: str|pathlib.Path) -> t.Any:
     Read a gzip-compressed pickle file, uncompress it, unpickle it, and
     return the contents.
     '''
-    preparePathClassesForUnpickling()
     with gzip.open(filePath, 'rb') as pickledFile:
         try:
             uncompressed = pickledFile.read()
@@ -115,10 +112,8 @@ def readPickleGzip(filePath: str|pathlib.Path) -> t.Any:
             # pickle exceptions cannot be caught directly
             # because they might come from pickle or _pickle and the latter cannot
             # be caught.
-            restorePathClassesAfterUnpickling()
             raise Music21Exception('Cannot load file ' + str(filePath)) from e
 
-    restorePathClassesAfterUnpickling()
     return newMdb
 
 def readFileEncodingSafe(filePath: str|pathlib.Path, firstGuess: str = 'utf-8') -> str:
@@ -170,35 +165,6 @@ def readFileEncodingSafe(filePath: str|pathlib.Path, firstGuess: str = 'utf-8') 
             encoding = chardet.detect(dataBinary)['encoding'] or 'ascii'
             return codecs.decode(dataBinary, encoding)
     # might also raise FileNotFoundError, but let that bubble
-
-
-_storedPathlibClasses = {'posixPath': pathlib.PosixPath, 'windowsPath': pathlib.WindowsPath}
-
-def preparePathClassesForUnpickling() -> None:
-    '''
-    When we need to unpickle a function that might have relative paths
-    (like some music21 stream options), Windows chokes if the PosixPath
-    is not defined, but usually can still unpickle easily.
-    '''
-    from music21.common.misc import getPlatform
-    platform = getPlatform()
-    # deliberately swap the pathlib classes so cross-platform pickles can load
-    if platform == 'win':
-        pathlib.PosixPath = pathlib.WindowsPath  # type: ignore[misc, assignment]
-    else:
-        pathlib.WindowsPath = pathlib.PosixPath  # type: ignore[misc, assignment]
-
-
-def restorePathClassesAfterUnpickling() -> None:
-    '''
-    After unpickling, leave pathlib alone.
-    '''
-    from music21.common.misc import getPlatform
-    platform = getPlatform()
-    if platform == 'win':
-        pathlib.PosixPath = _storedPathlibClasses['posixPath']  # type: ignore[misc, assignment]
-    else:
-        pathlib.WindowsPath = _storedPathlibClasses['windowsPath']  # type: ignore[misc, assignment]
 
 
 def runSubprocessCapturingStderr(subprocessCommand: Sequence[str|pathlib.Path]) -> None:
