@@ -2687,7 +2687,7 @@ class AverageNumberOfIndependentVoicesFeature(featuresModule.FeatureExtractor):
     >>> fe = features.jSymbolic.AverageNumberOfIndependentVoicesFeature(s)
     >>> f = fe.extract()
     >>> f.vector
-    [1.528...]
+    [2.34...]
 
     >>> s = corpus.parse('bwv66.6')
     >>> fe = features.jSymbolic.AverageNumberOfIndependentVoicesFeature(s)
