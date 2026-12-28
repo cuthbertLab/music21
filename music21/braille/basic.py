@@ -69,6 +69,7 @@ from music21.braille import lookup
 from music21.common import stringTools
 
 if t.TYPE_CHECKING:
+    from music21 import pitch
     from music21 import tempo
 
 # Add aliases to lookup tables ONLY if it will be used in many contexts
@@ -206,6 +207,7 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
         basePitch,
         quarterLength=music21Chord.quarterLength
     )
+    initNote.expressions = [expr for expr in music21Chord.expressions if isTrill(expr)]
     brailleNote = noteToBraille(
         music21Note=initNote,
         showOctave=showOctave
@@ -716,6 +718,15 @@ def noteToBraille(
     B quarter ⠺
     Note-fermata: Shape square: ⠰⠣⠇
 
+    A trill comes before the note:
+
+    >>> trilledNote = note.Note('E5')
+    >>> trilledNote.expressions.append(expressions.Trill())
+    >>> print(noteToBraille(trilledNote))
+    ⠖⠨⠫
+    >>> trilledNote.editorial.brailleEnglish
+    ['Trill ⠖', 'Octave 5 ⠨', 'E quarter ⠫']
+
     >>> C4 = note.Note('C4')
     >>> print(noteToBraille(C4))
     ⠐⠹
@@ -801,6 +812,8 @@ def noteToBraille(
     # -------------
     for brailleArticulation in yieldBrailleArticulations(music21Note):
         noteTrans.append(brailleArticulation)
+
+    handleTrills(music21Note, noteTrans)
 
     # accidental
     # ----------
@@ -913,6 +926,70 @@ def handlePitchWithAccidental(music21Pitch, pitchTrans, brailleEnglish):
             ps = symbols['braille-music-parenthesis']
             pitchTrans.append(ps)
             brailleEnglish.append(f'Parenthesis {ps}')
+
+
+def isTrill(expr: expressions.Expression) -> t.TypeGuard[expressions.Trill]:
+    '''
+    True for an expression printed as *tr*.  A Shake has its own printed symbol.
+
+    >>> braille.basic.isTrill(expressions.HalfStepTrill())
+    True
+    >>> braille.basic.isTrill(expressions.Shake())
+    False
+    '''
+    return isinstance(expr, expressions.Trill) and not isinstance(expr, expressions.Shake)
+
+
+def shownTrillAccidental(trill: expressions.Trill) -> pitch.Accidental|None:
+    '''
+    Returns the accidental printed with a trill, or None if there is none to print.
+
+    >>> trill = expressions.Trill(accidental=pitch.Accidental('sharp'))
+    >>> braille.basic.shownTrillAccidental(trill)
+    <music21.pitch.Accidental sharp>
+    >>> trill.accidental.displayStatus = False
+    >>> braille.basic.shownTrillAccidental(trill) is None
+    True
+    '''
+    accidental = trill.accidental
+    if trill.ornamentalPitch is not None:
+        accidental = trill.ornamentalPitch.accidental
+    if accidental is None or accidental.displayStatus is False:
+        return None
+    if accidental.displayStatus is None and trill.accidental is None:
+        return None  # it is only implied by the key signature
+    return accidental
+
+
+def handleTrills(music21Note: note.GeneralNote, noteTrans: list[str]):
+    '''
+    Adds the sign for each trill on a note, after the accidental of the trill, if any.
+
+    >>> n = note.Note('A5')
+    >>> n.expressions.append(expressions.Trill(accidental=pitch.Accidental('flat')))
+    >>> n.editorial.brailleEnglish = []
+    >>> signs = []
+    >>> braille.basic.handleTrills(n, signs)
+    >>> signs
+    ['⠣', '⠖']
+    >>> n.editorial.brailleEnglish
+    ['Trill accidental flat ⠣', 'Trill ⠖']
+    '''
+    for expr in music21Note.expressions:
+        if not isTrill(expr):
+            continue
+        accidental = shownTrillAccidental(expr)
+        if accidental is not None:
+            try:
+                accidentalBraille = lookup.accidentals[accidental.name]
+                noteTrans.append(accidentalBraille)
+                music21Note.editorial.brailleEnglish.append(
+                    f'Trill accidental {accidental.name} {accidentalBraille}')
+            except KeyError:
+                environRules.warn(f'Accidental {accidental} of trill on {music21Note} '
+                                  'cannot be transcribed to braille.')
+        noteTrans.append(lookup.ornaments['trill'])
+        music21Note.editorial.brailleEnglish.append(f'Trill {lookup.ornaments["trill"]}')
 
 
 def handleArticulations(music21Note, noteTrans: list[str], upperFirstInFingering=True):
@@ -1979,6 +2056,40 @@ class Test(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(tempoTextToBraille(tempo.TempoText(text)), expected)
+
+    def testTrills(self):
+        '''
+        The expected braille follows Music Braille Code 2015, Examples 16.3-1 and 16.3.1-1.
+        '''
+        from music21 import chord
+        from music21 import pitch
+
+        def trilled(n, **keywords):
+            n.expressions.append(expressions.Trill(**keywords))
+            return n
+
+        flat = pitch.Accidental('flat')
+        self.assertEqual(noteToBraille(trilled(note.Note('A5', type='half'))), '⠖⠨⠎')
+        self.assertEqual(noteToBraille(trilled(note.Note('A#5', type='half'))), '⠖⠩⠨⠎')
+        self.assertEqual(noteToBraille(trilled(note.Note('A5', type='half'), accidental=flat)),
+                         '⠣⠖⠨⠎')
+        self.assertEqual(chordToBraille(trilled(chord.Chord('A4 F5', type='half'))), '⠖⠨⠟⠴')
+
+        staccato = trilled(note.Note('A5', type='half'))
+        staccato.articulations.append(articulations.Staccato())
+        self.assertEqual(noteToBraille(staccato), '⠦⠖⠨⠎')
+
+    def testTrillAccidentalOnlyIfShown(self):
+        from music21 import converter
+        from music21 import pitch
+
+        s = converter.parse('tinyNotation: 4/4 A2 A2')
+        first, second = s.recurse().notes
+        for n in (first, second):
+            n.expressions.append(expressions.Trill(accidental=pitch.Accidental('sharp')))
+        s.makeNotation(inPlace=True, cautionaryNotImmediateRepeat=False)
+        self.assertEqual(noteToBraille(first), '⠩⠖⠸⠎')
+        self.assertEqual(noteToBraille(second), '⠖⠸⠎')
 
 
 if __name__ == '__main__':

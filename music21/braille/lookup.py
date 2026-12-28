@@ -295,6 +295,10 @@ beforeNoteExpr = {
     'detached legato': _B[5] + _B[236],  # Legato-staccato
 }
 
+ornaments = {
+    'trill': _B[235],
+}
+
 textExpressions = {
     'crescendo': _B[345] + _B[14] + _B[1235] + _B[3],
     'cresc.': _B[345] + _B[14] + _B[1235] + _B[3],
