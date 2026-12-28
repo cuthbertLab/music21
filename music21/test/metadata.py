@@ -661,6 +661,12 @@ class Test(unittest.TestCase):
             valueType=int
         )
 
+    def testLegalAttributesExist(self):
+        md = metadata.Metadata()
+        missing = [name for name in metadata.properties.ALL_LEGAL_ATTRIBUTES
+                   if not hasattr(md, name)]
+        self.assertEqual(missing, [])
+
 
 # -----------------------------------------------------------------------------
 if __name__ == '__main__':
