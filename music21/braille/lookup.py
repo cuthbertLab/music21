@@ -100,7 +100,8 @@ def makePitchNameToNotes():
                  'A': 24,
                  'B': 245,
                  }
-    durationTypes = {'128th': 0,
+    durationTypes = {'256th': 36,
+                     '128th': 0,
                      '64th': 6,
                      '32nd': 3,
                      '16th': 36,
@@ -218,6 +219,7 @@ numbersLower: dict[int, str] = {
 
 rests: dict[str, str] = {
     'dummy': _B[3],
+    '256th': _B[134],
     '128th': _B[1346],
     '64th': _B[1236],
     '32nd': _B[136],
@@ -233,8 +235,7 @@ rests: dict[str, str] = {
 lengthPrefixes: dict[str, str] = {
     'larger': _B[45] + _B[126] + _B[2],  # whole to eighth inclusive + longer (degarmo 15)
     'smaller': _B[6] + _B[126] + _B[2],  # 16th to 128th inclusive
-    'xsmall': _B[56] + _B[126] + _B[2],  # 256th notes + presumably shorter?
-
+    'xsmall': _B[56] + _B[126] + _B[2],  # 256th notes [Music Braille Code 2015, 2.4]
 }
 
 barlines: dict[str, str] = {

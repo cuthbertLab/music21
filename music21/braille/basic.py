@@ -94,7 +94,8 @@ TEMPORARY_ATTRIBUTES = ['beginLongBracketSlur',
                         'shortSlur',
                         'beamStart',
                         'beamContinue',
-                        'graceSign']
+                        'graceSign',
+                        'valueSign']
 
 # ------------------------------------------------------------------------------
 # music21Object to braille unicode methods
@@ -207,8 +208,9 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
     basePitch = allPitches[0]
     initNote = note.Note(basePitch)
     initNote.duration = copy.deepcopy(music21Chord.duration)
-    if hasattr(music21Chord, 'graceSign'):
-        initNote.graceSign = music21Chord.graceSign  # type: ignore
+    for attribute in ('graceSign', 'valueSign'):
+        if hasattr(music21Chord, attribute):
+            setattr(initNote, attribute, getattr(music21Chord, attribute))
     initNote.expressions = [expr for expr in music21Chord.expressions if isTrill(expr)]
     brailleNote = noteToBraille(
         music21Note=initNote,
@@ -741,6 +743,14 @@ def noteToBraille(
     >>> print(noteToBraille(graceNote))
     ⠐⠢⠨⠵
 
+    A 256th note looks like a 16th or a whole note, so ⠰⠣⠂ comes first:
+
+    >>> veryFast = note.Note('E5', type='256th')
+    >>> print(noteToBraille(veryFast))
+    ⠰⠣⠂⠨⠯
+    >>> veryFast.editorial.brailleEnglish
+    ['Value sign: 256th ⠰⠣⠂', 'Octave 5 ⠨', 'E 256th ⠯']
+
     >>> C4 = note.Note('C4')
     >>> print(noteToBraille(C4))
     ⠐⠹
@@ -833,6 +843,8 @@ def noteToBraille(
             noteTrans.append(brailleGrace)
             music21Note.editorial.brailleEnglish.append(
                 f'{graceSign.capitalize()} grace note {brailleGrace}')
+
+    handleValueSign(music21Note, noteTrans)
 
     # signs of expression or execution that precede a note
     # articulations and bowings
@@ -948,6 +960,38 @@ def handlePitchWithAccidental(music21Pitch, pitchTrans, brailleEnglish):
             ps = symbols['braille-music-parenthesis']
             pitchTrans.append(ps)
             brailleEnglish.append(f'Parenthesis {ps}')
+
+
+def handleValueSign(noteOrRest: note.GeneralNote, noteTrans: list[str]):
+    '''
+    Adds the sign, if any, that says which of several values a note or rest has.  Whole
+    notes, 16ths, and 256ths, for example, all look the same.
+
+    A `valueSign` attribute gives the sign's name in `braille.lookup.lengthPrefixes`, or an
+    empty string for none.  Without the attribute, only 256ths get a sign.
+
+    >>> quarter = note.Note(type='quarter')
+    >>> quarter.valueSign = 'larger'
+    >>> quarter.editorial.brailleEnglish = []
+    >>> signs = []
+    >>> braille.basic.handleValueSign(quarter, signs)
+    >>> signs
+    ['⠘⠣⠂']
+    >>> quarter.editorial.brailleEnglish
+    ['Value sign: eighth or longer ⠘⠣⠂']
+    '''
+    englishNames = {
+        'larger': 'eighth or longer',
+        'smaller': '16th to 128th',
+        'xsmall': '256th',
+    }
+    is256th = noteOrRest.duration.type == '256th'
+    valueSign = getattr(noteOrRest, 'valueSign', 'xsmall' if is256th else '')
+    if valueSign:
+        brailleSign = lookup.lengthPrefixes[valueSign]
+        noteTrans.append(brailleSign)
+        noteOrRest.editorial.brailleEnglish.append(
+            f'Value sign: {englishNames[valueSign]} {brailleSign}')
 
 
 def isTrill(expr: expressions.Expression) -> t.TypeGuard[expressions.Trill]:
@@ -1094,6 +1138,7 @@ def restToBraille(music21Rest):
             f'Rest {music21Rest.duration.type}: {asteriskEnglish}')
         return musicAsterisk
 
+    handleValueSign(music21Rest, restTrans)
     restTrans.append(simpleRest)
     music21Rest.editorial.brailleEnglish.append(f'Rest {restType} {simpleRest}')
     for unused_counter_dot in range(restDots):
@@ -2130,6 +2175,14 @@ class Test(unittest.TestCase):
                 self.assertEqual(graceNote.duration.type, graceType)
                 self.assertEqual(noteToBraille(graceNote), expected)
                 self.assertEqual(chordToBraille(graceChord), expected + '⠬')
+
+    def test256ths(self):
+        from music21 import chord
+
+        self.assertEqual(noteToBraille(note.Note('C4', type='256th')), '⠰⠣⠂⠐⠽')
+        self.assertEqual(noteToBraille(note.Note('C#4', type='256th', dots=1)), '⠰⠣⠂⠩⠐⠽⠄')
+        self.assertEqual(chordToBraille(chord.Chord('C4 A3', type='256th')), '⠰⠣⠂⠐⠽⠬')
+        self.assertEqual(restToBraille(note.Rest(type='256th')), '⠰⠣⠂⠍')
 
 
 if __name__ == '__main__':

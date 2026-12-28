@@ -1936,6 +1936,7 @@ def getRawSegments(music21Part,
 
     startANewSegment: bool = False
 
+    prepareValueSigns(music21Part)
     for music21Measure in music21Part.getElementsByClass(stream.Measure):
         prepareBeamedNotes(music21Measure)
         prepareGraceNotes(music21Measure)
@@ -2240,6 +2241,34 @@ def prepareGraceNotes(music21Measure: stream.Measure):
                 signs = ['doubled short', *[''] * (len(graceNotes) - 2), 'short']
             for graceNote, sign in zip(graceNotes, signs):
                 graceNote.graceSign = sign
+
+
+def prepareValueSigns(music21Part: stream.Part):
+    '''
+    Labels the first note or rest of each passage of 256ths, and the first one after it,
+    with a `valueSign` attribute: the name of a sign in `braille.lookup.lengthPrefixes`.
+    The other 256ths get an empty string, for no sign.
+    (Music Braille Code 2015, 2.4 and 2.4.1)
+
+    >>> m = stream.Measure()
+    >>> m.repeatAppend(note.Note('C5', type='256th'), 3)
+    >>> m.append(note.Note('D5'))
+    >>> braille.segment.prepareValueSigns(stream.Part([m]))
+    >>> [n.valueSign for n in m.notes]
+    ['xsmall', '', '', 'larger']
+    '''
+    in256ths = False
+    for noteOrRest in music21Part.recurse().notesAndRests:
+        durationType = noteOrRest.duration.type
+        if durationType not in lookup.rests:
+            continue  # it will not be written
+        is256th = durationType == '256th'
+        if is256th:
+            noteOrRest.valueSign = '' if in256ths else 'xsmall'
+        elif in256ths:
+            isSmall = durationType in ('16th', '32nd', '64th', '128th')
+            noteOrRest.valueSign = 'smaller' if isSmall else 'larger'
+        in256ths = is256th
 
 
 def setAffinityCode(music21Object: base.Music21Object):
@@ -2739,6 +2768,41 @@ class Test(unittest.TestCase):
         for expected in ('⠢⠨⠽⠢⠽⠽', '⠢⠐⠽⠢⠽⠽'):
             self.assertIn(expected, segments[0].brailleText)
         self.assertFalse(any(hasattr(n, 'graceSign') for n in m.recurse().notes))
+
+    def testValueSigns(self):
+        '''
+        One sign starts a passage of 256ths, even across a barline, and another ends it.
+        (Music Braille Code 2015, 2.4 and 2.4.1)
+
+        AI-assisted (Claude).
+        '''
+        def transcribe(*types):
+            m = stream.Measure([note.Note('C5', type='256th'), note.Rest(type='256th')], number=1)
+            m2 = stream.Measure([note.Note('C5', type=t) for t in types], number=2)
+            segments = getRawSegments(stream.Part([m, m2]))
+            segments[0].addGroupingAttributes()
+            segments[0].transcribe()
+            self.assertFalse(any(hasattr(n, 'valueSign') for n in (*m.notesAndRests, *m2.notes)))
+            return segments[0].brailleText
+
+        start = '⠼⠁⠀⠰⠣⠂⠨⠽⠍⠀'
+        self.assertEqual(transcribe('256th', 'quarter', 'eighth'), start + '⠽⠘⠣⠂⠹⠙')
+        self.assertEqual(transcribe('16th', '256th'), start + '⠠⠣⠂⠽⠰⠣⠂⠽')
+        self.assertEqual(transcribe('whole', '16th'), start + '⠘⠣⠂⠽⠽')
+
+    def testBeamed256ths(self):
+        '''
+        As in Music Braille Code 2015, Example 2.4.1-1: a group of eight 256ths starts
+        with one full note, and the others look like eighths.
+        '''
+        notes = [note.Note(name, type='256th') for name in 'E4 F4 G4 A4 B4 C5 D5 E5'.split()]
+        for n in notes:
+            n.beams.fill('256th', type='continue')
+        notes[0].beams.setAll('start')
+        notes[-1].beams.setAll('stop')
+        segments = getRawSegments(stream.Part([stream.Measure(notes, number=1)]))
+        segments[0].transcribe()
+        self.assertEqual(segments[0].brailleText, '⠼⠁⠀⠰⠣⠂⠐⠯⠛⠓⠊⠚⠙⠑⠋')
 
 
 if __name__ == '__main__':
