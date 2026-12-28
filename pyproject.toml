@@ -42,20 +42,20 @@ classifiers = [
 ]
 
 dependencies = [
-    "chardet",
-    "joblib",
-    "jsonpickle",
-    "matplotlib",
-    "more_itertools",
+    "chardet>=5",
+    "joblib>=1.3",
+    "jsonpickle>=5",
+    "matplotlib>=3.8",
+    "more_itertools>=10",
     "numpy>=1.26.4",
-    "requests",
-    "webcolors>=1.5",
+    "requests>=2.32.4",
+    "webcolors>=1.13",
 ]
 
 [project.optional-dependencies]
 extras = [
-    'python-Levenshtein',
-    'scipy',
+    'python-Levenshtein>=0.23',
+    'scipy>=1.11.4',
 ]
 
 [dependency-groups]
@@ -65,6 +65,9 @@ dev = [
     'music21[extras]',
     'coverage',
     'coveralls',
+    # pylint -j copies itself to its worker processes with dill, and dill 0.4.1 crashes
+    # on Python 3.15.  Remove this line once a newer dill is released.
+    "dill @ git+https://github.com/uqfoundation/dill@2308ffb0d0c605b9c050fa4c9fd5793d65c67022 ; python_version >= '3.15'",
     'docutils',
     'hatch',
     'hatchling',
