@@ -331,6 +331,8 @@ alphabet: dict[str, str] = {
     'x': _B[1346],
     'y': _B[13456],
     'z': _B[1356],
+    'ø': _B[4] + _B[16] + _B[135],
+    'ł': _B[4] + _B[16] + _B[123],
     ' ': _B[0],
     '!': _B[235],
     "'": _B[3],
@@ -354,12 +356,26 @@ alphabet: dict[str, str] = {
     '%': _B[46] + _B[356],
     '(': _B[2356],
     ')': _B[2356],
-    '^': _B[4],  # substitute for accent mark
+    '^': _B[4] + _B[26],
     '[': _B[6] + _B[2356],
     ']': _B[2356] + _B[3],
     '*': _B[35] + _B[35],
 }
 alphabet |= {str(k): v for k, v in numbersUpper.items()}
+
+# Written before the letter, after any capital sign.  Keys are combining characters.  [UEB 4.2]
+accents: dict[str, str] = {
+    '\u0300': _B[45] + _B[16],  # grave
+    '\u0301': _B[45] + _B[34],  # acute
+    '\u0302': _B[45] + _B[146],  # circumflex
+    '\u0303': _B[45] + _B[12456],  # tilde
+    '\u0304': _B[4] + _B[36],  # macron
+    '\u0306': _B[4] + _B[346],  # breve
+    '\u0308': _B[45] + _B[25],  # umlaut or diaeresis
+    '\u030a': _B[45] + _B[1246],  # ring
+    '\u030c': _B[45] + _B[346],  # caron (hacek)
+    '\u0327': _B[45] + _B[12346],  # cedilla
+}
 
 chordSymbols = {
     'plus': _B[346],

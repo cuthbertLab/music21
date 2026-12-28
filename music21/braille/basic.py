@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import re
 import typing as t
+import unicodedata
 import unittest
 
 from music21 import articulations
@@ -1681,7 +1682,15 @@ def wordToBraille(sampleWord: str, isTextExpression=False) -> str:
 
     >>> print(wordToBraille('25.4cm'))
     ⠼⠃⠑⠲⠙⠰⠉⠍
+
+    An accent (here ⠘⠡, a grave accent) comes before its letter:
+
+    >>> print(wordToBraille('più'))
+    ⠏⠊⠘⠡⠥
+
+    * Changed in v11: accented letters follow Unified English Braille.
     '''
+    sampleWord = unicodedata.normalize('NFC', sampleWord)
     # A straight double quote opens at the start of a word and closes elsewhere.  [UEB 7.6]
     sampleWord = re.sub(r'(^|[-–—(\[])"(?=.)', r'\1“', sampleWord)
     wordTrans = []
@@ -1690,11 +1699,10 @@ def wordToBraille(sampleWord: str, isTextExpression=False) -> str:
         if inner_letter in alphabet:
             wordTrans.append(alphabet[inner_letter])
         else:
-            l2 = stringTools.stripAccents(inner_letter)
-            if l2 == inner_letter:
-                raise KeyError('Cannot translate ' + inner_letter)
-            wordTrans.append(alphabet['^'])
-            wordTrans.append(alphabet[l2])
+            letterThenAccents = unicodedata.normalize('NFD', inner_letter)
+            for accent in letterThenAccents[1:]:
+                wordTrans.append(lookup.accents[accent])
+            wordTrans.append(alphabet[letterThenAccents[0]])
 
     if isTextExpression:
         for letter in sampleWord:
@@ -1754,16 +1762,24 @@ def splitUnknownCharacters(text: str, isTextExpression=False) -> tuple[str, str]
 
     >>> braille.basic.splitUnknownCharacters('Tempo di ♪ valse')
     ('Tempo di valse', '♪')
+
+    A letter with an unknown accent stays, without the accent:
+
+    >>> braille.basic.splitUnknownCharacters('Könnyű')
+    ('Könnyu', 'ű')
     '''
     known = []
     unknown = []
-    for character in text:
+    for character in unicodedata.normalize('NFC', text):
         try:
             if not character.isspace():
                 wordToBraille(character, isTextExpression=isTextExpression)
             known.append(character)
         except BrailleBasicException:
             unknown.append(character)
+            plainLetter = stringTools.stripAccents(character)
+            if character.isalpha() and plainLetter != character:
+                known.append(splitUnknownCharacters(plainLetter, isTextExpression)[0])
     return ' '.join(''.join(known).split()), ''.join(unknown)
 
 
@@ -1919,6 +1935,35 @@ class Test(unittest.TestCase):
                 self.assertEqual(transcribe(el), expected)
                 self.assertIn(asteriskEnglish, el.editorial.brailleEnglish[0])
             self.assertIn('cannot be transcribed to braille', stderr.getvalue())
+
+    def testAccentedLetters(self):
+        for word, expected in (
+            ('Très', '⠠⠞⠗⠘⠡⠑⠎'),
+            ('Étude', '⠠⠘⠌⠑⠞⠥⠙⠑'),
+            ('bien-aimé', '⠃⠊⠑⠝⠤⠁⠊⠍⠘⠌⠑'),
+            ('fraîche', '⠋⠗⠁⠘⠩⠊⠉⠓⠑'),
+            ('façon', '⠋⠁⠘⠯⠉⠕⠝'),
+            ('Flöte', '⠠⠋⠇⠘⠒⠕⠞⠑'),
+            ('Fl\u006f\u0308te', '⠠⠋⠇⠘⠒⠕⠞⠑'),  # umlaut as a separate character
+            ('señor', '⠎⠑⠘⠻⠝⠕⠗'),
+            ('Dvořák', '⠠⠙⠧⠕⠘⠬⠗⠘⠌⠁⠅'),
+            ('Å', '⠠⠘⠫⠁'),
+            ('Bjørn', '⠠⠃⠚⠈⠡⠕⠗⠝'),
+            ('Białka', '⠠⠃⠊⠁⠈⠡⠇⠅⠁'),
+        ):
+            with self.subTest(word=word):
+                self.assertEqual(wordToBraille(word), expected)
+
+    def testUnknownAccentKeepsLetter(self):
+        for text, expected in (
+            ('erdő', ('erdo', 'ő')),
+            ('1º', ('1o', 'º')),
+            ('x²', ('x', '²')),
+            ('йога', ('', 'йога')),
+        ):
+            for isTextExpression in (True, False):
+                with self.subTest(text=text, isTextExpression=isTextExpression):
+                    self.assertEqual(splitUnknownCharacters(text, isTextExpression), expected)
 
 
 if __name__ == '__main__':
