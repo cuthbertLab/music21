@@ -21,6 +21,8 @@ and only if there is no conflict between them and BRL signs listed in IBMT2005.
 A place where other signs are found generally is
 New International Manual of Braille Music Notation (by Bettye Krolick), which we will cite as
 "Krolick" or "krolick".
+
+Signs for words from The Rules of Unified English Braille (Third Edition, 2024) are cited as "UEB".
 '''
 from __future__ import annotations
 
@@ -336,12 +338,20 @@ alphabet: dict[str, str] = {
     '‘': _B[3],
     '“': _B[236],
     '”': _B[356],
+    '"': _B[356],  # closing: wordToBraille finds the opening ones
     ',': _B[2],
     '-': _B[36],
+    '–': _B[6] + _B[36],
+    '—': _B[6] + _B[36],
     '.': _B[256],
     '/': _B[34],
     ':': _B[25],
+    ';': _B[23],
     '?': _B[236],
+    '&': _B[4] + _B[12346],
+    '+': _B[5] + _B[235],
+    '=': _B[5] + _B[2356],
+    '%': _B[46] + _B[356],
     '(': _B[2356],
     ')': _B[2356],
     '^': _B[4],  # substitute for accent mark

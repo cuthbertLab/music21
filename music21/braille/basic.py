@@ -51,6 +51,7 @@ says in English what each sign means:
 
 from __future__ import annotations
 
+import re
 import typing as t
 import unittest
 
@@ -1683,6 +1684,8 @@ def wordToBraille(sampleWord: str, isTextExpression=False) -> str:
     >>> print(wordToBraille('25.4cm'))
     ⠼⠃⠑⠲⠙⠰⠉⠍
     '''
+    # A straight double quote opens at the start of a word and closes elsewhere.  [UEB 7.6]
+    sampleWord = re.sub(r'(^|[-–—(\[])"(?=.)', r'\1“', sampleWord)
     wordTrans = []
 
     def add_letter(inner_letter: str):
@@ -1722,6 +1725,9 @@ def wordToBraille(sampleWord: str, isTextExpression=False) -> str:
                 lastCharWasNumber = True
             elif letter.isalpha() and lastCharWasNumber:
                 wordTrans.append(symbols['letter_sign'])
+                lastCharWasNumber = False
+            elif not letter.isdigit() and letter not in '.,':
+                # the next digit needs a new number sign.  [UEB 6.3]
                 lastCharWasNumber = False
 
             if letter.isupper():
@@ -1814,6 +1820,24 @@ class Test(unittest.TestCase):
             ('L’istesso', '⠠⠇⠄⠊⠎⠞⠑⠎⠎⠕'),
             ('‘cello', '⠄⠉⠑⠇⠇⠕'),
             ('“dolce”', '⠦⠙⠕⠇⠉⠑⠴'),
+        ):
+            with self.subTest(word=word):
+                self.assertEqual(wordToBraille(word), expected)
+
+    def testPunctuationAndSigns(self):
+        for word, expected in (
+            ('&', '⠈⠯'),
+            ('lento;', '⠇⠑⠝⠞⠕⠆'),
+            ('–', '⠠⠤'),
+            ('—', '⠠⠤'),
+            ('=', '⠐⠶'),
+            ('1+2', '⠼⠁⠐⠖⠼⠃'),
+            ('1–4', '⠼⠁⠠⠤⠼⠙'),
+            ('1,250', '⠼⠁⠂⠃⠑⠚'),
+            ('50%', '⠼⠑⠚⠨⠴'),
+            ('"dolce"', '⠦⠙⠕⠇⠉⠑⠴'),
+            ('("dolce")', '⠶⠦⠙⠕⠇⠉⠑⠴⠶'),
+            ('mezzo-"dolce"', '⠍⠑⠵⠵⠕⠤⠦⠙⠕⠇⠉⠑⠴'),
         ):
             with self.subTest(word=word):
                 self.assertEqual(wordToBraille(word), expected)
