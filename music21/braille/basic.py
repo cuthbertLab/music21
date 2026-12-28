@@ -1015,8 +1015,8 @@ def tempoTextToBraille(
     '''
     Takes in a :class:`~music21.tempo.TempoText` and returns its representation in braille
     as a string in UTF-8 unicode. The tempo text is returned uncentered, and is split around
-    the comma, each split returned on a separate line. The literary period required at the end
-    of every tempo text expression in braille is also included.
+    the comma, each split returned on a separate line. If the text does not end in punctuation,
+    the literary period required at the end of every tempo text expression in braille is added.
 
     >>> from music21.braille.basic import tempoTextToBraille
     >>> print(tempoTextToBraille(tempo.TempoText('Lento assai, cantante e tranquillo')))
@@ -1071,7 +1071,9 @@ def tempoTextToBraille(
         braillePhrases.append(''.join(phraseTrans[0:-1]))
 
     joiner = alphabet[','] + '\n'
-    brailleUnicodeText = joiner.join(braillePhrases) + alphabet['.']
+    brailleUnicodeText = joiner.join(braillePhrases)
+    if not text.rstrip('"”\'’').endswith(('.', '!', '?')):
+        brailleUnicodeText += alphabet['.']
 
     newBrailleEnglish.append(f'Tempo Text {text} {brailleUnicodeText}')
     if unknown:
@@ -1964,6 +1966,19 @@ class Test(unittest.TestCase):
             for isTextExpression in (True, False):
                 with self.subTest(text=text, isTextExpression=isTextExpression):
                     self.assertEqual(splitUnknownCharacters(text, isTextExpression), expected)
+
+    def testTempoTextEndPunctuation(self):
+        from music21 import tempo
+
+        for text, expected in (
+            ('Allegro', '⠠⠁⠇⠇⠑⠛⠗⠕⠲'),
+            ('Allegro.', '⠠⠁⠇⠇⠑⠛⠗⠕⠲'),
+            ('Presto!', '⠠⠏⠗⠑⠎⠞⠕⠖'),
+            ('“Presto!”', '⠦⠠⠏⠗⠑⠎⠞⠕⠖⠴'),
+            ('Presto (vivo!)', '⠠⠏⠗⠑⠎⠞⠕⠀⠶⠧⠊⠧⠕⠖⠶⠲'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(tempoTextToBraille(tempo.TempoText(text)), expected)
 
 
 if __name__ == '__main__':
