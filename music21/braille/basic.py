@@ -1809,6 +1809,15 @@ class Test(unittest.TestCase):
     def testHyphen(self):
         self.assertEqual(wordToBraille('B-flat'), '⠠⠃⠤⠋⠇⠁⠞')
 
+    def testCurlyQuotesAndApostrophes(self):
+        for word, expected in (
+            ('L’istesso', '⠠⠇⠄⠊⠎⠞⠑⠎⠎⠕'),
+            ('‘cello', '⠄⠉⠑⠇⠇⠕'),
+            ('“dolce”', '⠦⠙⠕⠇⠉⠑⠴'),
+        ):
+            with self.subTest(word=word):
+                self.assertEqual(wordToBraille(word), expected)
+
 
 if __name__ == '__main__':
     import music21
