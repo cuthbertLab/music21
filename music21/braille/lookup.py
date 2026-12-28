@@ -373,6 +373,7 @@ symbols = {
     'music_hyphen': _B[5],
     # transcriber-added_sign is same as music hyphen. Degarmo chp 5; GT N. 9, 4.1, 5.2
     'transcriber-added_sign': _B[5],
+    # marks a transcriber's note.  [Degarmo chp. 10; Music Braille Code 2015, 21.1]
     'music_asterisk': _B[345] + _B[26] + _B[35],
     'rh_keyboard': _B[46] + _B[345],
     'lh_keyboard': _B[456] + _B[345],
@@ -387,7 +388,6 @@ symbols = {
     'closing_double_slur': _B[14],
     'opening_bracket_slur': _B[56] + _B[12],
     'closing_bracket_slur': _B[45] + _B[23],
-    'basic_exception': _B[345] + _B[236],
     'full_inaccord': _B[126] + _B[345],
     'repeat': _B[2356],
     'print-pagination': _B[5] + _B[25],  # used to indicate page turnover for sighted

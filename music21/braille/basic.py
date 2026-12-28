@@ -30,10 +30,22 @@ Normally this would open up in a new window.  But to store the data, use
     ⠀⠀⠐⠪⠺⠹⠪⠀⠳⠻⠗⠣⠇⠀⠟⠻⠻⠈⠉⠀⠻⠛⠩⠋⠻⠣⠇⠣⠅
 
 Any :class:`~music21.base.Music21Object` which cannot be transcribed in
-:mod:`~music21.braille.basic` returns a braille literary question mark
-and outputs a warning to the console, rather than raising an exception.
+:mod:`~music21.braille.basic` returns a music asterisk (⠜⠢⠔), the sign for
+a transcriber's note, and outputs a warning to the console, rather than raising an exception.
 This is so that a transcription of a :class:`~music21.stream.Stream` in
 :class:`~music21.braille.translate` is completed as thoroughly as possible.
+`Music21` does not write the note itself: a transcriber should say there what is missing.
+
+For those who do not read braille, each object's `.editorial.brailleEnglish`
+says in English what each sign means:
+
+>>> dSharp = note.Note('D#4')
+>>> braille.basic.noteToBraille(dSharp)
+'⠩⠐⠱'
+>>> dSharp.editorial.brailleEnglish
+['Accidental sharp ⠩', 'Octave 4 ⠐', 'D quarter ⠱']
+
+* Changed in v11: objects that cannot be transcribed return a music asterisk.
 '''
 
 
@@ -62,6 +74,8 @@ if t.TYPE_CHECKING:
 alphabet = lookup.alphabet
 ascii_chars = lookup.ascii_chars
 symbols = lookup.symbols
+musicAsterisk = symbols['music_asterisk']
+asteriskEnglish = f'asterisk - needs transcriber note {musicAsterisk}'
 
 environRules = environment.Environment('basic.py')
 
@@ -94,6 +108,8 @@ def barlineToBraille(music21Barline):
     >>> finalBarline = bar.Barline('final')
     >>> print(barlineToBraille(finalBarline))
     ⠣⠅
+    >>> finalBarline.editorial.brailleEnglish
+    ['Barline final ⠣⠅']
 
     Heavy gives an "unusual barline" symbol
 
@@ -108,8 +124,9 @@ def barlineToBraille(music21Barline):
         return brailleBarline
     except KeyError:  # pragma: no cover
         environRules.warn(f'Barline {music21Barline} cannot be transcribed to braille.')
-        music21Barline.editorial.brailleEnglish = [f'Barline {music21Barline.type} None']
-        return symbols['basic_exception']
+        music21Barline.editorial.brailleEnglish = [
+            f'Barline {music21Barline.type}: {asteriskEnglish}']
+        return musicAsterisk
 
 
 def chordToBraille(music21Chord, descending=True, showOctave=True):
@@ -162,6 +179,16 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
     >>> chordWithAccidentals.pitches[0].accidental = 'natural'
     >>> print(chordToBraille(chordWithAccidentals, descending=True))
     ⠩⠐⠿⠣⠌⠡⠼
+    >>> for x in chordWithAccidentals.editorial.brailleEnglish:
+    ...     print(x)
+    Descending Chord:
+    Accidental sharp ⠩
+    Octave 4 ⠐
+    F whole ⠿
+    Accidental flat ⠣
+    Interval 2 ⠌
+    Accidental natural ⠡
+    Interval 4 ⠼
     '''
     music21Chord.editorial.brailleEnglish = []
     allPitches = sorted(music21Chord.pitches)
@@ -181,10 +208,10 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
         music21Note=initNote,
         showOctave=showOctave
     )
-    if brailleNote == symbols['basic_exception']:  # pragma: no cover
+    if brailleNote == musicAsterisk:  # pragma: no cover
         environRules.warn(f'Chord {music21Chord} cannot be transcribed to braille.')
-        music21Chord.editorial.brailleEnglish.append(f'{music21Chord} None')
-        return symbols['basic_exception']
+        music21Chord.editorial.brailleEnglish.append(f'{music21Chord}: {asteriskEnglish}')
+        return musicAsterisk
     chordTrans.append(brailleNote)
     englishJoined = '\n'.join(initNote.editorial.get('brailleEnglish', []))
     music21Chord.editorial.brailleEnglish.append(
@@ -307,6 +334,8 @@ def clefToBraille(music21Clef, keyboardHandSwitched=False):
     >>> trebleClef = clef.TrebleClef()
     >>> print(clefToBraille(trebleClef))
     ⠜⠌⠇
+    >>> trebleClef.editorial.brailleEnglish
+    ['Treble Clef ⠜⠌⠇']
     >>> print(clefToBraille(trebleClef, keyboardHandSwitched=True))
     ⠜⠌⠅
     >>> bassClef = clef.BassClef()
@@ -348,24 +377,24 @@ def clefToBraille(music21Clef, keyboardHandSwitched=False):
     brailleClef = clefs['prefix']
     try:
         brailleClef += clefs[music21Clef.sign][music21Clef.line]
+        showSwitched = keyboardHandSwitched and isinstance(
+            music21Clef,
+            (clef.TrebleClef, clef.Treble8vbClef, clef.Treble8vaClef,
+             clef.BassClef, clef.Bass8vbClef, clef.Bass8vaClef))
+        brailleClef += clefs['suffix'][showSwitched]
         try:
             music21Clef.editorial.brailleEnglish = (
                 [clefNames[music21Clef.__class__.__name__] + f' Clef {brailleClef}']
             )
         except KeyError:  # pragma: no cover
             music21Clef.editorial.brailleEnglish = [f'Unnamed Clef {music21Clef}']
-        if isinstance(music21Clef, (clef.TrebleClef, clef.Treble8vbClef, clef.Treble8vaClef,
-                                    clef.BassClef, clef.Bass8vbClef, clef.Bass8vaClef)):
-            brailleClef += clefs['suffix'][keyboardHandSwitched]
-            if keyboardHandSwitched:
-                music21Clef.editorial.brailleEnglish.append(' Keyboard hand switched')
-        else:
-            brailleClef += clefs['suffix'][False]
+        if showSwitched:
+            music21Clef.editorial.brailleEnglish.append(' Keyboard hand switched')
         return brailleClef
     except KeyError:  # pragma: no cover
         environRules.warn(f'Clef {music21Clef} cannot be transcribed to braille.')
-        music21Clef.editorial.brailleEnglish = [f'{music21Clef} None']
-        return symbols['basic_exception']
+        music21Clef.editorial.brailleEnglish = [f'{music21Clef}: {asteriskEnglish}']
+        return musicAsterisk
 
 
 def dynamicToBraille(music21Dynamic, precedeByWordSign=True):
@@ -380,8 +409,11 @@ def dynamicToBraille(music21Dynamic, precedeByWordSign=True):
     >>> from music21.braille.basic import dynamicToBraille
     >>> print(dynamicToBraille(dynamics.Dynamic('f')))
     ⠜⠋
-    >>> print(dynamicToBraille(dynamics.Dynamic('pp')))
+    >>> pianissimo = dynamics.Dynamic('pp')
+    >>> print(dynamicToBraille(pianissimo))
     ⠜⠏⠏
+    >>> pianissimo.editorial.brailleEnglish
+    ['Word: ⠜', 'Dynamic pp ⠏⠏']
     '''
     dynamicTrans = []
     music21Dynamic.editorial.brailleEnglish = []
@@ -393,8 +425,10 @@ def dynamicToBraille(music21Dynamic, precedeByWordSign=True):
         brailleDynamic = wordToBraille(music21Dynamic.value, isTextExpression=True)
     except BrailleBasicException as wordException:  # pragma: no cover
         environRules.warn(f'Dynamic {music21Dynamic}: {wordException}')
-        music21Dynamic.editorial.brailleEnglish.append(f'Dynamic {music21Dynamic.value} None')
-        return symbols['basic_exception']
+        # drop the signs logged above: only the asterisk is brailled
+        music21Dynamic.editorial.brailleEnglish = [
+            f'Dynamic {music21Dynamic.value}: {asteriskEnglish}']
+        return musicAsterisk
 
     music21Dynamic.editorial.brailleEnglish.append(
         f'Dynamic {music21Dynamic.value} {brailleDynamic}')
@@ -408,8 +442,11 @@ def instrumentToBraille(music21Instrument):
     as a braille string in UTF-8 unicode.
 
     >>> from music21.braille.basic import instrumentToBraille
-    >>> print(instrumentToBraille(instrument.Bassoon()))
+    >>> bassoon = instrument.Bassoon()
+    >>> print(instrumentToBraille(bassoon))
     ⠠⠃⠁⠎⠎⠕⠕⠝
+    >>> bassoon.editorial.brailleEnglish
+    ['Instrument Bassoon ⠠⠃⠁⠎⠎⠕⠕⠝']
     >>> print(instrumentToBraille(instrument.BassClarinet()))
     ⠠⠃⠁⠎⠎⠀⠉⠇⠁⠗⠊⠝⠑⠞
     '''
@@ -420,8 +457,8 @@ def instrumentToBraille(music21Instrument):
     except BrailleBasicException as wordException:  # pragma: no cover
         environRules.warn(f'Instrument {music21Instrument}: {wordException}')
         music21Instrument.editorial.brailleEnglish.append(
-            f'Instrument {music21Instrument.bestName()} None')
-        return symbols['basic_exception']
+            f'Instrument {music21Instrument.bestName()}: {asteriskEnglish}')
+        return musicAsterisk
 
     brailleInst = symbols['space'].join(trans)
     music21Instrument.editorial.brailleEnglish.append(
@@ -443,6 +480,11 @@ def keySigToBraille(music21KeySignature, outgoingKeySig=None):
 
     >>> print(keySigToBraille(key.KeySignature(0), outgoingKeySig = key.KeySignature(-3)))
     ⠡⠡⠡
+    >>> twoSharps = key.KeySignature(2)
+    >>> print(keySigToBraille(twoSharps, outgoingKeySig=key.KeySignature(3)))
+    ⠡⠩⠩
+    >>> twoSharps.editorial.brailleEnglish
+    ['Key Signature 1 natural(s) ⠡', 'Key Signature 2 sharp(s) ⠩⠩']
     '''
     naturals = lookup.naturals
     music21KeySignature.editorial.brailleEnglish = []
@@ -454,9 +496,9 @@ def keySigToBraille(music21KeySignature, outgoingKeySig=None):
             f'Incoming Key Signature {music21KeySignature} cannot be transcribed to braille.'
         )
         music21KeySignature.editorial.brailleEnglish.append(
-            f'Key Signature {music21KeySignature} cannot be transcribed'
+            f'Key Signature {music21KeySignature}: {asteriskEnglish}'
         )
-        return symbols['basic_exception']
+        return musicAsterisk
 
     if incomingSharps > 0:
         music21KeySignature.editorial.brailleEnglish.append(
@@ -482,13 +524,14 @@ def keySigToBraille(music21KeySignature, outgoingKeySig=None):
             trans.append(naturals[absOutgoing])
             music21KeySignature.editorial.brailleEnglish.insert(
                 0,
-                f'Key Signature {outgoingSharps} naturals {naturals[absOutgoing]}')
+                f'Key Signature {absOutgoing} natural(s) {naturals[absOutgoing]}')
         elif absOutgoing >= absIncoming:
-            trans.append(naturals[abs(outgoingSharps - incomingSharps)])
-            naturalsPrint = naturals[abs(outgoingSharps - incomingSharps)]
+            numNaturals = absOutgoing - absIncoming
+            naturalsPrint = naturals[numNaturals]
+            trans.append(naturalsPrint)
             music21KeySignature.editorial.brailleEnglish.insert(
                 0,
-                f'Key Signature {outgoingSharps} naturals {naturalsPrint}'
+                f'Key Signature {numNaturals} natural(s) {naturalsPrint}'
             )
         trans.append(ks_braille)
         return ''.join(trans)
@@ -510,6 +553,8 @@ def metronomeMarkToBraille(music21MetronomeMark):
     >>> mm1 = tempo.MetronomeMark(number=80, referent=note.Note(type='half'))
     >>> print(metronomeMarkToBraille(mm1))
     ⠝⠶⠼⠓⠚
+    >>> mm1.editorial.brailleEnglish
+    ['Metronome Note C half ⠝', 'Metronome symbol ⠶', 'Metronome number 80 ⠼⠓⠚']
     >>> mm2 = tempo.MetronomeMark(number=135, referent=note.Note(quarterLength=0.5))
     >>> print(metronomeMarkToBraille(mm2))
     ⠙⠶⠼⠁⠉⠑
@@ -543,8 +588,10 @@ def metronomeMarkToBraille(music21MetronomeMark):
         return ''.join(metroTrans)
     except BrailleBasicException as numberException:  # pragma: no cover
         environRules.warn(f'Metronome Mark {music21MetronomeMark}: {numberException}')
-        music21MetronomeMark.editorial.brailleEnglish.append(f'{music21MetronomeMark} None')
-        return symbols['basic_exception']
+        # drop the signs logged above: only the asterisk is brailled
+        music21MetronomeMark.editorial.brailleEnglish = [
+            f'{music21MetronomeMark}: {asteriskEnglish}']
+        return musicAsterisk
 
 
 def yieldBrailleArticulations(noteEl):
@@ -785,8 +832,9 @@ def noteToBraille(
         environRules.warn(
             f'Name {music21Note.pitch.step!r} of note {music21Note} '
             + 'cannot be transcribed to braille.')
-        music21Note.editorial.brailleEnglish.append(f'Name {music21Note.pitch.step} None')
-        return symbols['basic_exception']
+        # drop the signs logged above: only the asterisk is brailled
+        music21Note.editorial.brailleEnglish = [f'Name {music21Note.pitch.step}: {asteriskEnglish}']
+        return musicAsterisk
 
     # note duration
     # -------------
@@ -816,8 +864,10 @@ def noteToBraille(
             environRules.warn(
                 f'Duration {music21Note.duration} of note {music21Note} '
                 + 'cannot be transcribed to braille.')
-            music21Note.editorial.brailleEnglish.append(f'Duration {music21Note.duration} None')
-            return symbols['basic_exception']
+            # drop the signs logged above: only the asterisk is brailled
+            music21Note.editorial.brailleEnglish = [
+                f'Duration {music21Note.duration}: {asteriskEnglish}']
+            return musicAsterisk
 
     handleArticulations(music21Note, noteTrans, upperFirstInFingering)
     handleExpressions(music21Note, noteTrans)
@@ -911,15 +961,24 @@ def restToBraille(music21Rest):
     >>> dottedQuarter = note.Rest(quarterLength=1.5)
     >>> print(restToBraille(dottedQuarter))
     ⠧⠄
+    >>> dottedQuarter.editorial.brailleEnglish
+    ['Rest quarter ⠧', 'Dot ⠄']
     >>> whole = note.Rest(quarterLength=4.0)
     >>> print(restToBraille(whole))
     ⠍
 
-    This would give a warning and gives the basic_exception symbol:
+    A rest that needs more than one sign gives a warning and a music asterisk:
 
-    quarterPlusSixteenth = note.Rest(quarterLength=1.25)
-    print(restToBraille(quarterPlusSixteenth))
-    ⠜⠦
+    >>> quarterPlusSixteenth = note.Rest(quarterLength=1.25)
+    >>> import contextlib  #_DOCS_HIDE
+    >>> import io  #_DOCS_HIDE
+    >>> with contextlib.redirect_stderr(io.StringIO()):  #_DOCS_HIDE
+    ...     brailleRest = restToBraille(quarterPlusSixteenth)  #_DOCS_HIDE
+    >>> #_DOCS_SHOW brailleRest = restToBraille(quarterPlusSixteenth)
+    >>> print(brailleRest)
+    ⠜⠢⠔
+    >>> quarterPlusSixteenth.editorial.brailleEnglish
+    ['Rest complex: asterisk - needs transcriber note ⠜⠢⠔']
     '''
     music21Rest.editorial.brailleEnglish = []
     restTrans = []
@@ -933,8 +992,9 @@ def restToBraille(music21Rest):
     except KeyError:  # pragma: no cover
         environRules.warn(
             f'Rest of duration {music21Rest.duration} cannot be transcribed to braille.')
-        music21Rest.editorial.brailleEnglish.append(f'Rest {music21Rest.duration.type} None')
-        return symbols['basic_exception']
+        music21Rest.editorial.brailleEnglish.append(
+            f'Rest {music21Rest.duration.type}: {asteriskEnglish}')
+        return musicAsterisk
 
     restTrans.append(simpleRest)
     music21Rest.editorial.brailleEnglish.append(f'Rest {restType} {simpleRest}')
@@ -963,8 +1023,11 @@ def tempoTextToBraille(
     >>> print(tempoTextToBraille(tempo.TempoText('Lento assai, cantante e tranquillo')))
     ⠠⠇⠑⠝⠞⠕⠀⠁⠎⠎⠁⠊⠂
     ⠉⠁⠝⠞⠁⠝⠞⠑⠀⠑⠀⠞⠗⠁⠝⠟⠥⠊⠇⠇⠕⠲
-    >>> print(tempoTextToBraille(tempo.TempoText('Andante molto grazioso')))
+    >>> andante = tempo.TempoText('Andante molto grazioso')
+    >>> print(tempoTextToBraille(andante))
     ⠠⠁⠝⠙⠁⠝⠞⠑⠀⠍⠕⠇⠞⠕⠀⠛⠗⠁⠵⠊⠕⠎⠕⠲
+    >>> andante.editorial.brailleEnglish
+    ['Tempo Text Andante molto grazioso ⠠⠁⠝⠙⠁⠝⠞⠑⠀⠍⠕⠇⠞⠕⠀⠛⠗⠁⠵⠊⠕⠎⠕⠲']
 
     >>> print(tempoTextToBraille(tempo.TempoText('Andante molto grazioso ma cantabile')))
     ⠠⠁⠝⠙⠁⠝⠞⠑⠀⠍⠕⠇⠞⠕⠀⠛⠗⠁⠵⠊⠕⠎⠕⠀⠍⠁⠀
@@ -990,9 +1053,9 @@ def tempoTextToBraille(
             except BrailleBasicException as wordException:  # pragma: no cover
                 environRules.warn(f'Tempo Text {music21TempoText}: {wordException}')
                 music21TempoText.editorial.brailleEnglish.append(
-                    f'Tempo Text {music21TempoText.text} None'
+                    f'Tempo Text {music21TempoText.text}: {asteriskEnglish}'
                 )
-                return symbols['basic_exception']
+                return musicAsterisk
 
             total_width = 0
             for phrase in phraseTrans:
@@ -1035,8 +1098,11 @@ def textExpressionToBraille(music21TextExpression, precedeByWordSign=True):
 
     Multiple word expression has word symbol at beginning and end.
 
-    >>> print(textExpressionToBraille(expressions.TextExpression('dim. e rall.')))
+    >>> dimERall = expressions.TextExpression('dim. e rall.')
+    >>> print(textExpressionToBraille(dimERall))
     ⠜⠙⠊⠍⠄⠀⠑⠀⠗⠁⠇⠇⠄⠜
+    >>> dimERall.editorial.brailleEnglish
+    ['Word ⠜', 'Text Expression dim. e rall. ⠙⠊⠍⠄⠀⠑⠀⠗⠁⠇⠇⠄', 'Word ⠜']
     '''
     music21TextExpression.editorial.brailleEnglish = []
     teWords = music21TextExpression.content
@@ -1056,8 +1122,9 @@ def textExpressionToBraille(music21TextExpression, precedeByWordSign=True):
             textExpressionTrans.append(wordToBraille(expr, isTextExpression=True))
     except BrailleBasicException as wordException:  # pragma: no cover
         environRules.warn(f'Text Expression {music21TextExpression}: {wordException}')
-        music21TextExpression.editorial.brailleEnglish.append(f'Text Expression {teWords} None')
-        return symbols['basic_exception']
+        music21TextExpression.editorial.brailleEnglish.append(
+            f'Text Expression {teWords}: {asteriskEnglish}')
+        return musicAsterisk
 
     brailleTextExpr = symbols['space'].join(textExpressionTrans)
     music21TextExpression.editorial.brailleEnglish.append(
@@ -1084,8 +1151,11 @@ def timeSigToBraille(m21TimeSignature):
     ⠼⠙⠲
     >>> print(timeSigToBraille(meter.TimeSignature('3/4')))
     ⠼⠉⠲
-    >>> print(timeSigToBraille(meter.TimeSignature('12/8')))
+    >>> twelveEight = meter.TimeSignature('12/8')
+    >>> print(timeSigToBraille(twelveEight))
     ⠼⠁⠃⠦
+    >>> twelveEight.editorial.brailleEnglish
+    ['Time Signature 12/8 ⠼⠁⠃⠦']
     >>> print(timeSigToBraille(meter.TimeSignature('c')))
     ⠨⠉
     '''
@@ -1111,8 +1181,8 @@ def timeSigToBraille(m21TimeSignature):
     except (BrailleBasicException, KeyError) as unused_error:  # pragma: no cover
         environRules.warn(
             f'Time Signature {m21TimeSignature} cannot be transcribed to braille.')
-        m21TimeSignature.editorial.brailleEnglish.append(f'{m21TimeSignature} None')
-        return symbols['basic_exception']
+        m21TimeSignature.editorial.brailleEnglish.append(f'{m21TimeSignature}: {asteriskEnglish}')
+        return musicAsterisk
 
 # ------------------------------------------------------------------------------
 # Helper methods

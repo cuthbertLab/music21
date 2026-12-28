@@ -473,6 +473,10 @@ Removed and deprecated
      - ``other.offsetMap()``
    * - ``corpus.virtual``, ``CorpusWork.virtual``
      - ``converter.parse(url)``
+   * - ``braille.lookup.symbols['basic_exception']`` (⠜⠦), returned for objects
+       that cannot be transcribed to braille
+     - ``braille.lookup.symbols['music_asterisk']`` (⠜⠢⠔).  Search the output for it,
+       and at each one add a transcriber's note saying what is missing.
 
 .. list-table:: Deprecated in v11 (removed in v12 unless noted)
    :header-rows: 1
