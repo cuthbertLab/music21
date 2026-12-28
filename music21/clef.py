@@ -977,7 +977,7 @@ def bestClef(streamObj: stream.Stream,
 
 
 # ------------------------------------------------------------------------------
-# all other tests in test/test_clef
+# all other tests in test/clef
 class Test(unittest.TestCase):
 
     def testCopyAndDeepcopy(self):

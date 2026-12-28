@@ -89,7 +89,7 @@ STEP_TO_DNN_OFFSET: dict[StepName, int] = {
 }
 
 
-TWELFTH_ROOT_OF_TWO = 2.0 ** (1 / 12)
+TWELFTH_ROOT_OF_TWO = 2.0 ** (1/12)
 
 # how many significant digits to keep in pitch space resolution
 # where 1 is a half step. this means that 4 significant digits of cents will be kept
@@ -588,7 +588,7 @@ def _convertHarmonicToCents(value: int|float) -> int:
     So the fifth subharmonic of the 7th harmonic,
     which is C2->C3->G3->C4->E4->G4->B\`4 --> B\`3->E\`3->B\`2->G-\`2
 
-    >>> pitch._convertHarmonicToCents(7 / 5)
+    >>> pitch._convertHarmonicToCents(7/5)
     583
     >>> pitch._convertHarmonicToCents(7.0) - pitch._convertHarmonicToCents(5.0)
     583
@@ -805,7 +805,7 @@ class Microtone(prebase.ProtoM21Object, SlottedObjectMixin):
     20
 
     >>> m.alter
-    0.2...
+    0.2
 
     >>> print(m)
     (+20c)
@@ -5547,7 +5547,7 @@ class Pitch(prebase.ProtoM21Object):
 
 
 # ------------------------------------------------------------------------------
-# nearly all tests moved to test_pitch.py
+# nearly all tests moved to test/pitch.py
 
 class Test(unittest.TestCase):
     def testCopyAndDeepcopy(self) -> None:

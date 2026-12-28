@@ -4108,7 +4108,7 @@ def subtract(intervalList):
 
 
 # ------------------------------------------------------------------------------
-#  tests in test/test_interval
+#  tests in test/interval
 
 # ------------------------------------------------------------------------------
 # define presented order in documentation

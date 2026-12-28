@@ -421,7 +421,7 @@ def intBeat(beat: str|int|float|fractions.Fraction,
     >>> testInt
     1
 
-    >>> testFrac = romanText.writeRoman.intBeat(8 / 3, roundValue=2)
+    >>> testFrac = romanText.writeRoman.intBeat(8/3, roundValue=2)
     >>> testFrac
     2.67
 
@@ -643,7 +643,7 @@ class Test(unittest.TestCase):
         testRound2 = intBeat(1.11111111, roundValue=1)
         self.assertEqual(testRound2, 1.1)
 
-        testFrac1 = intBeat(8 / 3, roundValue=2)
+        testFrac1 = intBeat(8/3, roundValue=2)
         self.assertEqual(testFrac1, 2.67)
 
         testFrac2 = intBeat(fractions.Fraction(8, 3), roundValue=2)

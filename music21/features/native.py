@@ -972,7 +972,7 @@ class Test(unittest.TestCase):
         for figure in ['C', 'D', 'B', 'B-']:
             s.append(harmony.ChordSymbol(figure))
         fe = features.native.ChordBassMotionFeature(s)
-        third = 1 / 3
+        third = 1/3
         self.assertEqual(fe.extract().vector,
                          [0.0, 0.0, third, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, third, 0.0, third])
 

@@ -47,7 +47,6 @@ from music21 import metadata
 from music21.corpus import chorales
 from music21.corpus import corpora
 from music21.corpus import manager
-from music21.corpus import virtual
 from music21.corpus import work
 from music21.corpus.manager import search
 from music21 import environment
@@ -62,12 +61,10 @@ __all__ = [
     'getCorePaths',
     'getLocalPaths',
     'getPaths',
-    # 'getVirtualPaths',
     'getWork',
     'manager',
     'noCorpus',
     'parse',
-    'virtual',
     'search',
     'work',
 ]
@@ -114,21 +111,6 @@ def getCorePaths(
         fileExtensions=fileExtensions,
         expandExtensions=expandExtensions,
     )
-
-# def getVirtualPaths(*, fileExtensions: Iterable[str] = (), expandExtensions=True):
-#     '''
-#     Get all paths in the virtual corpus that match a known extension.
-#
-#     An extension of None will return all known extensions.
-#
-#     >>> len(corpus.getVirtualPaths()) > 6
-#     True
-#
-#     '''
-#     return corpora.VirtualCorpus().getPaths(
-#         fileExtensions=fileExtensions,
-#         expandExtensions=expandExtensions,
-#         )
 
 
 def getLocalPaths(
@@ -184,7 +166,7 @@ def getPaths(
     *,
     fileExtensions: Iterable[str] = (),
     expandExtensions: bool = True,
-    name: Iterable[str] = ('local', 'core'),  # , 'virtual'
+    name: Iterable[str] = ('local', 'core'),
 ):
     '''
     Get paths from core and/or local corpora.
@@ -202,11 +184,6 @@ def getPaths(
             fileExtensions=fileExtensions,
             expandExtensions=expandExtensions,
         )
-    # if 'virtual' in name:
-    #     paths += corpora.VirtualCorpus().getPaths(
-    #         fileExtensions=fileExtensions,
-    #         expandExtensions=expandExtensions,
-    #         )
     return paths
 
 
@@ -306,8 +283,6 @@ def getWork(
     True
     >>> 100 < len(trecentoFiles) < 200
     True
-
-    Note: if the Virtual corpus is ever brought back, it may return a URL.
     '''
     return manager.getWork(
         workName,

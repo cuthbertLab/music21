@@ -1733,7 +1733,7 @@ class Test(unittest.TestCase):
         self.assertEqual(mm.secondsToDuration(60.0).quarterLength, 240.0)
 
         mm = MetronomeMark(referent=1.5, number=120.0)
-        self.assertAlmostEqual(mm.secondsPerQuarter(), 1 / 3)
+        self.assertAlmostEqual(mm.secondsPerQuarter(), 1/3)
         self.assertEqual(mm.durationToSeconds(180), 60.0)
         self.assertEqual(mm.secondsToDuration(60.0).quarterLength, 180.0)
 

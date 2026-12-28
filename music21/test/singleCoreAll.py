@@ -1,11 +1,11 @@
 # ------------------------------------------------------------------------------
-# Name:         test.py
+# Name:         singleCoreAll.py
 # Purpose:      Controller for all module tests in music21.
 #
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2012 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -25,9 +25,10 @@ from music21 import common
 from music21 import environment
 
 from music21.test import commonTest
-from music21.test import testRunner
+from music21.test.runner import addDocAttrTestsToSuite
+from music21.test.runner import fixDoctests
 
-environLocal = environment.Environment('test.testSingleCoreAll')
+environLocal = environment.Environment('test.singleCoreAll')
 
 
 def main(testGroup: Sequence[str] = ('test',),
@@ -94,15 +95,15 @@ def main(testGroup: Sequence[str] = ('test',),
 
         globs = __import__('music21').__dict__.copy()
         docTestOptions = (doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE)
-        testRunner.addDocAttrTestsToSuite(s1,
-                                          allLocals,
-                                          outerFilename=moduleObject.__file__,  # type: ignore
-                                          globs=globs,
-                                          optionflags=docTestOptions,
-                                          # no checker here
-                                          )
+        addDocAttrTestsToSuite(s1,
+                               allLocals,
+                               outerFilename=moduleObject.__file__,  # type: ignore
+                               globs=globs,
+                               optionflags=docTestOptions,
+                               # no checker here
+                               )
 
-    testRunner.fixDoctests(s1)
+    fixDoctests(s1)
 
     environLocal.printDebug('running Tests...\n')
 

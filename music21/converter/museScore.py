@@ -174,7 +174,7 @@ def findNumberedPNGPath(inputFp: str|pathlib.Path) -> pathlib.Path:
         if search_path.exists():
             return search_path
 
-    raise IOError(
+    raise OSError(
         f'No png file for {inputFp} (such as {path_without_extension}-1.png) was found.  '
         + 'The conversion to png failed'
     )

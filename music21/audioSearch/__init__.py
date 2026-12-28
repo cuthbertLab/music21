@@ -62,6 +62,7 @@ from music21 import scale
 from music21 import stream
 
 from music21.audioSearch import recording
+from music21.audioSearch import scoreFollower
 from music21.audioSearch import transcriber
 
 environLocal = environment.Environment('audioSearch')
@@ -405,7 +406,7 @@ def getFrequenciesFromAudioFile(waveFilename='xmas.wav'):
     environLocal.printDebug('* reading entire file from disk')
     try:
         wv = wave.open(str(waveFilename), 'r')
-    except IOError:
+    except OSError:
         raise AudioSearchException(f'Cannot open {waveFilename} for reading, does not exist')
 
     # modify it to read the entire file
@@ -479,7 +480,7 @@ def getFrequenciesFromPartialAudioFile(waveFilenameOrHandle='temp', length=10.0,
         try:
             # noinspection PyUnusedLocal
             waveHandle = wave.open(waveFilename, 'r')
-        except IOError:
+        except OSError:
             raise AudioSearchException(f'Cannot open {waveFilename} for reading, does not exist')
     else:
         # waveFilenameOrHandle is a file handle

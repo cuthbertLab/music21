@@ -1561,15 +1561,10 @@ class CorpusDocumenter(Documenter):
         result = []
         isSingleWork = (len(corpusWork.files) == 1)
         workTitle = str(corpusWork.title)
-        # worksAreVirtual = corpusWork.virtual
-        # if worksAreVirtual:
-        #     workTitle += ' (*virtual*)'
         if not isSingleWork:
             result.append(workTitle)
             result.append('')
         procedure = self.getRstWorkFileDictFormat
-        # if worksAreVirtual:
-        #     procedure = self.getRstVirtualWorkFileDictFormat
         if not isSingleWork:
             for corpusFile in corpusWork.files:
                 result.extend(['- ' + procedure(corpusFile), ''])
@@ -1577,20 +1572,6 @@ class CorpusDocumenter(Documenter):
             result.append(procedure(corpusWork.files[0]))
             result.append('')
         return result
-
-    # def getRstVirtualWorkFileDictFormat(self, corpusFile):
-    #     result = []
-    #     result.append(
-    #         f'- {corpusFile.title} '
-    #         f'*({corpusFile.format})*: '
-    #         f'`{corpusFile.path}`'
-    #     )
-    #     result.append('')
-    #     result.append(
-    #         f'  Source: {corpusFile.url}'
-    #     )
-    #     result.append('')
-    #     return result
 
     def getRstWorkFileDictFormat(self, corpusFile):
         corpusPathWithoutSlashes = re.sub(

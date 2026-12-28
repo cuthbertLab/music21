@@ -1722,8 +1722,8 @@ class Test(unittest.TestCase):
             n.beamStart = True
             return n
 
-        self.assertEqual(noteToBraille(tupletStart(1 / 3, 'number')), '⠆⠐⠙')
-        self.assertEqual(noteToBraille(tupletStart(1 / 3, None)), '⠐⠸⠒⠄⠐⠙')
+        self.assertEqual(noteToBraille(tupletStart(1/3, 'number')), '⠆⠐⠙')
+        self.assertEqual(noteToBraille(tupletStart(1/3, None)), '⠐⠸⠒⠄⠐⠙')
         self.assertEqual(noteToBraille(tupletStart(0.2, 'number')), '⠸⠢⠄⠐⠽')
         self.assertEqual(noteToBraille(tupletStart(0.2, None)), '⠐⠸⠢⠄⠐⠽')
 

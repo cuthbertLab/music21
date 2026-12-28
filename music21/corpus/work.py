@@ -19,9 +19,8 @@ from music21 import common
 from music21 import prebase
 
 # -----------------------------------------------------------------------------
-CorpusWork = namedtuple('CorpusWork', ['title', 'files', 'virtual'])
+CorpusWork = namedtuple('CorpusWork', ['title', 'files'])
 CorpusFile = namedtuple('CorpusFile', ['path', 'title', 'filename', 'format', 'ext'])
-# VirtualCorpusFile = namedtuple('VirtualCorpusFile', ['path', 'title', 'url', 'format'])
 
 
 class DirectoryInformation(prebase.ProtoM21Object):
@@ -62,8 +61,7 @@ class DirectoryInformation(prebase.ProtoM21Object):
                                                         title='Movement 6',
                                                         filename='movement6.mxl',
                                                         format='musicxml',
-                                                        ext='.mxl')],
-                                    virtual=False)})
+                                                        ext='.mxl')])})
 
         (The ellipses in the documentation above represent '/' on Mac/Unix systems and
         '\' on Windows.)
@@ -101,7 +99,7 @@ class DirectoryInformation(prebase.ProtoM21Object):
             # create list location if not already added
             if workStub not in self.works:
                 title = common.spaceCamelCase(workStub).title()
-                self.works[workStub] = CorpusWork(title=title, files=[], virtual=False)
+                self.works[workStub] = CorpusWork(title=title, files=[])
             # last component is the name
             m21Format, ext = common.findFormatExtFile(fileComponents[-1])
             # all path parts after corpus

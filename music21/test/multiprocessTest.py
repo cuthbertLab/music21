@@ -32,8 +32,8 @@ import typing as t
 
 from music21 import environment
 from music21 import common
-from music21.test import testRunner
 from music21.test import commonTest
+from music21.test.runner import fixDoctests
 
 environLocal = environment.Environment('test.multiprocessTest')
 
@@ -92,7 +92,7 @@ def runOneModuleWithoutImp(args):
             environLocal.printDebug(f'{moduleObject} cannot load Doctests')
             pass
 
-        testRunner.fixDoctests(s1)
+        fixDoctests(s1)
 
         environLocal.printDebug('running Tests...\n')
         runner = commonTest.Music21TestRunner(verbosity=verbosity)

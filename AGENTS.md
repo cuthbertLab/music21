@@ -19,6 +19,9 @@
   quote for nested strings, e.g. `f'the value is {d["key"]}'`, not
   `f"the value is {d["key"]}"`. This is pinned in `pyproject.toml` via
   `[tool.ruff.format] nested-string-quote-style = "alternating"`.
+- Fractions of two integer literals have no spaces around the slash: `1/3`, `offset + 2/3`.
+  All other arithmetic has spaces: `a / b`, `d / 2`, `1.0 / 3`, `x * 7 / 12`.
+  Lint does not check this.
 - Never `eval` or `global`, or a trick that does the same thing.
 - Imports: standard library first, then music21 modules, one per line, alphabetical.
 - New modules open with the `# Name: / # Purpose: / # Authors: / # Copyright: / # License:`
@@ -61,7 +64,7 @@
 
 # Testing
 
-- pytest works but to run the whole suite run music21/test/multiprocessTest.py (or testSingleCoreAll.py 
+- pytest works but to run the whole suite run music21/test/multiprocessTest.py (or singleCoreAll.py 
   if on a single core machine.)
 - Every function, method, and class needs documentation and at least one passing test.
 - Keep tests fast: aim for about 3 seconds per module, never more than 15. See the
@@ -134,8 +137,6 @@
 - The issue and PR templates in `.github/` are requirements, not suggestions. Read and follow
   them even when opening through the API or `gh`, which do not fill them in for you. An issue
   or PR that ignores the template may be closed without comment.
-- A PR from an account with no merged PR here is profiled automatically, and anything flagged
-  is posted publicly as a comment on the PR.
 - All PRs and Issues that use AI to be declared AI-assisted in their bodies. Just write "AI-assisted (Claude)" with short name of Agent replacing "Claude". No robot emoji under any circumstance.  
 - 20 or more lines of code written by an agent needs to be declared as AI-assisted in the docstring.   Humans can remove and should remove this note when they do a review.
 - If no code was written by a user (or reviewed and criticized by a human) and no specific language was provided for the issue, any PR must declare "Entirely AI written (Claude)" (or other agent name) in the body and "(AI-Written)" in the title, unless the user is a core dev. Failure to do so may result in new users being banned from the project. 
@@ -158,13 +159,15 @@
   after addressing the problem.  (A blind close or close with "not accepted" etc. generally means that the issue/PR
   has too many problems to easily solve and has become a burden for the maintainer).
 - Do not include a "Tests run" section unless the testing procedure was unusual (like it affects part of the system without standard tests, like the testing system itself.)
-- Once a PR has been opened and a review or comment has been made on it, commits should not be amended or force-pushed (this makes it impossible to review "changes since the review").  Put changes in response to reviews/comments in new commits. If asked to fold a fix into the commit it changes, amend, force-push with `--force-with-lease` against an explicit SHA, and say so.
+- Once a PR has a review or comment, or someone is reviewing a pushed branch, do not amend
+  pushed commits or force-push: it makes "changes since the review" impossible to see, the
+  reviewer may have pulled the branch, the reviewer does not want to read the same approved
+  code again, and a reviewer who asked for something to be removed may be looking for its
+  removal in the diff. Put changes in new commits.
 - While someone is reviewing a PR or a pushed branch, "do X" is not "commit and push X":
   make the change and leave it unstaged. When the list looks finished (or you hear "done!"
   or "push it"), offer to commit, or to commit and push. Batch a round's small fixes into
-  one commit; no micro-commit trains. Prefer new commits to amend + force-push, since the
-  reviewer may have pulled the branch; if asked to fold a fix into the commit it changes,
-  amend, force-push with `--force-with-lease` against an explicit SHA, and say so.
+  one commit; no micro-commit trains: commits that have not been pushed can be amended.
 
 # Writing style
 

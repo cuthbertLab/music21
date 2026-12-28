@@ -104,6 +104,34 @@ Assigning ``ks.sharps = None`` does not warn but breaks the signature, and
 ``key.sharpsToPitch(None)`` raises; use ``0``.
 
 
+Setting a Key's mode changes its pitches and sharps
+---------------------------------------------------
+
+Before v11, ``k.mode = 'minor'`` changed only the name of the key.  Now the
+scale and the signature follow:
+
+>>> k = key.Key('G')
+>>> k.mode = 'minor'
+>>> k.sharps
+-2
+>>> k == key.Key('g')
+True
+
+To keep the old signature, set it after the mode:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - Before v11
+     - v11
+   * - ``k.mode = 'dorian'``
+     - ``oldSharps = k.sharps; k.mode = 'dorian'; k.sharps = oldSharps``
+
+Modes without an established signature, such as ``'hypodorian'``, still leave
+the sharps alone.  An unknown mode now raises ``ScaleException``.
+
+
 Chord indexing gets simpler
 ---------------------------
 
@@ -307,7 +335,11 @@ File formats
   ``common.fileTools.MAX_UNCOMPRESSED_BYTES`` (on ``fileTools``, not on
   ``common``).
 * **configure**: choosing MuseScore as the MusicXML reader also sets
-  ``musescoreDirectPNGPath``.
+  ``musescoreDirectPNGPath``.  ``configure.AskAutoDownload`` is gone; to let
+  ``converter.parse()`` read URLs, run ``environment.set('autoDownload', 'allow')``.
+  ``configure.AskSendInstallationReport``, ``configure.getUserData()`` and
+  ``Dialog.prependPromptHeader()`` are gone, with no replacement;
+  ``configure.getSitePackages()`` was ``sysconfig.get_path('purelib')``.
 
 
 figuredBass, features, tree
@@ -348,7 +380,8 @@ For developers
 
   * ABC: ``ABCChord.parse()`` takes the key signature first, like
     ``ABCNote.parse()``, so call it with keywords; ``translate.parseTokens()``
-    needs a ``lyricTargets`` list.
+    needs a ``lyricTargets`` list.  It and ``translate.metadataToM21Object()``
+    no longer take ``useMeasures``.
   * LilyPond: tuplets are ``\tuplet`` actual/normal, so
     ``setContextForTimeFraction(3, 2)`` (was ``2, 3``) and
     ``LyPrefixCompositeMusic(type='tuplet', fraction='3/2')``; ``type='times'``
@@ -360,10 +393,18 @@ For developers
     mxDir=..., totalOffset=...)`` and ``setSoundTempo(mp, ...)`` are module
     functions.
   * Noteworthy: ``NWCObject`` has no ``staffParent``.
+  * SubConverters: ``parseData()`` and ``parseFile()`` always return None.
+    Afterward read ``.stream``, or ``.data`` for Humdrum's spine parser.  The
+    first argument of every ``parseData()`` is ``dataString``.
 * ``EqualSlottedObjectMixin`` returns ``NotImplemented`` rather than False when
   compared with a different type, so the other object's ``__eq__`` gets a turn.
+* ``corpus.corpora.Corpus`` is a true abstract class: subclasses must define
+  ``name``, ``cacheFilePath``, and ``getPaths()``.
 * The test runners import modules the normal way, so a module's tests no
   longer need ``from music21.key import KeySignature`` to compare types.
+* ``music21.test.testSingleCoreAll`` is now ``music21.test.singleCoreAll``, and
+  the other ``test`` modules lose their prefix too: ``test.testRunner`` is
+  ``test.runner``, ``test.test_pitch`` is ``test.pitch``.
 * AI agents get their own instructions, skills and shared memory in
   ``AGENTS.md`` and ``.agents/``.
 * ``from music21 import *`` no longer brings in ``__version__``, ``VERSION``, or
@@ -417,6 +458,18 @@ Removed and deprecated
    * - ``alteredDegrees`` arguments in ``scale.intervalNetwork``,
        ``IntervalNetwork.processAlteredNodes`` and ``getUnalteredPitch``
      - intervals that already hold the altered pitches
+   * - ``tie.TieException`` (``except Music21Exception`` no longer catches a bad
+       tie type either)
+     - ``ValueError``
+   * - ``CTSong.toScore()`` in ``romanText.clercqTemperley``
+     - ``toPart()``
+   * - ``tree.toStream.partwise(scoreTree, score)``
+     - for each part, ``tree.toStream.chordified(partTree, part)``, where
+       ``partTree`` is ``scoreTree.toPartwiseTimespanTrees()[part]``
+   * - ``s.offsetMap(srcObj=other)``
+     - ``other.offsetMap()``
+   * - ``corpus.virtual``, ``CorpusWork.virtual``
+     - ``converter.parse(url)``
 
 .. list-table:: Deprecated in v11 (removed in v12 unless noted)
    :header-rows: 1
@@ -433,6 +486,8 @@ Removed and deprecated
        ``c[i].noteheadFill``, ``c[i].stemDirection``.  ``getColor`` fell back
        to ``c.style.color``; ``setColor(v)`` with no target colored the chord
        and every note; the other setters with no target changed ``c[0]``.
+   * - ``s.insert([0.0, n1, 1.0, n2])``, also ``insertAndShift``
+     - ``s.insert([(0.0, n1), (1.0, n2)])``
    * - ``c.inversion(n)``  (warns from v12, removed in v13)
      - ``c.setInversion(n, inPlace=True)``; ``transposeOnSet=`` is ``transpose=``
    * - ``roman.figureTupleSolo``

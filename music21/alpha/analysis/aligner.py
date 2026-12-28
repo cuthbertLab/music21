@@ -973,7 +973,7 @@ class Test(unittest.TestCase):
         sa = StreamAligner(target, source)
         sa.align()
 
-        self.assertEqual(sa.similarityScore, 2 / 3)
+        self.assertEqual(sa.similarityScore, 2/3)
 
     def testSameOneOffStream(self):
         '''

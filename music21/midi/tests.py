@@ -1099,7 +1099,7 @@ class Test(unittest.TestCase):
         p2.insert(6, meter.TimeSignature('6/4'))
 
         s = stream.Score()
-        s.insert([0, p1, 0, p2])
+        s.insert([(0, p1), (0, p2)])
 
         mts = streamHierarchyToMidiTracks(s)
         self.assertEqual(len(mts), 3)

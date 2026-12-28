@@ -5,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2010, 2012 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2010-2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 from __future__ import annotations
@@ -42,7 +42,7 @@ def cacheMetadata(corpusNames=None,
     localCorporaNames = manager.listLocalCorporaNames(skipNone=True)
 
     if corpusNames is None:
-        corpusNames = localCorporaNames[:] + ['local', 'core', ]  # + 'virtual']
+        corpusNames = localCorporaNames[:] + ['local', 'core']
 
     if not common.isIterable(corpusNames):
         corpusNames = (corpusNames,)
@@ -54,7 +54,6 @@ def cacheMetadata(corpusNames=None,
     failingFilePaths = []
 
     # the core cache is based on local files stored in music21
-    # (no-longer-existent virtual is on-line)
     for corpusName in corpusNames:
         corpusObject = manager.fromName(corpusName)
         failingFilePaths += corpusObject.cacheMetadata(useMultiprocessing, verbose, timer)
@@ -146,6 +145,8 @@ class MetadataCachingJob:
                 richMetadata = metadata.RichMetadata()
                 richMetadata.merge(parsedObject.metadata)
                 richMetadata.update(parsedObject)  # update based on Stream
+                # the core cache is distributed: keep the builder's directories out of it.
+                richMetadata.filePath = str(self.cleanFilePath)
                 environLocal.printDebug(
                     f'updateMetadataCache: storing: {corpusPath}')
                 metadataEntry = metadata.bundles.MetadataEntry(
@@ -408,7 +409,21 @@ class WorkerProcess(multiprocessing.Process):
 
 
 class Test(unittest.TestCase):
-    pass
+    def testCorpusFilePathIsRelative(self):
+        job = MetadataCachingJob(
+            common.getCorpusFilePath() / 'bach' / 'bwv66.6.mxl',
+            corpusName='core',
+        )
+        results, unused_errors = job.run()
+        md = results[0].metadata
+        self.assertEqual(pathlib.Path(md.filePath), pathlib.Path('bach/bwv66.6.mxl'))
+
+    def testCoreCacheHasNoAbsolutePaths(self):
+        from music21.corpus.corpora import CoreCorpus
+        for entry in CoreCorpus().metadataBundle:
+            self.assertFalse(entry.sourcePath.is_absolute(), entry)
+            if entry.metadata is not None and entry.metadata.filePath:
+                self.assertFalse(pathlib.Path(entry.metadata.filePath).is_absolute(), entry)
 
 
 # -----------------------------------------------------------------------------

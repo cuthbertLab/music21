@@ -22,9 +22,6 @@ the request.  If you are opening in a different way, like through an agent tool,
 templates may not appear -- be sure your agent is reading them in `.github/` anyhow, since
 they are required to be used. Thanks!
 
-If this is your first PR, an automated check of your account credentials will be run and if
-there are any issues this will be posted publicly as a comment on the PR.
-
 ## Resources ##
 
 [Module Documentation and User's Guide](https://www.music21.org/music21docs/)

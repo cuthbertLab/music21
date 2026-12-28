@@ -16,13 +16,8 @@ from __future__ import annotations
 
 import unittest
 
-from music21 import exceptions21
 from music21.common.objects import SlottedObjectMixin
 from music21 import prebase
-
-# Delete in v10.  Raise ValueError instead.
-class TieException(ValueError, exceptions21.Music21Exception):
-    pass
 
 
 # ------------------------------------------------------------------------------
@@ -69,7 +64,7 @@ class Tie(prebase.ProtoM21Object, SlottedObjectMixin):
 
     >>> tie.Tie('hello')
     Traceback (most recent call last):
-    music21.tie.TieException: Type must be one of
+    ValueError: Type must be one of
     ('start', 'stop', 'continue', 'let-ring', 'continue-let-ring'), not hello
 
     OMIT_FROM_DOCS
@@ -108,7 +103,7 @@ class Tie(prebase.ProtoM21Object, SlottedObjectMixin):
     def __init__(self, type='start'):
         # super().__init__()  # no need for ProtoM21Object or SlottedObjectMixin
         if type not in self.VALID_TIE_TYPES:
-            raise TieException(
+            raise ValueError(
                 f'Type must be one of {self.VALID_TIE_TYPES}, not {type}')
         # naming this 'type' was a mistake, because cannot create a property of this name.
 

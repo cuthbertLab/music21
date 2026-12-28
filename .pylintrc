@@ -52,7 +52,7 @@ confidence=
 # no Warning level messages displayed, use"--disable=all --enable=classes
 # --disable=W"
 
-# anything changed here, also change in test/testLint.py for now
+# anything changed here, also change in test/lint.py for now
 
 disable=
     cyclic-import,  # we use these inside functions when there's a deep problem.

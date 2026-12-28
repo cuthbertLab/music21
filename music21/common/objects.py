@@ -266,7 +266,7 @@ class SlottedObjectMixin:
 
 class EqualSlottedObjectMixin(SlottedObjectMixin):
     '''
-    Same as above, but __eq__ and __ne__ functions are defined based on the slots.
+    Same as above, but __eq__ is defined based on the slots.
 
     Slots are the only things compared, so do not mix with a __dict__ based object.
 
@@ -284,12 +284,6 @@ class EqualSlottedObjectMixin(SlottedObjectMixin):
             if getattr(self, thisSlot) != getattr(other, thisSlot):
                 return False
         return True
-
-    def __ne__(self, other: object) -> bool:
-        '''
-        Defining __ne__ explicitly so that it inherits the same as __eq__
-        '''
-        return not (self == other)
 
 
 # my own version which Ned Batchelder (as usual) already anticipated:

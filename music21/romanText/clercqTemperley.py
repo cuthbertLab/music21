@@ -17,7 +17,6 @@ information may be located at https://rockcorpus.midside.com
 from __future__ import annotations
 
 import copy
-import io
 import pathlib
 import re
 import typing as t
@@ -397,7 +396,7 @@ class CTSong(prebase.ProtoM21Object):
             lines = textFile.split('\n')
         else:
             try:
-                with io.open(textFile, 'r', encoding='utf-8', errors='replace') as fileOpened:
+                with open(textFile, 'r', encoding='utf-8', errors='replace') as fileOpened:
                     lines = fileOpened.readlines()
             except FileNotFoundError:
                 raise CTSongException(f'Cannot find file: {textFile}')
@@ -614,16 +613,6 @@ class CTSong(prebase.ProtoM21Object):
         self._partObj = partObj
         return partObj
 
-    def toScore(
-        self,
-        labelRomanNumerals: bool = True,
-        labelSubsectionsOnScore: bool = True,
-    ) -> stream.Part:
-        '''
-        DEPRECATED: use .toPart() instead.  This method will be removed in v.10
-        '''
-        return self.toPart(labelRomanNumerals=labelRomanNumerals,
-                           labelSubsectionsOnScore=labelSubsectionsOnScore)
 
 class CTRuleException(exceptions21.Music21Exception):
     pass

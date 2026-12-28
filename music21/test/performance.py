@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:         testPerformance.py
+# Name:         performance.py
 # Purpose:      Tests keep track of long-term performance targets
 #
 # Authors:      Christopher Ariza
@@ -24,7 +24,7 @@ from music21 import corpus
 from music21 import environment
 from music21.musicxml.m21ToXml import GeneralObjectExporter as GEX
 
-environLocal = environment.Environment('test.testPerformance')
+environLocal = environment.Environment('test.performance')
 
 # ------------------------------------------------------------------------------
 
@@ -173,7 +173,7 @@ class Test(unittest.TestCase):
         Creating 10000 Duration objects
         '''
         from music21 import duration
-        qlList = [4, 2, 1, 0.5, 1 / 3, 0.25, 0.125]
+        qlList = [4, 2, 1, 0.5, 1/3, 0.25, 0.125]
 
         for i in range(10000):
             ql = qlList[i % len(qlList)]

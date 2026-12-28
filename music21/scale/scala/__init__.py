@@ -52,7 +52,6 @@ __all__ = [
     'search',
 ]
 
-import io
 import math
 import os
 import pathlib
@@ -422,7 +421,7 @@ class ScalaFile:
         '''
         Open a file for reading
         '''
-        self.file = io.open(fp, mode, encoding='latin-1')  # pylint: disable=consider-using-with
+        self.file = open(fp, mode, encoding='latin-1')  # pylint: disable=consider-using-with
         self.fileName = os.path.basename(fp)
 
     def openFileLike(self, fileLike: t.IO[str]) -> None:

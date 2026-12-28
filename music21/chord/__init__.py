@@ -6005,7 +6005,7 @@ def fromIntervalVector(notation: Sequence[int], getZRelation: bool = False) -> C
 # ------------------------------------------------------------------------------
 class Test(unittest.TestCase):
     '''
-    Most tests now in test/test_chord
+    Most tests now in test/chord
     '''
     def testCopyAndDeepcopy(self):
         from music21.test.commonTest import testCopyAll

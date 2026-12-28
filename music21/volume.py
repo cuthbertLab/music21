@@ -203,10 +203,10 @@ class Volume(prebase.ProtoM21Object, SlottedObjectMixin):
 
         >>> s = stream.Stream()
         >>> s.repeatAppend(note.Note('d3', quarterLength=0.5), 8)
-        >>> s.insert([0, dynamics.Dynamic('p'),
-        ...           1, dynamics.Dynamic('mp'),
-        ...           2, dynamics.Dynamic('mf'),
-        ...           3, dynamics.Dynamic('f')])
+        >>> s.insert([(0, dynamics.Dynamic('p')),
+        ...           (1, dynamics.Dynamic('mp')),
+        ...           (2, dynamics.Dynamic('mf')),
+        ...           (3, dynamics.Dynamic('f'))])
 
         >>> s.notes[0].volume.getRealized()
         0.496...

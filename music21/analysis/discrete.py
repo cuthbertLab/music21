@@ -878,7 +878,7 @@ class BellmanBudge(KeyWeightKeyAnalysis):
         >>> len(a.getWeights('minor'))
         12
         >>> a.getWeights('major')
-        [16.8..., 0.8..., 12.9..., 1.4..., ...]
+        [16.8, 0.86, 12.95, 1.41, ...]
         '''
         weightType = weightType.lower()
         # note: only one value is different from KrumhanslSchmuckler
@@ -1270,10 +1270,6 @@ class MelodicIntervalDiversity(DiscreteAnalysis):
                         found[i.directedName] = [i, 1]
                     else:
                         found[i.directedName][1] += 1  # increment counter
-
-#         def compare(x, y):
-#             return abs(x.chromatic.semitones) - abs(y.chromatic.semitones)
-#         found.sort(cmp=compare)
 
         return found
 

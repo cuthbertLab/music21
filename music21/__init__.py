@@ -203,7 +203,7 @@ from music21._version import __version__, __version_info__  # noqa: E402, F401
 from music21.base import VERSION  # noqa: E402, F401
 from music21.base import VERSION_STR  # noqa: E402, F401
 
-from music21.test.testRunner import mainTest  # noqa: E402
+from music21.test.runner import mainTest  # noqa: E402
 
 # -----------------------------------------------------------------------------
 # now import all modules to make them accessible from "import music21"

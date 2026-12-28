@@ -44,10 +44,10 @@ jobs:
           run: uv run python -c 'from music21 import environment; environment.UserSettings()["lilypondPath"] = "/home/runner/bin/lilypond"'
         - name: Run Main Test script
           if: ${{ matrix.python-version != env.PY_VERSION_WITH_COVERAGE }}
-          run: uv run python -c 'from music21.test.testSingleCoreAll import ciMain as ci; ci()'
+          run: uv run python -c 'from music21.test.singleCoreAll import ciMain as ci; ci()'
         - name: Run Main Test script with coverage
           if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
-          run: uv run coverage run -m music21.test.testSingleCoreAll ci
+          run: uv run coverage run -m music21.test.singleCoreAll ci
         - name: Coveralls
           if: ${{ matrix.python-version == env.PY_VERSION_WITH_COVERAGE }}
           env:

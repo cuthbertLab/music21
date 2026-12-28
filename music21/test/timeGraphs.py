@@ -141,8 +141,8 @@ class TestMusicXMLOutputParts(Test):
 class TestCreateTimeSignature(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         # create 500 time signatures
@@ -153,8 +153,8 @@ class TestCreateTimeSignature(Test):
 class TestCreateDurations(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         # create 500 time signatures
@@ -166,8 +166,8 @@ class TestCreateDurations(Test):
 class TestParseABC(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         # create 500 time signatures
@@ -208,8 +208,8 @@ class TestGetContextByClassA(Test):
 class TestParseRNText(Test):
 
     def __init__(self):
-        from music21.test import testPerformance
-        self.t = testPerformance.Test()
+        from music21.test import performance
+        self.t = performance.Test()
 
     def testFocus(self):
         self.t.runParseMonteverdiRNText()

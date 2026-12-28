@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from collections import namedtuple
 import doctest
-import io
 import os.path
 import re
 import sys
@@ -31,7 +30,7 @@ import nbvalNotebook  # TODO: make into a package and import with .nbvalNotebook
 
 
 from music21.exceptions21 import Music21Exception
-from music21.test import testRunner
+from music21.test.runner import stripAddresses
 
 ModTuple = namedtuple('ModTuple',
                       ['module', 'fullModulePath', 'moduleNoExtension', 'autoGen'])
@@ -83,7 +82,7 @@ def getDocumentationFromAutoGen(fullModulePath):
         return False
 
 
-    with io.open(fullModulePath, 'r', encoding='utf-8') as f:
+    with open(fullModulePath, 'r', encoding='utf-8') as f:
         contents = f.read()
     sys.stderr = NoOutput(sys.stderr)
     doctree = publish_doctree(contents)
@@ -97,7 +96,7 @@ def getDocumentationFromAutoGen(fullModulePath):
             continue
         if 'ipython-result' in child.attributes['classes']:
             childText = childText.strip()
-            childText = testRunner.stripAddresses(childText, '...')
+            childText = stripAddresses(childText, '...')
             if lastCode is not None:
                 allCodeExpects.append((lastCode, childText))
                 lastCode = None
@@ -177,7 +176,7 @@ def getDocumentationFiles(runOne=False):
                 if not module.endswith(runOne):
                     continue
 
-            with io.open(fullModulePath, 'r', encoding='utf-8') as f:
+            with open(fullModulePath, 'r', encoding='utf-8') as f:
                 incipit = f.read(1000)
                 if 'AUTOMATICALLY GENERATED' in incipit:
                     autoGen = True

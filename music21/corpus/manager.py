@@ -6,7 +6,7 @@
 #               Joséphine Wolf Oberholtzer
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009, 2013, 2015-17 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009, 2013, 2015-17, 2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 '''
@@ -18,7 +18,7 @@ seemed inappropriate since these work across corpora.
 '''
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 import pathlib
 import os
 import typing as t
@@ -40,13 +40,12 @@ if t.TYPE_CHECKING:
 _metadataBundles: dict[str, bundles.MetadataBundle|None] = {
     'core': None,
     'local': None,
-    # 'virtual': None,
 }
 
 # -----------------------------------------------------------------------------
 
 
-def fromName(name):
+def fromName(name: str|None) -> corpora.Corpus:
     '''
     Instantiate a specific corpus based on `name`:
 
@@ -65,20 +64,27 @@ def fromName(name):
     >>> corpus.manager.fromName('testDummy')
     <music21.corpus.corpora.LocalCorpus: 'testDummy'>
     '''
-    # >>> corpus.manager.fromName('virtual')
-    # <music21.corpus.corpora.VirtualCorpus>
-
     if name == 'core':
         return corpora.CoreCorpus()
-    # elif name == 'virtual':
-    #     return corpora.VirtualCorpus()
     elif name == 'local':
         return corpora.LocalCorpus()
     else:
         return corpora.LocalCorpus(name=name)
 
 
-def iterateCorpora(returnObjects=True):
+# TODO(v12): separate into iterateCorporaNames and iterateCorpora
+#    so there is a standard return type for each.
+@t.overload
+def iterateCorpora(returnObjects: t.Literal[True] = True) -> Iterator[corpora.Corpus]:
+    ...
+
+
+@t.overload
+def iterateCorpora(returnObjects: t.Literal[False]) -> Iterator[str]:
+    ...
+
+
+def iterateCorpora(returnObjects: bool = True) -> Iterator[corpora.Corpus|str]:
     '''
     a generator that iterates over the corpora (either as objects or as names)
     for use in pan corpus searching.
@@ -104,16 +110,20 @@ def iterateCorpora(returnObjects=True):
     local
 
     * New in v3.
+    * Changed in v11: includes local corpora that have not been saved.
     '''
+    localNames = listLocalCorporaNames()
+    for name, paths in corpora.LocalCorpus._temporaryLocalPaths.items():
+        if paths and name != 'local' and name not in localNames:
+            localNames.append(name)
+
     if returnObjects is True:
         yield corpora.CoreCorpus()
-        # yield corpora.VirtualCorpus()
-        for cn in listLocalCorporaNames():
+        for cn in localNames:
             yield corpora.LocalCorpus(cn)
     else:
         yield corpora.CoreCorpus().name
-        # yield corpora.VirtualCorpus().name
-        for cn in listLocalCorporaNames():
+        for cn in localNames:
             if cn is None:
                 yield 'local'
             else:
@@ -297,8 +307,6 @@ def search(
 
     See usersGuide (chapter 11) for more information on searching
     '''
-    # >>> corpus.search('coltrane', corpusNames=('virtual',))
-    # <music21.metadata.bundles.MetadataBundle {1 entry}>
     if isinstance(fileExtensions, str):
         fileExtensions = (fileExtensions,)
 

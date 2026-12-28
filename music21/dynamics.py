@@ -285,7 +285,7 @@ class Dynamic(base.Music21Object):
 
         >>> d = dynamics.Dynamic('mf')
         >>> d.volumeScalar
-        0.55...
+        0.55
 
         >>> d.volumeScalar = 0.1
         >>> d.volumeScalar
