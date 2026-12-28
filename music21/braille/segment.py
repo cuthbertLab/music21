@@ -1075,7 +1075,7 @@ class BrailleSegment(text.BrailleText):
                     music21NoteStart.shortSlur = True
                 music21NoteStart.tie = None
             if articName not in lookup.beforeNoteExpr and articName not in lookup.bowingSymbols:
-                return  # no rule allows doubling
+                return  # only the signs in these two tables can be doubled
 
             numSequential = 0
             for noteIndexContinue in range(noteIndexStart + 1, len(allNotes)):
@@ -2209,12 +2209,20 @@ def prepareBeamedNotes(music21Measure):
 
 def prepareGraceNotes(music21Measure: stream.Measure):
     '''
-    Labels grace notes that come one after another with a `graceSign` attribute: the name of
-    a sign in `braille.lookup.graceNotes`, or an empty string if the note gets no sign.
+    Finds which braille sign goes before each grace note in a measure, and stores the name of
+    the sign as `.graceSign` on the note.  (Music Braille Code 2015, 16.2)
 
-    All notes in such a group are short, and in a group of four or more, the sign is
-    doubled on the first note and then left out until the last.
-    (Music Braille Code 2015, 16.2)
+    A single grace note is 'short' if it has a slash.  If not, as in an appoggiatura, it is
+    'unslashed':
+
+    >>> appoggiatura = note.Note('C5', type='eighth').getGrace(appoggiatura=True)
+    >>> m = stream.Measure([appoggiatura, note.Note('B4')])
+    >>> braille.segment.prepareGraceNotes(m)
+    >>> appoggiatura.graceSign
+    'unslashed'
+
+    Grace notes in a row are all short, with or without slashes.  To save space, four or more
+    in a row have a doubled sign on the first note and then no sign until the last:
 
     >>> m = stream.Measure()
     >>> for name in ('C5', 'D5', 'E5', 'F5'):
@@ -2222,9 +2230,7 @@ def prepareGraceNotes(music21Measure: stream.Measure):
     >>> m.append(note.Note('G5'))
     >>> braille.segment.prepareGraceNotes(m)
     >>> [n.graceSign for n in m.notes[:4]]
-    ['doubled short', '', '', 'short']
-
-    A grace note on its own is labeled short if it has a slash, and long otherwise.
+    ['doubled_short', '', '', 'short']
 
     AI-assisted (Claude).
     '''
@@ -2237,21 +2243,22 @@ def prepareGraceNotes(music21Measure: stream.Measure):
                 continue
             graceNotes = list(group)
             if len(graceNotes) == 1:
-                signs = ['short' if graceNotes[0].duration.slash else 'long']
+                signs = ['short' if graceNotes[0].duration.slash else 'unslashed']
             elif len(graceNotes) < 4:
                 signs = ['short'] * len(graceNotes)
             else:
-                signs = ['doubled short', *[''] * (len(graceNotes) - 2), 'short']
+                signs = ['doubled_short', *[''] * (len(graceNotes) - 2), 'short']
             for graceNote, sign in zip(graceNotes, signs):
                 graceNote.graceSign = sign
 
 
 def prepareValueSigns(music21Part: stream.Part):
     '''
-    Labels the first note or rest of each passage of 256ths, and the first one after it,
-    with a `valueSign` attribute: the name of a sign in `braille.lookup.lengthPrefixes`.
-    The other 256ths get an empty string, for no sign.
-    (Music Braille Code 2015, 2.4 and 2.4.1)
+    Finds where a part needs value signs because of its 256th notes, and stores the name of
+    each sign as `.valueSign` on the note or rest.  (Music Braille Code 2015, 2.4 and 2.4.1)
+
+    A 256th note looks like a 16th or a whole note in braille.  So one sign goes before the
+    first 256th in a row, and another goes before the note that follows the last one:
 
     >>> m = stream.Measure()
     >>> m.repeatAppend(note.Note('C5', type='256th'), 3)
@@ -2264,7 +2271,7 @@ def prepareValueSigns(music21Part: stream.Part):
     for noteOrRest in music21Part.recurse().notesAndRests:
         durationType = noteOrRest.duration.type
         if durationType not in lookup.rests:
-            continue  # it will not be written
+            continue  # no braille for this duration
         is256th = durationType == '256th'
         if is256th:
             noteOrRest.valueSign = '' if in256ths else 'xsmall'
@@ -2349,7 +2356,7 @@ def areGroupingsIdentical(noteGroupingA, noteGroupingB):
         for (elementA, elementB) in zip(noteGroupingA, noteGroupingB):
             if elementA != elementB:
                 return False
-            # equal ornaments can still differ in their accidentals or delay
+            # two turns are equal in music21 even if their accidentals or delays differ
             if (isinstance(elementA, note.GeneralNote)
                     and (list(basic.yieldOrnamentSigns(elementA))
                          != list(basic.yieldOrnamentSigns(elementB)))):
@@ -2493,7 +2500,7 @@ def splitMeasure(music21Measure, beatDivisionOffset=0, useTimeSignature=None):
     leftMeasure.insert(endOffsetZero, r0)
 
     r1 = note.Rest(quarterLength=endOffsetZero)
-    r1.priority = ts.priority  # so that it sorts after ts, and thus has a beat
+    r1.priority = ts.priority  # puts the rest after the TimeSignature, so it has a .beat
     rightMeasure.insert(0.0, r1)
 
     ts0_delete = False
@@ -2741,8 +2748,8 @@ class Test(unittest.TestCase):
 
     def testGraceNoteRuns(self):
         '''
-        Unslashed grace notes are long only when alone; four or more double the sign.
-        (Music Braille Code 2015, 16.2)
+        Tests that a single unslashed grace note has the sign for an appoggiatura, but that
+        several in a row have the sign for short grace notes.  (Music Braille Code 2015, 16.2)
         '''
         def transcribe(numGraceNotes):
             m = stream.Measure(number=1)
@@ -2780,7 +2787,8 @@ class Test(unittest.TestCase):
 
     def testValueSigns(self):
         '''
-        One sign starts a passage of 256ths, even across a barline, and another ends it.
+        Tests that only the first of several 256ths in a row has a value sign, even across a
+        barline.  The first longer note after them needs its own value sign.
         (Music Braille Code 2015, 2.4 and 2.4.1)
 
         AI-assisted (Claude).
@@ -2801,8 +2809,8 @@ class Test(unittest.TestCase):
 
     def testBeamed256ths(self):
         '''
-        As in Music Braille Code 2015, Example 2.4.1-1: a group of eight 256ths starts
-        with one full note, and the others look like eighths.
+        Tests that in a beamed group of 256ths, only the first is written as a 256th.  The
+        others are written as eighth notes.  (Music Braille Code 2015, Example 2.4.1-1)
         '''
         notes = [note.Note(name, type='256th') for name in 'E4 F4 G4 A4 B4 C5 D5 E5'.split()]
         for n in notes:
@@ -2826,8 +2834,8 @@ class Test(unittest.TestCase):
 
     def testSplitMeasureWithPriorities(self):
         '''
-        In a Humdrum score, priorities are line numbers, so the time signature has a
-        higher one than the rests added in splitting a measure.
+        Tests that a measure can be split even if its TimeSignature has a high priority.  In
+        Humdrum scores, the priority of every element is its line number in the file.
         '''
         ts = meter.TimeSignature('3/4')
         ts.priority = 22
@@ -2844,7 +2852,8 @@ class Test(unittest.TestCase):
 
     def testMeasuresWithDifferentOrnaments(self):
         '''
-        Measures are not repeats if their ornaments have different signs.
+        Tests that a measure is not written as a repeat of the one before it if their
+        ornaments are different.
 
         AI-assisted (Claude).
         '''

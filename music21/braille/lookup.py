@@ -232,10 +232,11 @@ rests: dict[str, str] = {
     'longa': _B[134] + _B[45] + _B[14] + _B[45] + _B[14] + _B[134],
 }
 
+# [Music Braille Code 2015, 2.4]
 lengthPrefixes: dict[str, str] = {
     'larger': _B[45] + _B[126] + _B[2],  # whole to eighth inclusive + longer (degarmo 15)
     'smaller': _B[6] + _B[126] + _B[2],  # 16th to 128th inclusive
-    'xsmall': _B[56] + _B[126] + _B[2],  # 256th notes [Music Braille Code 2015, 2.4]
+    'xsmall': _B[56] + _B[126] + _B[2],  # 256th notes + presumably shorter?
 }
 
 barlines: dict[str, str] = {
@@ -296,7 +297,7 @@ beforeNoteExpr = {
     'detached legato': _B[5] + _B[236],  # Legato-staccato
 }
 
-# Jazz slides, always written as curved lines.  [Music Braille Code 2015, 16.7; Table 16(E)]
+# Jazz slides, currently all written as curved lines.  [Music Braille Code 2015, 16.7; Table 16(E)]
 slidesBeforeNote = {
     'scoop': _B[126] + _B[3] + _B[14],
 }
@@ -306,8 +307,8 @@ slidesAfterNote = {
 
 graceNotes = {
     'short': _B[26],
-    'long': _B[5] + _B[26],
-    'doubled short': _B[26] + _B[26],  # starts four or more in a row; 'short' marks the last
+    'unslashed': _B[5] + _B[26],
+    'doubled_short': _B[26] + _B[26],  # starts four or more in a row; 'short' marks the last
 }
 
 # A delayed turn is printed after the note, not above or below it.
@@ -316,11 +317,11 @@ graceNotes = {
 ornaments = {
     'trill': _B[235],
     'turn': _B[6] + _B[256],
-    'inverted turn': _B[6] + _B[256] + _B[123],
-    'delayed turn': _B[256],
-    'delayed inverted turn': _B[256] + _B[123],
-    'upper mordent': _B[5] + _B[235],
-    'lower mordent': _B[5] + _B[235] + _B[123],
+    'inverted_turn': _B[6] + _B[256] + _B[123],
+    'delayed_turn': _B[256],
+    'delayed_inverted_turn': _B[256] + _B[123],
+    'upper_mordent': _B[5] + _B[235],
+    'lower_mordent': _B[5] + _B[235] + _B[123],
 }
 lowerTurnAccidentalPrefix = _B[6]
 

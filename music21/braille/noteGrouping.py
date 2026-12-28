@@ -391,8 +391,8 @@ class Test(unittest.TestCase):
 
     def testNoteAfterPartlyTranscribedNote(self):
         '''
-        A note written after an asterisk always shows its octave; the note after that
-        follows the usual rules.
+        Tests that the first note after a music asterisk has an octave mark even if it would
+        not normally need one.  The next note follows the normal rules.
         '''
         import contextlib
         import io
