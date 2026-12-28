@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections import deque, namedtuple
 import copy
 import enum
+import itertools
 import typing as t
 import unittest
 
@@ -639,6 +640,7 @@ class BrailleSegment(text.BrailleText):
             brailleInaccord = symbols['full_inaccord'] if seen_voice else ''
             brailleInaccord += ngMod.transcribeNoteGrouping(noteGrouping)
             self.addInaccord(brailleInaccord)
+            self._cleanupAttributes(noteGrouping)
             seen_voice = True
 
 
@@ -1936,6 +1938,7 @@ def getRawSegments(music21Part,
 
     for music21Measure in music21Part.getElementsByClass(stream.Measure):
         prepareBeamedNotes(music21Measure)
+        prepareGraceNotes(music21Measure)
         brailleElements = extractBrailleElements(music21Measure)
         ordinal: int = 0
         previousAffinityCode = Affinity._LOWEST  # -1
@@ -2198,6 +2201,45 @@ def prepareBeamedNotes(music21Measure):
                 startNote.beamContinue = True
         for noteIndex in range(startIndex + 1, stopIndex + 1):
             allNotesAndRests[noteIndex].beamContinue = True
+
+
+def prepareGraceNotes(music21Measure: stream.Measure):
+    '''
+    Labels grace notes that come one after another with a `graceSign` attribute: the name of
+    a sign in `braille.lookup.graceNotes`, or an empty string if the note gets no sign.
+
+    All notes in such a group are short, and in a group of four or more, the sign is
+    doubled on the first note and then left out until the last.
+    (Music Braille Code 2015, 16.2)
+
+    >>> m = stream.Measure()
+    >>> for name in ('C5', 'D5', 'E5', 'F5'):
+    ...     m.append(note.Note(name, type='16th').getGrace())
+    >>> m.append(note.Note('G5'))
+    >>> braille.segment.prepareGraceNotes(m)
+    >>> [n.graceSign for n in m.notes[:4]]
+    ['doubled short', '', '', 'short']
+
+    A grace note on its own is labeled short if it has a slash, and long otherwise.
+
+    AI-assisted (Claude).
+    '''
+    def isGrace(generalNote: note.GeneralNote) -> bool:
+        return generalNote.duration.isGrace
+
+    for measureOrVoice in (music21Measure, *music21Measure.voices):
+        for areGraceNotes, group in itertools.groupby(measureOrVoice.notesAndRests, isGrace):
+            if not areGraceNotes:
+                continue
+            graceNotes = list(group)
+            if len(graceNotes) == 1:
+                signs = ['short' if graceNotes[0].duration.slash else 'long']
+            elif len(graceNotes) < 4:
+                signs = ['short'] * len(graceNotes)
+            else:
+                signs = ['doubled short', *[''] * (len(graceNotes) - 2), 'short']
+            for graceNote, sign in zip(graceNotes, signs):
+                graceNote.graceSign = sign
 
 
 def setAffinityCode(music21Object: base.Music21Object):
@@ -2658,6 +2700,45 @@ class Test(unittest.TestCase):
                 seg[SegmentKey(i, 0, Affinity.NOTEGROUP)].extend(elements)
             with self.subTest(lineLength=lineLength):
                 self.assertEqual(seg.transcribe(), expected)
+
+    def testGraceNoteRuns(self):
+        '''
+        Unslashed grace notes are long only when alone; four or more double the sign.
+        (Music Braille Code 2015, 16.2)
+        '''
+        def transcribe(numGraceNotes):
+            m = stream.Measure(number=1)
+            for unused_i in range(numGraceNotes):
+                graceNote = note.Note('C5', type='16th').getGrace()
+                graceNote.duration.slash = False
+                m.append(graceNote)
+            m.append(note.Note('D5', type='whole'))
+            segments = getRawSegments(stream.Part([m]))
+            segments[0].addGroupingAttributes()
+            self.assertTrue(all(hasattr(n, 'graceSign') for n in m.notes[:-1]))
+            segments[0].transcribe()
+            self.assertFalse(any(hasattr(n, 'graceSign') for n in m.notes))
+            return segments[0].brailleText.replace(symbols['space'], '')
+
+        self.assertEqual(transcribe(1), '⠼⠁⠐⠢⠨⠽⠵')
+        self.assertEqual(transcribe(2), '⠼⠁⠢⠨⠽⠢⠽⠵')
+        self.assertEqual(transcribe(5), '⠼⠁⠢⠢⠨⠽⠽⠽⠽⠢⠽⠵')
+
+    def testGraceNotesInVoices(self):
+        m = stream.Measure(number=1)
+        for pitchName in ('C5', 'C4'):
+            v = stream.Voice()
+            for unused_i in range(2):
+                graceNote = note.Note(pitchName, type='16th').getGrace()
+                graceNote.duration.slash = False
+                v.append(graceNote)
+            v.append(note.Note(pitchName, type='whole'))
+            m.insert(0, v)
+        segments = getRawSegments(stream.Part([m]))
+        segments[0].transcribe()
+        for expected in ('⠢⠨⠽⠢⠽⠽', '⠢⠐⠽⠢⠽⠽'):
+            self.assertIn(expected, segments[0].brailleText)
+        self.assertFalse(any(hasattr(n, 'graceSign') for n in m.recurse().notes))
 
 
 if __name__ == '__main__':

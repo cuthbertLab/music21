@@ -51,6 +51,7 @@ says in English what each sign means:
 
 from __future__ import annotations
 
+import copy
 import re
 import typing as t
 import unicodedata
@@ -92,7 +93,8 @@ TEMPORARY_ATTRIBUTES = ['beginLongBracketSlur',
                         'endLongDoubleSlur',
                         'shortSlur',
                         'beamStart',
-                        'beamContinue']
+                        'beamContinue',
+                        'graceSign']
 
 # ------------------------------------------------------------------------------
 # music21Object to braille unicode methods
@@ -203,10 +205,10 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
 
     chordTrans = []
     basePitch = allPitches[0]
-    initNote = note.Note(
-        basePitch,
-        quarterLength=music21Chord.quarterLength
-    )
+    initNote = note.Note(basePitch)
+    initNote.duration = copy.deepcopy(music21Chord.duration)
+    if hasattr(music21Chord, 'graceSign'):
+        initNote.graceSign = music21Chord.graceSign  # type: ignore
     initNote.expressions = [expr for expr in music21Chord.expressions if isTrill(expr)]
     brailleNote = noteToBraille(
         music21Note=initNote,
@@ -727,6 +729,18 @@ def noteToBraille(
     >>> trilledNote.editorial.brailleEnglish
     ['Trill ⠖', 'Octave 5 ⠨', 'E quarter ⠫']
 
+    So does the sign for a grace note: ⠢ for a short one (with a slash), and ⠐⠢
+    for a long one (without).
+
+    >>> graceNote = note.Note('D5', type='16th').getGrace()
+    >>> print(noteToBraille(graceNote))
+    ⠢⠨⠵
+    >>> graceNote.editorial.brailleEnglish
+    ['Short grace note ⠢', 'Octave 5 ⠨', 'D 16th ⠵']
+    >>> graceNote.duration.slash = False
+    >>> print(noteToBraille(graceNote))
+    ⠐⠢⠨⠵
+
     >>> C4 = note.Note('C4')
     >>> print(noteToBraille(C4))
     ⠐⠹
@@ -807,6 +821,19 @@ def noteToBraille(
         elif beamStatus['beamContinue']:
             beamStatus['beamContinue'] = False
 
+    # grace note
+    # ----------
+    isGrace = False
+    if isinstance(music21Note.duration, duration.GraceDuration):
+        isGrace = True
+        graceSign = getattr(music21Note, 'graceSign',
+                            'short' if music21Note.duration.slash else 'long')
+        if graceSign:
+            brailleGrace = lookup.graceNotes[graceSign]
+            noteTrans.append(brailleGrace)
+            music21Note.editorial.brailleEnglish.append(
+                f'{graceSign.capitalize()} grace note {brailleGrace}')
+
     # signs of expression or execution that precede a note
     # articulations and bowings
     # -------------
@@ -850,36 +877,31 @@ def noteToBraille(
 
     # note duration
     # -------------
-    if isinstance(music21Note.duration, duration.GraceDuration):
-        # TODO: Short Appoggiatura mark
-        nameWithDuration = notesInStep['eighth']
+    durationType = music21Note.duration.type
+    if isGrace and durationType not in notesInStep:
+        durationType = 'eighth'
+    try:
+        if beamStatus['beamContinue'] and not isGrace:
+            nameWithDuration = notesInStep['eighth']
+            music21Note.editorial.brailleEnglish.append(
+                f'{music21Note.step} beam {nameWithDuration}')
+        else:
+            nameWithDuration = notesInStep[durationType]
+            music21Note.editorial.brailleEnglish.append(
+                f'{music21Note.step} {durationType} {nameWithDuration}'
+            )
         noteTrans.append(nameWithDuration)
-        music21Note.editorial.brailleEnglish.append(
-            f'{music21Note.step} {"eighth"} Gracenote--not supported {nameWithDuration}'
-        )
-    else:
-        try:
-            if beamStatus['beamContinue']:
-                nameWithDuration = notesInStep['eighth']
-                music21Note.editorial.brailleEnglish.append(
-                    f'{music21Note.step} beam {nameWithDuration}')
-            else:
-                nameWithDuration = notesInStep[music21Note.duration.type]
-                music21Note.editorial.brailleEnglish.append(
-                    f'{music21Note.step} {music21Note.duration.type} {nameWithDuration}'
-                )
-            noteTrans.append(nameWithDuration)
-            for unused_counter_dot in range(music21Note.duration.dots):
-                noteTrans.append(symbols['dot'])
-                music21Note.editorial.brailleEnglish.append(f'Dot {symbols["dot"]}')
-        except KeyError:  # pragma: no cover
-            environRules.warn(
-                f'Duration {music21Note.duration} of note {music21Note} '
-                + 'cannot be transcribed to braille.')
-            # drop the signs logged above: only the asterisk is brailled
-            music21Note.editorial.brailleEnglish = [
-                f'Duration {music21Note.duration}: {asteriskEnglish}']
-            return musicAsterisk
+        for unused_counter_dot in range(music21Note.duration.dots):
+            noteTrans.append(symbols['dot'])
+            music21Note.editorial.brailleEnglish.append(f'Dot {symbols["dot"]}')
+    except KeyError:  # pragma: no cover
+        environRules.warn(
+            f'Duration {music21Note.duration} of note {music21Note} '
+            + 'cannot be transcribed to braille.')
+        # drop the signs logged above: only the asterisk is brailled
+        music21Note.editorial.brailleEnglish = [
+            f'Duration {music21Note.duration}: {asteriskEnglish}']
+        return musicAsterisk
 
     handleArticulations(music21Note, noteTrans, upperFirstInFingering)
     handleExpressions(music21Note, noteTrans)
@@ -2090,6 +2112,24 @@ class Test(unittest.TestCase):
         s.makeNotation(inPlace=True, cautionaryNotImmediateRepeat=False)
         self.assertEqual(noteToBraille(first), '⠩⠖⠸⠎')
         self.assertEqual(noteToBraille(second), '⠖⠸⠎')
+
+    def testGraceNotes(self):
+        from music21 import chord
+
+        for graceType, slash, expected in (
+            ('eighth', True, '⠢⠐⠙'),
+            ('eighth', False, '⠐⠢⠐⠙'),
+            ('16th', True, '⠢⠐⠽'),
+            ('complex', True, '⠢⠐⠙'),
+        ):
+            quarterLength = {'eighth': 0.5, '16th': 0.25, 'complex': 1.25}[graceType]
+            graceNote = note.Note('C4', quarterLength=quarterLength).getGrace()
+            graceChord = chord.Chord('C4 A3', quarterLength=quarterLength).getGrace()
+            graceNote.duration.slash = graceChord.duration.slash = slash
+            with self.subTest(graceType=graceType, slash=slash):
+                self.assertEqual(graceNote.duration.type, graceType)
+                self.assertEqual(noteToBraille(graceNote), expected)
+                self.assertEqual(chordToBraille(graceChord), expected + '⠬')
 
 
 if __name__ == '__main__':

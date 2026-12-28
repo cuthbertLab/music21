@@ -295,6 +295,12 @@ beforeNoteExpr = {
     'detached legato': _B[5] + _B[236],  # Legato-staccato
 }
 
+graceNotes = {
+    'short': _B[26],
+    'long': _B[5] + _B[26],
+    'doubled short': _B[26] + _B[26],  # starts four or more in a row; 'short' marks the last
+}
+
 ornaments = {
     'trill': _B[235],
 }
