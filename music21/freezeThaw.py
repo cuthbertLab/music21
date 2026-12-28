@@ -667,13 +667,13 @@ class StreamFreezer(StreamFreezeThawBase):
             else:
                 fp.write(pickleString)
         elif fmt == 'jsonpickle':
-            import jsonpickle  # type: ignore
-            data = jsonpickle.encode(storage, **keywords)
+            import jsonpickle
+            jsonBytes = jsonpickle.encode(storage, **keywords).encode('utf-8')
             if zipType == 'zlib':
-                data = zlib.compress(data.encode())
+                jsonBytes = zlib.compress(jsonBytes)
 
-            with open(fp, 'w', encoding='utf-8') as f:
-                f.write(data)
+            with open(fp, 'wb') as f:
+                f.write(jsonBytes)
 
         else:  # pragma: no cover
             raise FreezeThawException(f'bad StreamFreezer format: {fmt}')
@@ -909,38 +909,33 @@ class StreamThawer(StreamFreezeThawBase):
             fileData = f.read()  # TODO: do not read entire file
 
         fmt = self.parseOpenFmt(fileData)
+        if zipType == 'zlib' and fmt != 'jsonpickle':  # unzipped JSON is already readable
+            fileData = zlib.decompress(fileData)
+            fmt = self.parseOpenFmt(fileData)
+
         if fmt == 'pickle':
-            common.restorePathClassesAfterUnpickling()
             # environLocal.printDebug(['opening fp', fp])
-            with open(fp, 'rb') as f:
-                if zipType is None:
-                    storage = pickle.load(f)
-                elif zipType == 'zlib':
-                    compressedString = f.read()
-                    uncompressed = zlib.decompress(compressedString)
-                    try:
-                        storage = pickle.loads(uncompressed)
-                    except AttributeError as e:
-                        common.restorePathClassesAfterUnpickling()
-                        raise FreezeThawException(
-                            f'Problem in decoding: {e}'
-                        ) from e
-                else:
-                    common.restorePathClassesAfterUnpickling()
-                    raise FreezeThawException(f'Unknown zipType {zipType}')
-                self.stream = self.unpackStream(storage)
-            common.restorePathClassesAfterUnpickling()
+            if zipType is None:
+                storage = pickle.loads(fileData)
+            elif zipType == 'zlib':
+                try:
+                    storage = pickle.loads(fileData)
+                except AttributeError as e:
+                    raise FreezeThawException(
+                        f'Problem in decoding: {e}'
+                    ) from e
+            else:
+                raise FreezeThawException(f'Unknown zipType {zipType}')
+            self.stream = self.unpackStream(storage)
         elif fmt == 'jsonpickle':
             import jsonpickle
-            with open(fp, 'r', encoding='utf-8') as f:
-                data = f.read()
-            storage = jsonpickle.decode(data)
+            storage = jsonpickle.decode(fileData.decode('utf-8'))
             self.stream = self.unpackStream(storage)
         else:  # pragma: no cover
             raise FreezeThawException(f'bad StreamFreezer format: {fmt!r}')
 
 
-    def openStr(self, fileData: bytes, pickleFormat=None):
+    def openStr(self, fileData: bytes | str, pickleFormat=None):
         '''
         Take bytes representing a Frozen(pickled/jsonpickled)
         Stream and convert it to a normal Stream.
@@ -957,10 +952,13 @@ class StreamThawer(StreamFreezeThawBase):
             fmt = self.parseOpenFmt(fileData)
 
         if fmt == 'pickle':
+            if isinstance(fileData, str):
+                raise FreezeThawException('pickle data must be bytes, not str')
             storage = pickle.loads(fileData)
         elif fmt == 'jsonpickle':
             import jsonpickle
-            storage = jsonpickle.decode(fileData)
+            jsonData = fileData.decode('utf-8') if isinstance(fileData, bytes) else fileData
+            storage = jsonpickle.decode(jsonData)
         else:  # pragma: no cover
             raise FreezeThawException(f'bad StreamFreezer format: {fmt}')
         environLocal.printDebug(f'StreamThawer:openStr: storage is: {storage}')
@@ -1034,6 +1032,32 @@ class Test(unittest.TestCase):
         data2 = sf2.writeStr(fmt='jsonpickle')
         st2 = StreamThawer()
         st2.openStr(data2)
+
+    def testOpenStrBytesAndStr(self):
+        from music21 import note
+        from music21 import stream
+        sf = StreamFreezer(stream.Stream([note.Note('C#4')]))
+        jsonData = sf.writeStr(fmt='jsonpickle')
+        for data in (jsonData, jsonData.encode('utf-8')):
+            st = StreamThawer()
+            st.openStr(data)
+            self.assertEqual(st.stream[0].nameWithOctave, 'C#4')
+
+        with self.assertRaisesRegex(FreezeThawException, 'must be bytes'):
+            StreamThawer().openStr('not a pickle')
+
+    def testFreezeThawJsonFile(self):
+        from music21 import converter
+        s = converter.parse('tinyNotation: 4/4 c4 d e f')
+        for zipType in ('zlib', None):
+            with self.subTest(zipType=zipType):
+                fp = converter.freeze(s, fmt='jsonpickle', zipType=zipType)
+                try:
+                    # thaw's own default zipType must read either one
+                    thawed = converter.thaw(fp)
+                finally:
+                    os.remove(fp)
+                self.assertEqual([n.name for n in thawed.flatten().notes], ['C', 'D', 'E', 'F'])
 
     def testFreezeThawCorpusFileWithSpanners(self):
         from music21 import corpus
