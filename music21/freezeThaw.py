@@ -914,7 +914,6 @@ class StreamThawer(StreamFreezeThawBase):
             fmt = self.parseOpenFmt(fileData)
 
         if fmt == 'pickle':
-            common.restorePathClassesAfterUnpickling()
             # environLocal.printDebug(['opening fp', fp])
             if zipType is None:
                 storage = pickle.loads(fileData)
@@ -922,15 +921,12 @@ class StreamThawer(StreamFreezeThawBase):
                 try:
                     storage = pickle.loads(fileData)
                 except AttributeError as e:
-                    common.restorePathClassesAfterUnpickling()
                     raise FreezeThawException(
                         f'Problem in decoding: {e}'
                     ) from e
             else:
-                common.restorePathClassesAfterUnpickling()
                 raise FreezeThawException(f'Unknown zipType {zipType}')
             self.stream = self.unpackStream(storage)
-            common.restorePathClassesAfterUnpickling()
         elif fmt == 'jsonpickle':
             import jsonpickle
             storage = jsonpickle.decode(fileData.decode('utf-8'))

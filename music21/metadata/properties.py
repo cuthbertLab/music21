@@ -5,7 +5,7 @@
 # Authors:      Greg Chapman
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2023–2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2023–2026 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # -----------------------------------------------------------------------------
 from __future__ import annotations
@@ -1229,7 +1229,6 @@ ALL_SINGLE_ATTRIBUTE_NAMES: list[str] = list(
     _ALL_UNIQUE_NAMES_EXCEPT_SOFTWARE
     + ALL_MUSIC21_WORK_IDS
     + ALL_MUSIC21_ABBREVIATIONS
-    + ['fileFormat' + 'filePath' + 'fileNumber']
 )
 
 ALL_PLURAL_ATTRIBUTE_NAMES: list[str] = [
