@@ -5264,7 +5264,7 @@ class Test(unittest.TestCase):
         Barline double ⠣⠅⠄
         ===
         Measure 3, Signature Grouping 1:
-        Key Signature -4 naturals ⠡
+        Key Signature 1 natural(s) ⠡
         Key Signature 3 flat(s) ⠣⠣⠣
         Time Signature 6/8 ⠼⠋⠦
         ===
@@ -5289,7 +5289,7 @@ class Test(unittest.TestCase):
         Barline double ⠣⠅⠄
         ===
         Measure 5, Signature Grouping 1:
-        Key Signature -3 naturals ⠡⠡⠡
+        Key Signature 3 natural(s) ⠡⠡⠡
         Key Signature 0 flat(s)
         ===
         Measure 5, Note Grouping 1:
@@ -5721,13 +5721,13 @@ class Test(unittest.TestCase):
         Time Signature 4/4 ⠼⠙⠲
         ===
         Measure 1, Note Grouping 1:
-        Bass Clef ⠜⠼
+        Bass Clef ⠜⠼⠇
         Octave 2 ⠘
         B quarter ⠺
         Octave 3 ⠸
         F quarter ⠻
         B quarter ⠺
-        Treble Clef ⠜⠌
+        Treble Clef ⠜⠌⠇
         Octave 4 ⠐
         F quarter ⠻
         ===
@@ -5799,7 +5799,7 @@ class Test(unittest.TestCase):
         Time Signature 6/8 ⠼⠋⠦
         ===
         Measure 1, Note Grouping 1:
-        Alto Clef ⠜⠬
+        Alto Clef ⠜⠬⠇
         Octave 4 ⠐
         A eighth ⠊
         E eighth ⠋
@@ -5809,7 +5809,7 @@ class Test(unittest.TestCase):
         D eighth ⠑
         ===
         Measure 2, Note Grouping 1:
-        Treble Clef ⠜⠌
+        Treble Clef ⠜⠌⠇
         Octave 5 ⠨
         E eighth ⠋
         F eighth ⠛
@@ -6005,7 +6005,7 @@ Measure 0, Tempo Text Grouping 1:
 Tempo Text Con brio ⠠⠉⠕⠝⠀⠃⠗⠊⠕⠲
 ===
 Measure 0, Note Grouping 1:
-Bass Clef ⠜⠼
+Bass Clef ⠜⠼⠇
 Octave 2 ⠘
 A quarter ⠪
 ===
@@ -6057,7 +6057,7 @@ Measure 6, Note Grouping 1:
 Accidental sharp ⠩
 C eighth ⠙
 D eighth ⠑
-Treble Clef ⠜⠌
+Treble Clef ⠜⠌⠇
 Octave 4 ⠐
 D eighth ⠑
 E eighth ⠋
@@ -6083,7 +6083,7 @@ Octave 4 ⠐
 F eighth ⠛
 ===
 Measure 8, Note Grouping 1:
-Bass Clef ⠜⠼
+Bass Clef ⠜⠼⠇
 Octave 4 ⠐
 E eighth ⠋
 Accidental sharp ⠩

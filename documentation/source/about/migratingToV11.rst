@@ -473,6 +473,8 @@ Removed and deprecated
      - ``other.offsetMap()``
    * - ``corpus.virtual``, ``CorpusWork.virtual``
      - ``converter.parse(url)``
+   * - ``braille.lookup.symbols['basic_exception']`` (⠜⠦)
+     - ``braille.lookup.symbols['music_asterisk']`` (⠜⠢⠔)
 
 .. list-table:: Deprecated in v11 (removed in v12 unless noted)
    :header-rows: 1

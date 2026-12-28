@@ -273,6 +273,25 @@ class BrailleElementGrouping(ProtoM21Object):
     def _reprInternal(self):
         return repr(self.internalList)
 
+    def writtenNote(self, noteOrChord: note.Note|chord.Chord) -> note.Note:
+        '''
+        Returns the note that braille spells out: a Note itself, or the highest
+        note of a Chord (lowest if `descendingChords` is False).  The chord's other
+        notes are written as intervals from it.
+
+        >>> bg = braille.segment.BrailleElementGrouping()
+        >>> cMajor = chord.Chord('C4 E4 G4')
+        >>> bg.writtenNote(cMajor)
+        <music21.note.Note G>
+        >>> bg.descendingChords = False
+        >>> bg.writtenNote(cMajor)
+        <music21.note.Note C>
+        '''
+        if isinstance(noteOrChord, note.Note):
+            return noteOrChord
+        allNotes = sorted(noteOrChord.notes, key=lambda n: n.pitch)
+        return allNotes[-1] if self.descendingChords else allNotes[0]
+
 
 class BrailleSegment(text.BrailleText):
     _DOC_ATTR: dict[str, str] = {
@@ -652,11 +671,9 @@ class BrailleSegment(text.BrailleText):
         >>> bs1.showLeadingOctaveFromNoteGrouping(beg1)
         True
 
-        But if we run it again, now we have a note within a fourth, so we do not
-        need to show the octave:
+        But if the last note was within a fourth, we do not need to show the octave:
 
-        >>> bs1.lastNote
-        <music21.note.Note E>
+        >>> bs1.lastNote = n3
         >>> bs1.showLeadingOctaveFromNoteGrouping(beg1)
         False
 
@@ -718,16 +735,13 @@ class BrailleSegment(text.BrailleText):
             return False
 
         # can't use Filter because noteGrouping is list-like not Stream-like
-        allNotes = [n for n in noteGrouping if isinstance(n, note.Note)]
-        showLeadingOctave = True
-        if allNotes:
-            if self.lastNote is not None:
-                firstNote = allNotes[0]
-                showLeadingOctave = basic.showOctaveWithNote(self.lastNote, firstNote)
-            # noinspection PyAttributeOutsideInit
-            self.lastNote = allNotes[-1]  # probably should not be here
-
-        return showLeadingOctave
+        allNotes = [n for n in noteGrouping if isinstance(n, (note.Note, chord.Chord))]
+        if self.lastNote is None:
+            return True
+        if not allNotes:
+            return False
+        firstNote = noteGrouping.writtenNote(allNotes[0])
+        return basic.showOctaveWithNote(self.lastNote, firstNote)
 
     def needsSplitToFit(self, brailleNoteGrouping) -> bool:
         '''
@@ -788,6 +802,7 @@ class BrailleSegment(text.BrailleText):
         showLeadingOctave = not self.suppressOctaveMarks
         transcriber.showLeadingOctave = showLeadingOctave
         brailleNoteGroupingB = transcriber.transcribeGroup(splitNoteGroupB)
+        self.lastNote = transcriber.previousNote
 
         currentKey = self.currentGroupingKey
 
@@ -818,6 +833,9 @@ class BrailleSegment(text.BrailleText):
 
         if self.currentLine.canAppend(brailleNoteGrouping, addSpace=addSpace):
             self.currentLine.append(brailleNoteGrouping, addSpace=addSpace)
+            # a group with only rests leaves lastNote as it was
+            if transcriber.previousNote is not None or transcriber.showLeadingOctave:
+                self.lastNote = transcriber.previousNote
         else:
             should_split: bool = self.needsSplitToFit(brailleNoteGrouping)
             if should_split:
@@ -850,6 +868,7 @@ class BrailleSegment(text.BrailleText):
                 # if not forceHyphen:
                 self.currentLine.lastHyphenToSpace()
                 self.addToNewLine(brailleNoteGrouping)
+                self.lastNote = transcriber.previousNote
 
         self.addRepeatSymbols(noteGrouping.numRepeats)
         self._cleanupAttributes(noteGrouping)
@@ -2590,6 +2609,55 @@ class Test(unittest.TestCase):
         prepareBeamedNotes(m)
         self.assertTrue(notes[0].beamStart)
         self.assertTrue(notes[0].beamContinue)
+
+    def testOctaveMarkAcrossBarline(self):
+        '''
+        The octave mark at the start of a measure depends on what was brailled
+        before the barline, including chords, dynamics, and music asterisks.
+
+        AI-assisted (Claude).
+        '''
+        import contextlib
+        import io
+
+        from music21.braille.translate import objectToBraille
+
+        C4 = note.Note('C4')
+        D4 = note.Note('D4')
+        highChord = chord.Chord(['C6', 'E6'])
+        for firstMeasure, secondMeasure, expected in (
+            ([C4], [D4], '⠐⠹⠀⠱'),
+            ([C4, highChord], [D4], '⠐⠹⠰⠹⠬⠀⠐⠱'),
+            ([C4], [highChord, D4], '⠐⠹⠀⠰⠹⠬⠐⠱'),
+            ([C4, dynamics.Dynamic('p')], [D4], '⠐⠹⠜⠏⠀⠐⠱'),
+            ([C4, note.Note('E4', quarterLength=1.25)], [D4], '⠐⠹⠜⠢⠔⠀⠐⠱'),
+        ):
+            part = stream.Part()
+            for i, elements in enumerate((firstMeasure, secondMeasure)):
+                m = stream.Measure(number=i + 1)
+                m.append(copy.deepcopy(elements))
+                part.append(m)
+            with (self.subTest(firstMeasure=firstMeasure, secondMeasure=secondMeasure),
+                  contextlib.redirect_stderr(io.StringIO())):
+                self.assertEqual(objectToBraille(part), '⠼⠁⠀' + expected)
+
+    def testOctaveMarkAfterRestMeasure(self):
+        '''
+        A measure of rest does not change the need for an octave mark, unless it
+        begins a new braille line.
+
+        AI-assisted (Claude).
+        '''
+        for lineLength, expected in ((40, '⠐⠝⠝⠝⠝⠝⠝⠀⠍⠀⠝'), (8, '⠐⠝⠝⠝⠝⠝⠝\n⠀⠀⠍⠀⠐⠝')):
+            seg = BrailleSegment(lineLength=lineLength)
+            seg.showFirstMeasureNumber = False
+            seg.showHeading = False
+            for i, elements in enumerate(([note.Note('C4', type='half')] * 6,
+                                          [note.Rest(type='whole')],
+                                          [note.Note('C4', type='half')])):
+                seg[SegmentKey(i, 0, Affinity.NOTEGROUP)].extend(elements)
+            with self.subTest(lineLength=lineLength):
+                self.assertEqual(seg.transcribe(), expected)
 
 
 if __name__ == '__main__':

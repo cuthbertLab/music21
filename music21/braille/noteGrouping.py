@@ -118,6 +118,24 @@ class NoteGroupingTranscriber:
         transcribe a group of notes, possibly excluding certain attributes.
 
         Returns a (unicode) string of brailleElementGrouping transcribed.
+
+        >>> grouping = braille.segment.BrailleElementGrouping([
+        ...     note.Note('C4'), dynamics.Dynamic('p'), note.Note('C#4')])
+        >>> ngt = braille.noteGrouping.NoteGroupingTranscriber()
+        >>> ngt.transcribeGroup(grouping)
+        '⠐⠹⠜⠏⠄⠩⠐⠹'
+
+        Printing the grouping then gives the Braille-English of each sign:
+
+        >>> print(grouping)
+        Octave 4 ⠐
+        C quarter ⠹
+        Word: ⠜
+        Dynamic p ⠏
+        Dot 3 ⠄
+        Accidental sharp ⠩
+        Octave 4 ⠐
+        C quarter ⠹
         '''
         self.reset()
         if brailleElementGrouping is not None:
@@ -132,6 +150,18 @@ class NoteGroupingTranscriber:
         return ''.join(self.trans)
 
     def translateNote(self, currentNote):
+        '''
+        Transcribes a Note, showing its octave only if the previous note requires it.
+
+        >>> ngt = braille.noteGrouping.NoteGroupingTranscriber()
+        >>> ngt.translateNote(note.Note('C4'))
+        '⠐⠹'
+        >>> d = note.Note('D4')
+        >>> ngt.translateNote(d)
+        '⠱'
+        >>> d.editorial.brailleEnglish
+        ['D quarter ⠱']
+        '''
         if self.previousNote is None:
             doShowOctave = self.showLeadingOctave
         else:
@@ -139,23 +169,32 @@ class NoteGroupingTranscriber:
         brailleNote = basic.noteToBraille(currentNote,
                                           showOctave=doShowOctave,
                                           upperFirstInFingering=self.upperFirstInFingering)
-        if brailleNote == symbols['basic_exception']:
-            self.previousNote = None
-            self.showLeadingOctave = True
-        else:
-            self.previousNote = currentNote
+        self.previousNote = currentNote
         return brailleNote
 
     def translateRest(self, currentRest):
         return basic.restToBraille(currentRest)
 
     def translateChord(self, currentChord):
-        allNotes = sorted(currentChord.notes, key=lambda n: n.pitch)
+        '''
+        Transcribes a Chord: one written note, whose octave follows the same
+        rules as :meth:`translateNote`, and then intervals.
 
-        if self.brailleElementGrouping.descendingChords:
-            currentNote = allNotes[-1]
-        else:
-            currentNote = allNotes[0]
+        >>> ngt = braille.noteGrouping.NoteGroupingTranscriber()
+        >>> ngt.brailleElementGrouping = braille.segment.BrailleElementGrouping()
+        >>> ngt.translateNote(note.Note('F4'))
+        '⠐⠻'
+        >>> cMajor = chord.Chord('C4 E4 G4')
+        >>> ngt.translateChord(cMajor)
+        '⠳⠬⠔'
+        >>> for x in cMajor.editorial.brailleEnglish:
+        ...     print(x)
+        Descending Chord:
+        G quarter ⠳
+        Interval 3 ⠬
+        Interval 5 ⠔
+        '''
+        currentNote = self.brailleElementGrouping.writtenNote(currentChord)
         if self.previousNote is None:
             doShowOctave = self.showLeadingOctave
         else:
@@ -165,11 +204,7 @@ class NoteGroupingTranscriber:
         brailleChord = basic.chordToBraille(currentChord,
                                             descending=descendingChords,
                                             showOctave=doShowOctave)
-        if brailleChord == symbols['basic_exception']:
-            self.previousNote = None
-            self.showLeadingOctave = True
-        else:
-            self.previousNote = currentNote
+        self.previousNote = currentNote
         return brailleChord
 
     def translateDynamic(self, currentDynamic):
@@ -224,11 +259,17 @@ class NoteGroupingTranscriber:
         for className, classMethod in self.translateDict.items():
             if className in elClasses:
                 addBraille = classMethod(self, el)
-                if addBraille is not None:
-                    self.trans.append(addBraille)
+                if addBraille is None:  # a clef that is not shown
+                    return
+                if addBraille == symbols['music_asterisk']:
+                    # Music Braille Code 2015, 21.1: the next note must show its octave.
+                    self.previousNote = None
+                    self.showLeadingOctave = True
+                self.trans.append(addBraille)
                 break
         else:
             environRules.warn(f'{el} not transcribed to braille.')
+            return
 
         self.optionallyAddDotToPrevious(el)
         self.previousElement = el
@@ -242,10 +283,12 @@ class NoteGroupingTranscriber:
         1. self.previousElement exists
         2. the last character in the current transcription (self.trans) fits the criteria for
            basic.yieldDots()
-        3. one of these three.  PreviousElement was:
+        3. one of these four.  PreviousElement was:
             a. a Dynamic.
             b. a Clef and clef signs are being transcribed
             c. a TextExpression not ending in "."
+            d. transcribed as a music asterisk, which takes a dot
+               even before a Dynamic or TextExpression.
 
         Returns True if a dot as added, or False otherwise.
         '''
@@ -255,12 +298,12 @@ class NoteGroupingTranscriber:
         if not self.trans:
             return False  # need to consult previous element in translation
 
-        if el is not None and isinstance(el, dynamics.Dynamic):
-            return False
-        if el is not None and isinstance(el, expressions.TextExpression):
+        afterAsterisk = self.trans[-2:-1] == [symbols['music_asterisk']]
+        if not afterAsterisk and isinstance(el, (dynamics.Dynamic, expressions.TextExpression)):
             return False
 
-        if (isinstance(prev, dynamics.Dynamic)
+        if (afterAsterisk
+            or isinstance(prev, dynamics.Dynamic)
             or (isinstance(prev, clef.Clef)
                 and self.showClefSigns)
             or (isinstance(prev, expressions.TextExpression)
@@ -305,9 +348,10 @@ class Test(unittest.TestCase):
             ngt = NoteGroupingTranscriber()
             self.assertEqual(ngt.transcribeGroup(grouping), expected)
 
-    def testOctaveAfterExceptionSign(self):
+    def testAfterMusicAsterisk(self):
         '''
-        A note after a note or chord written as the exception sign shows its octave.
+        After a music asterisk, a note shows its octave, and dot 3 precedes a sign
+        with dots 1, 2, or 3, even a word sign.  (Music Braille Code 2015, 21.1)
 
         AI-assisted (Claude).
         '''
@@ -318,18 +362,32 @@ class Test(unittest.TestCase):
         from music21 import note
         from music21.braille.segment import BrailleElementGrouping
 
-        for unbrailled in (note.Note('E4', type='256th'),
-                           chord.Chord(['E4', 'G4'], type='256th')):
-            for showLeadingOctave, expected in ((True, '⠐⠹⠜⠦⠐⠹'), (False, '⠹⠜⠦⠐⠹')):
-                grouping = BrailleElementGrouping([note.Note('C4'),
-                                                   unbrailled,
-                                                   note.Note('C4')])
-                ngt = NoteGroupingTranscriber()
-                ngt.showLeadingOctave = showLeadingOctave
-                stderr = io.StringIO()
-                with contextlib.redirect_stderr(stderr):
-                    self.assertEqual(ngt.transcribeGroup(grouping), expected)
-                self.assertIn('cannot be transcribed to braille', stderr.getvalue())
+        C4 = note.Note('C4')
+        complexNote = note.Note('E4', quarterLength=1.25)
+        for elements, expected in (
+            ([C4, complexNote, C4], '⠐⠹⠜⠢⠔⠐⠹'),
+            ([C4, chord.Chord(['E4', 'G4'], quarterLength=1.25), C4], '⠐⠹⠜⠢⠔⠐⠹'),
+            ([C4, note.Rest(quarterLength=1.25), C4], '⠐⠹⠜⠢⠔⠐⠹'),
+            ([complexNote, note.Note('C#4')], '⠜⠢⠔⠄⠩⠐⠹'),
+            ([complexNote, dynamics.Dynamic('p'), C4], '⠜⠢⠔⠄⠜⠏⠐⠹'),
+        ):
+            ngt = NoteGroupingTranscriber()
+            stderr = io.StringIO()
+            with self.subTest(elements=elements), contextlib.redirect_stderr(stderr):
+                self.assertEqual(ngt.transcribeGroup(BrailleElementGrouping(elements)), expected)
+            self.assertIn('cannot be transcribed to braille', stderr.getvalue())
+
+    def testDotAfterDynamicBeforeHiddenClef(self):
+        '''
+        A clef that is not shown does not come between a dynamic and its dot 3.
+        '''
+        from music21 import note
+        from music21.braille.segment import BrailleElementGrouping
+
+        grouping = BrailleElementGrouping([dynamics.Dynamic('p'),
+                                           clef.BassClef(),
+                                           note.Note('C#4')])
+        self.assertEqual(NoteGroupingTranscriber().transcribeGroup(grouping), '⠜⠏⠄⠩⠐⠹')
 
 
 if __name__ == '__main__':
