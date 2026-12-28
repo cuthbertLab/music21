@@ -2488,6 +2488,7 @@ def splitMeasure(music21Measure, beatDivisionOffset=0, useTimeSignature=None):
     leftMeasure.insert(endOffsetZero, r0)
 
     r1 = note.Rest(quarterLength=endOffsetZero)
+    r1.priority = ts.priority  # so that it sorts after ts, and thus has a beat
     rightMeasure.insert(0.0, r1)
 
     ts0_delete = False
@@ -2817,6 +2818,24 @@ class Test(unittest.TestCase):
         segments[0].fixArticulations()
         numArticulations = [len(n.articulations) for n in m.notes]
         self.assertEqual(numArticulations, [3, 1, 1, 2])  # only the accents are doubled
+
+    def testSplitMeasureWithPriorities(self):
+        '''
+        In a Humdrum score, priorities are line numbers, so the time signature has a
+        higher one than the rests added in splitting a measure.
+        '''
+        ts = meter.TimeSignature('3/4')
+        ts.priority = 22
+        m = stream.Measure()
+        for i, name in enumerate('CDEFGABCDEFG'):
+            n = note.Note(name, type='16th')
+            n.priority = 23 + i
+            m.append(n)
+
+        left, right = splitMeasure(m, useTimeSignature=ts)
+        self.assertEqual([n.beamStart for n in left.notes], [True, False, False, False] * 2)
+        self.assertEqual([n.beamStart for n in right.notes], [True, False, False, False])
+        self.assertEqual(ts.priority, 22)
 
 
 if __name__ == '__main__':
