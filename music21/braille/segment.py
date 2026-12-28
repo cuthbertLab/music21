@@ -1074,6 +1074,9 @@ class BrailleSegment(text.BrailleText):
                     allNotes[noteIndexStart + 1].tie = None
                     music21NoteStart.shortSlur = True
                 music21NoteStart.tie = None
+            if articName not in lookup.beforeNoteExpr and articName not in lookup.bowingSymbols:
+                return  # no rule allows doubling
+
             numSequential = 0
             for noteIndexContinue in range(noteIndexStart + 1, len(allNotes)):
                 music21NoteContinue = allNotes[noteIndexContinue]
@@ -2803,6 +2806,17 @@ class Test(unittest.TestCase):
         segments = getRawSegments(stream.Part([stream.Measure(notes, number=1)]))
         segments[0].transcribe()
         self.assertEqual(segments[0].brailleText, '⠼⠁⠀⠰⠣⠂⠐⠯⠛⠓⠊⠚⠙⠑⠋')
+
+    def testSlidesAreNotDoubled(self):
+        from music21 import articulations
+
+        m = stream.Measure([note.Note('C5') for unused_i in range(4)], number=1)
+        for n in m.notes:
+            n.articulations = [articulations.Scoop(), articulations.Accent()]
+        segments = getRawSegments(stream.Part([m]))
+        segments[0].fixArticulations()
+        numArticulations = [len(n.articulations) for n in m.notes]
+        self.assertEqual(numArticulations, [3, 1, 1, 2])  # only the accents are doubled
 
 
 if __name__ == '__main__':

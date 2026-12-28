@@ -34,7 +34,9 @@ Any :class:`~music21.base.Music21Object` which cannot be transcribed in
 a transcriber's note, and outputs a warning to the console, rather than raising an exception.
 This is so that a transcription of a :class:`~music21.stream.Stream` in
 :class:`~music21.braille.translate` is completed as thoroughly as possible.
-`Music21` does not write the note itself: a transcriber should say there what is missing.
+If only part of an object cannot be transcribed, such as one character of a tempo marking or
+the microtone of a note, the rest is written after the asterisk.
+`Music21` does not write the transcriber's note, which should say what is missing.
 
 For those who do not read braille, each object's `.editorial.brailleEnglish`
 says in English what each sign means:
@@ -211,7 +213,8 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
     for attribute in ('graceSign', 'valueSign'):
         if hasattr(music21Chord, attribute):
             setattr(initNote, attribute, getattr(music21Chord, attribute))
-    initNote.expressions = [expr for expr in music21Chord.expressions if isTrill(expr)]
+    initNote.expressions = [
+        expr for expr in music21Chord.expressions if isinstance(expr, expressions.Ornament)]
     brailleNote = noteToBraille(
         music21Note=initNote,
         showOctave=showOctave
@@ -228,24 +231,16 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
 
     for currentPitchIndex in range(1, len(allPitches)):
         currentPitch = allPitches[currentPitchIndex]
-        try:
-            handlePitchWithAccidental(
-                currentPitch,
-                chordTrans,
-                music21Chord.editorial.brailleEnglish
-            )
-        except KeyError:
-            environRules.warn(
-                f'Accidental {currentPitch.accidental} of '
-                f'chord {music21Chord} cannot be transcribed to braille.'
-            )
+        intervalTrans = []
+        intervalEnglish = []
+        handlePitchWithAccidental(currentPitch, intervalTrans, intervalEnglish)
         intervalDistance = interval.notesToGeneric(basePitch, currentPitch).undirected
         if intervalDistance > 8:
             intervalDistance = (intervalDistance - 1) % 7 + 1
             if currentPitchIndex == 1:
                 brailleOctave = pitchToOctave(currentPitch)
-                chordTrans.append(brailleOctave)
-                music21Chord.editorial.brailleEnglish.append(
+                intervalTrans.append(brailleOctave)
+                intervalEnglish.append(
                     f'Octave {currentPitch.octave} {brailleOctave}')
             else:
                 previousPitch = allPitches[currentPitchIndex - 1]
@@ -253,21 +248,28 @@ def chordToBraille(music21Chord, descending=True, showOctave=True):
                                                                currentPitch).undirected
                 if relativeIntervalDist >= 8:
                     brailleOctave = pitchToOctave(currentPitch)
-                    chordTrans.append(brailleOctave)
-                    music21Chord.editorial.brailleEnglish.append(
+                    intervalTrans.append(brailleOctave)
+                    intervalEnglish.append(
                         f'Octave {currentPitch.octave} {brailleOctave}'
                     )
         elif intervalDistance == 1:
             brailleOctave = pitchToOctave(currentPitch)
-            chordTrans.append(brailleOctave)
-            music21Chord.editorial.brailleEnglish.append(
+            intervalTrans.append(brailleOctave)
+            intervalEnglish.append(
                 f'Octave {currentPitch.octave} {brailleOctave}')
         if intervalDistance == 1:
             intervalDistance = 8
-        chordTrans.append(lookup.intervals[intervalDistance])
-        music21Chord.editorial.brailleEnglish.append(
+        intervalTrans.append(lookup.intervals[intervalDistance])
+        intervalEnglish.append(
             f'Interval {intervalDistance} {lookup.intervals[intervalDistance]}'
         )
+        brailleInterval = ''.join(intervalTrans)
+        missing = pitchPartsWithoutSigns(currentPitch)
+        if missing:
+            brailleInterval = addAsterisk(brailleInterval, warnOfMissing(missing, music21Chord),
+                                          intervalEnglish)
+        chordTrans.append(brailleInterval)
+        music21Chord.editorial.brailleEnglish.extend(intervalEnglish)
     return ''.join(chordTrans)
 
 
@@ -635,9 +637,10 @@ def yieldBrailleArticulations(noteEl):
     >>> n.articulations.append(articulations.Tenuto())
     >>> n.articulations.append(articulations.Staccato())
     >>> n.articulations.append(articulations.Accent())
-    >>> n.articulations.append(articulations.Scoop())  # example unsupported articulation
+    >>> n.articulations.append(articulations.Scoop())
+    >>> n.articulations.append(articulations.Doit())  # example unsupported articulation
 
-    This will yield in order: DownBow, Staccato, Accent, Tenuto.
+    This will yield in order: DownBow, Staccato, Accent, Tenuto, Scoop.
 
     >>> for brailleArt in braille.basic.yieldBrailleArticulations(n):
     ...     print(brailleArt)
@@ -645,12 +648,14 @@ def yieldBrailleArticulations(noteEl):
     ⠦
     ⠨⠦
     ⠸⠦
+    ⠣⠄⠉
     '''
     def _brailleArticulationsSortKey(inner_articulation):
         isBowing = isinstance(inner_articulation, articulations.Bowing)
         isStaccato = isinstance(inner_articulation, articulations.Staccato)
-        # need True to sort before False (reverse alphabetical)
-        return (not isBowing, not isStaccato, inner_articulation.name)
+        isSlide = isinstance(inner_articulation, articulations.IndeterminateSlide)
+        # need True to sort before False (reverse alphabetical), except for slides
+        return (not isBowing, not isStaccato, isSlide, inner_articulation.name)
 
     if hasattr(noteEl, 'articulations'):  # should be True, but safe side.
         for art in sorted(noteEl.articulations, key=_brailleArticulationsSortKey):
@@ -658,6 +663,8 @@ def yieldBrailleArticulations(noteEl):
                 brailleArt = lookup.bowingSymbols[art.name]
             elif art.name in lookup.beforeNoteExpr:
                 brailleArt = lookup.beforeNoteExpr[art.name]
+            elif art.name in lookup.slidesBeforeNote:
+                brailleArt = lookup.slidesBeforeNote[art.name]
             else:
                 continue
             if 'brailleEnglish' in noteEl.editorial:
@@ -751,6 +758,24 @@ def noteToBraille(
     >>> veryFast.editorial.brailleEnglish
     ['Value sign: 256th ⠰⠣⠂', 'Octave 5 ⠨', 'E 256th ⠯']
 
+    If something printed with the note cannot be transcribed, the note is written after
+    a music asterisk (⠜⠢⠔), always with its octave, and a warning goes to the console:
+
+    >>> twentyCentsSharp = note.Note('F4')
+    >>> twentyCentsSharp.pitch.microtone = 20
+    >>> import contextlib  #_DOCS_HIDE
+    >>> import io  #_DOCS_HIDE
+    >>> with contextlib.redirect_stderr(io.StringIO()):  #_DOCS_HIDE
+    ...     brailleNote = noteToBraille(twentyCentsSharp)  #_DOCS_HIDE
+    >>> #_DOCS_SHOW brailleNote = noteToBraille(twentyCentsSharp)
+    >>> print(brailleNote)
+    ⠜⠢⠔⠐⠻
+    >>> for x in twentyCentsSharp.editorial.brailleEnglish:
+    ...     print(x)
+    microtone (+20c): asterisk - needs transcriber note ⠜⠢⠔
+    Octave 4 ⠐
+    F quarter ⠻
+
     >>> C4 = note.Note('C4')
     >>> print(noteToBraille(C4))
     ⠐⠹
@@ -776,12 +801,17 @@ def noteToBraille(
     Septuplet ⠸⠶⠄
     Octave 4 ⠐
     C quarter ⠹
+
+    * Changed in v11: writes the signs for trills, grace notes, 256ths, scoops, and falloffs.
     '''
     # Note: beamStatus is a helper that we hope to remove
     # when moving all the translation features to an object class.
     #
     # Currently, does not allow parallelization of parsing.
     music21Note.editorial.brailleEnglish = []
+    missing = partsWithoutSigns(music21Note)
+    if missing:
+        showOctave = True  # required after an asterisk
 
     for keyword in TEMPORARY_ATTRIBUTES:
         try:
@@ -856,17 +886,11 @@ def noteToBraille(
 
     # accidental
     # ----------
-    try:
-        handlePitchWithAccidental(
-            music21Note.pitch,
-            noteTrans,
-            music21Note.editorial.brailleEnglish
-        )
-    except KeyError:
-        environRules.warn(
-            f'Accidental {music21Note.pitch.accidental} of note {music21Note} '
-            + 'cannot be transcribed to braille.'
-        )
+    handlePitchWithAccidental(
+        music21Note.pitch,
+        noteTrans,
+        music21Note.editorial.brailleEnglish
+    )
 
     # octave mark
     # -----------
@@ -943,12 +967,86 @@ def noteToBraille(
         noteTrans.append(symbols['tie'])
         music21Note.editorial.brailleEnglish.append(f'Tie {symbols["tie"]}')
 
-    return ''.join(noteTrans)
+    brailleNote = ''.join(noteTrans)
+    if missing:
+        return addAsterisk(brailleNote, warnOfMissing(missing, music21Note),
+                           music21Note.editorial.brailleEnglish)
+    return brailleNote
+
+
+def pitchPartsWithoutSigns(p: pitch.Pitch) -> list[str]:
+    '''
+    Names what is printed with a pitch but has no braille sign here.  Quarter tones do.
+
+    >>> p = pitch.Pitch('F#4')
+    >>> p.microtone = 20
+    >>> braille.basic.pitchPartsWithoutSigns(p)
+    ['microtone (+20c)']
+    >>> braille.basic.pitchPartsWithoutSigns(pitch.Pitch('F~4'))
+    []
+    '''
+    parts = []
+    if p.microtone.cents != 0:
+        parts.append(f'microtone {p.microtone}')
+    accidental = p.accidental
+    if (accidental is not None
+            and accidental.displayStatus is not False
+            and accidental.name not in lookup.accidentals):
+        parts.append(f'accidental {accidental.name}')
+    return parts
+
+
+def partsWithoutSigns(noteOrRest: note.Note|note.Rest) -> list[str]:
+    '''
+    Names what is printed with a note or rest but has no braille sign here.
+    Does not look at performance techniques, such as string numbers.
+
+    >>> n = note.Note('F4')
+    >>> n.expressions.append(expressions.Turn())
+    >>> n.articulations.append(articulations.Doit())
+    >>> braille.basic.partsWithoutSigns(n)
+    ['doit', 'turn']
+
+    AI-assisted (Claude).
+    '''
+    parts = []
+    if isinstance(noteOrRest, note.Note):
+        parts.extend(pitchPartsWithoutSigns(noteOrRest.pitch))
+    for articulation in noteOrRest.articulations:
+        if isinstance(articulation, articulations.TechnicalIndication):
+            continue
+        if (articulation.name not in lookup.beforeNoteExpr
+                and articulation.name not in lookup.slidesBeforeNote
+                and articulation.name not in lookup.slidesAfterNote):
+            parts.append(articulation.name)
+    for expr in noteOrRest.expressions:
+        if isTrill(expr):
+            accidental = shownTrillAccidental(expr)
+            if accidental is not None and accidental.name not in lookup.accidentals:
+                parts.append(f'trill accidental {accidental.name}')
+        elif isinstance(expr, expressions.Ornament):
+            parts.append(expr.name)
+        elif (isinstance(expr, expressions.Fermata)
+                and expr.shape not in lookup.fermatas['shape']):
+            parts.append(f'fermata shape {expr.shape}')
+    return parts
+
+
+def warnOfMissing(missing: list[str], el: note.GeneralNote) -> str:
+    '''
+    Warns that parts of a note, chord, or rest are not in the braille, and returns
+    their names in one string.
+    '''
+    names = ', '.join(missing)
+    environRules.warn(f'{names} of {el} cannot be transcribed to braille.')
+    return names
 
 
 def handlePitchWithAccidental(music21Pitch, pitchTrans, brailleEnglish):
     acc = music21Pitch.accidental
-    if acc is not None and acc.displayStatus is not False:
+    if (acc is not None
+            and acc.displayStatus is not False
+            and acc.name in lookup.accidentals):
         if acc.displayStyle == 'parentheses':
             ps = symbols['braille-music-parenthesis']
             pitchTrans.append(ps)
@@ -1045,15 +1143,11 @@ def handleTrills(music21Note: note.GeneralNote, noteTrans: list[str]):
         if not isTrill(expr):
             continue
         accidental = shownTrillAccidental(expr)
-        if accidental is not None:
-            try:
-                accidentalBraille = lookup.accidentals[accidental.name]
-                noteTrans.append(accidentalBraille)
-                music21Note.editorial.brailleEnglish.append(
-                    f'Trill accidental {accidental.name} {accidentalBraille}')
-            except KeyError:
-                environRules.warn(f'Accidental {accidental} of trill on {music21Note} '
-                                  'cannot be transcribed to braille.')
+        if accidental is not None and accidental.name in lookup.accidentals:
+            accidentalBraille = lookup.accidentals[accidental.name]
+            noteTrans.append(accidentalBraille)
+            music21Note.editorial.brailleEnglish.append(
+                f'Trill accidental {accidental.name} {accidentalBraille}')
         noteTrans.append(lookup.ornaments['trill'])
         music21Note.editorial.brailleEnglish.append(f'Trill {lookup.ornaments["trill"]}')
 
@@ -1073,6 +1167,12 @@ def handleArticulations(music21Note, noteTrans: list[str], upperFirstInFingering
             f'Fingering {music21Note.editorial.fingering} of note {music21Note} '
             + 'cannot be transcribed to braille.')
 
+    for art in music21Note.articulations:
+        if art.name in lookup.slidesAfterNote:
+            brailleSlide = lookup.slidesAfterNote[art.name]
+            noteTrans.append(brailleSlide)
+            music21Note.editorial.brailleEnglish.append(f'Articulation {art.name} {brailleSlide}')
+
 
 def handleExpressions(music21Note: note.GeneralNote, noteTrans: list[str]):
     '''
@@ -1081,14 +1181,12 @@ def handleExpressions(music21Note: note.GeneralNote, noteTrans: list[str]):
     # expressions (so far, just fermata)
     # ----------------------------------
     for expr in music21Note.expressions:
-        if isinstance(expr, expressions.Fermata):
-            try:
-                fermataBraille = lookup.fermatas['shape'][expr.shape]
-                noteTrans.append(fermataBraille)
-                music21Note.editorial.brailleEnglish.append(
-                    f'Note-fermata: Shape {expr.shape}: {fermataBraille}')
-            except KeyError:  # shape is unusual.
-                environRules.warn(f'Fermata {expr} of note {music21Note} cannot be transcribed.')
+        if (isinstance(expr, expressions.Fermata)
+                and expr.shape in lookup.fermatas['shape']):
+            fermataBraille = lookup.fermatas['shape'][expr.shape]
+            noteTrans.append(fermataBraille)
+            music21Note.editorial.brailleEnglish.append(
+                f'Note-fermata: Shape {expr.shape}: {fermataBraille}')
 
 
 def restToBraille(music21Rest):
@@ -1147,7 +1245,12 @@ def restToBraille(music21Rest):
 
     handleExpressions(music21Rest, restTrans)
 
-    return ''.join(restTrans)
+    brailleRest = ''.join(restTrans)
+    missing = partsWithoutSigns(music21Rest)
+    if missing:
+        return addAsterisk(brailleRest, warnOfMissing(missing, music21Rest),
+                           music21Rest.editorial.brailleEnglish)
+    return brailleRest
 
 
 def tempoTextToBraille(
@@ -2183,6 +2286,78 @@ class Test(unittest.TestCase):
         self.assertEqual(noteToBraille(note.Note('C#4', type='256th', dots=1)), '⠰⠣⠂⠩⠐⠽⠄')
         self.assertEqual(chordToBraille(chord.Chord('C4 A3', type='256th')), '⠰⠣⠂⠐⠽⠬')
         self.assertEqual(restToBraille(note.Rest(type='256th')), '⠰⠣⠂⠍')
+
+    def testNoteWithPartsWithoutSigns(self):
+        '''
+        The note is still written, after a music asterisk, and shows its octave.
+        (Music Braille Code 2015, 21.1)
+
+        AI-assisted (Claude).
+        '''
+        import contextlib
+        import io
+
+        from music21 import chord
+        from music21 import pitch
+
+        def microtonal(name):
+            p = pitch.Pitch(name)
+            p.microtone = 20
+            return p
+
+        def altered(noteOrRest, *, articulation=None, expression=None):
+            if articulation:
+                noteOrRest.articulations.append(articulation)
+            if expression:
+                noteOrRest.expressions.append(expression)
+            return noteOrRest
+
+        koron = pitch.Accidental('natural')
+        koron.setAttributeIndependently('name', 'koron')
+        koronNote = note.Note('F4')
+        koronNote.pitch.accidental = koron
+        koronNote.pitch.accidental.displayStyle = 'parentheses'
+        roundFermata = expressions.Fermata()
+        roundFermata.shape = 'half-curve'
+
+        for el, expected in (
+            (note.Note(microtonal('F4')), '⠜⠢⠔⠐⠻'),
+            (note.Note(microtonal('F#4')), '⠜⠢⠔⠄⠩⠐⠻'),
+            (koronNote, '⠜⠢⠔⠐⠻'),
+            (altered(note.Note('F4'), expression=roundFermata), '⠜⠢⠔⠐⠻'),
+            (altered(note.Rest(), expression=roundFermata), '⠜⠢⠔⠄⠧'),
+            (altered(note.Note('F4'), expression=expressions.Turn()), '⠜⠢⠔⠐⠻'),
+            (altered(note.Note('F4'), expression=expressions.Trill(accidental=koron)),
+             '⠜⠢⠔⠄⠖⠐⠻'),
+            (altered(note.Note('F4'), articulation=articulations.Doit()), '⠜⠢⠔⠐⠻'),
+            (chord.Chord([microtonal('F4'), 'D4']), '⠜⠢⠔⠐⠻⠬'),
+            (chord.Chord(['F4', microtonal('D4')]), '⠐⠻⠜⠢⠔⠄⠬'),
+            (altered(chord.Chord(['F4', 'D4']), expression=expressions.Turn()), '⠜⠢⠔⠐⠻⠬'),
+        ):
+            stderr = io.StringIO()
+            with self.subTest(el=el, expected=expected), contextlib.redirect_stderr(stderr):
+                if isinstance(el, note.Rest):
+                    brailleText = restToBraille(el)
+                elif isinstance(el, note.Note):
+                    brailleText = noteToBraille(el, showOctave=False)
+                else:
+                    brailleText = chordToBraille(el)
+                self.assertEqual(brailleText, expected)
+                self.assertIn(asteriskEnglish, '\n'.join(el.editorial.brailleEnglish))
+            self.assertIn('cannot be transcribed to braille', stderr.getvalue())
+
+    def testNothingMissing(self):
+        quarterTone = note.Note('F~4')
+        self.assertEqual(noteToBraille(quarterTone), '⠈⠩⠐⠻')
+        self.assertEqual(partsWithoutSigns(quarterTone), [])
+        stringNumber = note.Note('F4')
+        stringNumber.articulations.append(articulations.StringIndication(2))
+        self.assertEqual(noteToBraille(stringNumber), '⠐⠻')
+
+    def testScoopAndFalloff(self):
+        n = note.Note('F4', type='quarter', dots=1)
+        n.articulations = [articulations.Falloff(), articulations.Scoop(), articulations.Tenuto()]
+        self.assertEqual(noteToBraille(n), '⠸⠦⠣⠄⠉⠐⠻⠄⠉⠣⠃')
 
 
 if __name__ == '__main__':

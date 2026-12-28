@@ -296,6 +296,14 @@ beforeNoteExpr = {
     'detached legato': _B[5] + _B[236],  # Legato-staccato
 }
 
+# Jazz slides, always written as curved lines.  [Music Braille Code 2015, 16.7; Table 16(E)]
+slidesBeforeNote = {
+    'scoop': _B[126] + _B[3] + _B[14],
+}
+slidesAfterNote = {
+    'falloff': _B[14] + _B[126] + _B[12],
+}
+
 graceNotes = {
     'short': _B[26],
     'long': _B[5] + _B[26],

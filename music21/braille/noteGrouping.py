@@ -389,6 +389,23 @@ class Test(unittest.TestCase):
                                            note.Note('C#4')])
         self.assertEqual(NoteGroupingTranscriber().transcribeGroup(grouping), '⠜⠏⠄⠩⠐⠹')
 
+    def testNoteAfterPartlyTranscribedNote(self):
+        '''
+        A note written after an asterisk always shows its octave; the note after that
+        follows the usual rules.
+        '''
+        import contextlib
+        import io
+
+        from music21 import note
+        from music21.braille.segment import BrailleElementGrouping
+
+        microtonal = note.Note('D4')
+        microtonal.pitch.microtone = 20
+        grouping = BrailleElementGrouping([note.Note('C4'), microtonal, note.Note('E4')])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(NoteGroupingTranscriber().transcribeGroup(grouping), '⠐⠹⠜⠢⠔⠐⠱⠫')
+
 
 if __name__ == '__main__':
     import music21
