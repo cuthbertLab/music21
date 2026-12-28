@@ -418,23 +418,21 @@ def dynamicToBraille(music21Dynamic, precedeByWordSign=True):
     '''
     dynamicTrans = []
     music21Dynamic.editorial.brailleEnglish = []
-    if precedeByWordSign:
-        dynamicTrans.append(symbols['word'])
-        music21Dynamic.editorial.brailleEnglish.append(f'Word: {symbols["word"]}')
+    text, unknown = splitUnknownCharacters(music21Dynamic.value, isTextExpression=True)
+    if text:
+        if precedeByWordSign:
+            dynamicTrans.append(symbols['word'])
+            music21Dynamic.editorial.brailleEnglish.append(f'Word: {symbols["word"]}')
+        brailleDynamic = wordToBraille(text, isTextExpression=True)
+        music21Dynamic.editorial.brailleEnglish.append(f'Dynamic {text} {brailleDynamic}')
+        dynamicTrans.append(brailleDynamic)
 
-    try:
-        brailleDynamic = wordToBraille(music21Dynamic.value, isTextExpression=True)
-    except BrailleBasicException as wordException:  # pragma: no cover
-        environRules.warn(f'Dynamic {music21Dynamic}: {wordException}')
-        # drop the signs logged above: only the asterisk is brailled
-        music21Dynamic.editorial.brailleEnglish = [
-            f'Dynamic {music21Dynamic.value}: {asteriskEnglish}']
-        return musicAsterisk
-
-    music21Dynamic.editorial.brailleEnglish.append(
-        f'Dynamic {music21Dynamic.value} {brailleDynamic}')
-    dynamicTrans.append(brailleDynamic)
-    return ''.join(dynamicTrans)
+    brailleText = ''.join(dynamicTrans)
+    if unknown:
+        environRules.warn(
+            f"Dynamic {music21Dynamic}: '{unknown}' cannot be transcribed to braille.")
+        return addAsterisk(brailleText, unknown, music21Dynamic.editorial.brailleEnglish)
+    return brailleText
 
 
 def instrumentToBraille(music21Instrument):
@@ -452,18 +450,17 @@ def instrumentToBraille(music21Instrument):
     ⠠⠃⠁⠎⠎⠀⠉⠇⠁⠗⠊⠝⠑⠞
     '''
     music21Instrument.editorial.brailleEnglish = []
-    allWords = music21Instrument.bestName().split()
-    try:
-        trans = [wordToBraille(word) for word in allWords]
-    except BrailleBasicException as wordException:  # pragma: no cover
-        environRules.warn(f'Instrument {music21Instrument}: {wordException}')
-        music21Instrument.editorial.brailleEnglish.append(
-            f'Instrument {music21Instrument.bestName()}: {asteriskEnglish}')
-        return musicAsterisk
+    text, unknown = splitUnknownCharacters(music21Instrument.bestName())
+    if unknown:
+        environRules.warn(
+            f"Instrument {music21Instrument}: '{unknown}' cannot be transcribed to braille.")
+        if not text:
+            return addAsterisk('', unknown, music21Instrument.editorial.brailleEnglish)
 
-    brailleInst = symbols['space'].join(trans)
-    music21Instrument.editorial.brailleEnglish.append(
-        f'Instrument {music21Instrument.bestName()} {brailleInst}')
+    brailleInst = symbols['space'].join([wordToBraille(word) for word in text.split()])
+    music21Instrument.editorial.brailleEnglish.append(f'Instrument {text} {brailleInst}')
+    if unknown:
+        return addAsterisk(brailleInst, unknown, music21Instrument.editorial.brailleEnglish)
     return brailleInst
 
 
@@ -1043,20 +1040,20 @@ def tempoTextToBraille(
     '''
     newBrailleEnglish: list[str] = []
     music21TempoText.editorial.brailleEnglish = newBrailleEnglish
-    allPhrases = music21TempoText.text.split(',')
+    text, unknown = splitUnknownCharacters(music21TempoText.text)
+    if unknown:
+        environRules.warn(
+            f"Tempo Text {music21TempoText}: '{unknown}' cannot be transcribed to braille.")
+        if not text:
+            return addAsterisk('', unknown, newBrailleEnglish)
+
+    allPhrases = text.split(',')
     braillePhrases = []
     for samplePhrase in allPhrases:
         allWords = samplePhrase.split()
         phraseTrans: list[str] = []
         for sampleWord in allWords:
-            try:
-                brailleWord = wordToBraille(sampleWord)
-            except BrailleBasicException as wordException:  # pragma: no cover
-                environRules.warn(f'Tempo Text {music21TempoText}: {wordException}')
-                music21TempoText.editorial.brailleEnglish.append(
-                    f'Tempo Text {music21TempoText.text}: {asteriskEnglish}'
-                )
-                return musicAsterisk
+            brailleWord = wordToBraille(sampleWord)
 
             total_width = 0
             for phrase in phraseTrans:
@@ -1075,9 +1072,9 @@ def tempoTextToBraille(
     joiner = alphabet[','] + '\n'
     brailleUnicodeText = joiner.join(braillePhrases) + alphabet['.']
 
-    music21TempoText.editorial.brailleEnglish.append(
-        f'Tempo Text {music21TempoText.text} {brailleUnicodeText}'
-    )
+    newBrailleEnglish.append(f'Tempo Text {text} {brailleUnicodeText}')
+    if unknown:
+        return addAsterisk(brailleUnicodeText, unknown, newBrailleEnglish)
     return brailleUnicodeText
 
 
@@ -1115,21 +1112,19 @@ def textExpressionToBraille(music21TextExpression, precedeByWordSign=True):
 
     # not in this basic list
 
-    allExpr = teWords.split()
-    textExpressionTrans = []
+    text, unknown = splitUnknownCharacters(teWords, isTextExpression=True)
+    if unknown:
+        environRules.warn(f"Text Expression {music21TextExpression}: "
+                          f"'{unknown}' cannot be transcribed to braille.")
+        if not text:
+            return addAsterisk('', unknown, music21TextExpression.editorial.brailleEnglish)
 
-    try:
-        for expr in allExpr:
-            textExpressionTrans.append(wordToBraille(expr, isTextExpression=True))
-    except BrailleBasicException as wordException:  # pragma: no cover
-        environRules.warn(f'Text Expression {music21TextExpression}: {wordException}')
-        music21TextExpression.editorial.brailleEnglish.append(
-            f'Text Expression {teWords}: {asteriskEnglish}')
-        return musicAsterisk
+    allExpr = text.split()
+    textExpressionTrans = [wordToBraille(expr, isTextExpression=True) for expr in allExpr]
 
     brailleTextExpr = symbols['space'].join(textExpressionTrans)
     music21TextExpression.editorial.brailleEnglish.append(
-        f'Text Expression {teWords} {brailleTextExpr}')
+        f'Text Expression {text} {brailleTextExpr}')
 
     if precedeByWordSign:
         brailleTextExpr = symbols['word'] + brailleTextExpr
@@ -1139,6 +1134,9 @@ def textExpressionToBraille(music21TextExpression, precedeByWordSign=True):
         brailleTextExpr = brailleTextExpr + symbols['word']
         music21TextExpression.editorial.brailleEnglish.append(f'Word {symbols["word"]}')
 
+    if unknown:
+        return addAsterisk(brailleTextExpr, unknown,
+                           music21TextExpression.editorial.brailleEnglish)
     return brailleTextExpr
 
 
@@ -1700,20 +1698,20 @@ def wordToBraille(sampleWord: str, isTextExpression=False) -> str:
 
     if isTextExpression:
         for letter in sampleWord:
-            if letter.isupper():
-                add_letter(letter.lower())
-            elif letter == '.':
-                wordTrans.append(symbols['dot'])
-            elif letter == 'ß':
-                add_letter('s')
-                add_letter('s')
-            else:
-                try:
+            try:
+                if letter.isupper():
+                    add_letter(letter.lower())
+                elif letter == '.':
+                    wordTrans.append(symbols['dot'])
+                elif letter == 'ß':
+                    add_letter('s')
+                    add_letter('s')
+                else:
                     add_letter(letter)
-                except KeyError:
-                    raise BrailleBasicException(
-                        f"Character '{letter}' in Text Expression '{sampleWord}' "
-                        + 'cannot be transcribed to braille.')
+            except KeyError:
+                raise BrailleBasicException(
+                    f"Character '{letter}' in Text Expression '{sampleWord}' "
+                    + 'cannot be transcribed to braille.')
         return ''.join(wordTrans)
 
     lastCharWasNumber = False
@@ -1741,12 +1739,64 @@ def wordToBraille(sampleWord: str, isTextExpression=False) -> str:
             else:
                 add_letter(letter)
 
-        except KeyError:  # pragma: no cover
+        except (KeyError, ValueError):  # ValueError: isdigit() but not int(), such as ²
             raise BrailleBasicException(
                 f"Character '{letter}' in word '{sampleWord}' cannot be transcribed to braille."
             )
 
     return ''.join(wordTrans)
+
+
+def splitUnknownCharacters(text: str, isTextExpression=False) -> tuple[str, str]:
+    '''
+    Returns the part of the text that :func:`~music21.braille.basic.wordToBraille`
+    can write, and the characters that it cannot.
+
+    >>> braille.basic.splitUnknownCharacters('Tempo di ♪ valse')
+    ('Tempo di valse', '♪')
+    '''
+    known = []
+    unknown = []
+    for character in text:
+        try:
+            if not character.isspace():
+                wordToBraille(character, isTextExpression=isTextExpression)
+            known.append(character)
+        except BrailleBasicException:
+            unknown.append(character)
+    return ' '.join(''.join(known).split()), ''.join(unknown)
+
+
+def addAsterisk(
+    brailleText: str,
+    missing: str,
+    brailleEnglish: list[str]|None = None
+) -> str:
+    '''
+    Puts a music asterisk before braille that leaves something out.  Dot 3 comes between
+    if the braille starts with dot 1, 2, or 3.  (Music Braille Code 2015, 21.1)
+
+    If given a list of Braille-English, adds there what is missing.
+
+    >>> dolce = ['Word ⠜', 'Text Expression dolce ⠙⠕⠇⠉⠑']
+    >>> braille.basic.addAsterisk('⠜⠙⠕⠇⠉⠑', '♥', dolce)
+    '⠜⠢⠔⠄⠜⠙⠕⠇⠉⠑'
+    >>> for sign in dolce:
+    ...     print(sign)
+    ♥: asterisk - needs transcriber note ⠜⠢⠔
+    Dot 3 ⠄
+    Word ⠜
+    Text Expression dolce ⠙⠕⠇⠉⠑
+    '''
+    english = [f'{missing}: {asteriskEnglish}']
+    dot = ''
+    if brailleText:
+        dot = next(yieldDots(brailleText[0]), '')
+    if dot:
+        english.append(f'Dot 3 {dot}')
+    if brailleEnglish is not None:
+        brailleEnglish[:0] = english
+    return musicAsterisk + dot + brailleText
 
 
 def numberToBraille(sampleNumber: int, withNumberSign=True, lower=False) -> str:
@@ -1841,6 +1891,34 @@ class Test(unittest.TestCase):
         ):
             with self.subTest(word=word):
                 self.assertEqual(wordToBraille(word), expected)
+
+    def testUnknownCharactersInText(self):
+        '''
+        Everything that has a sign is written, after a music asterisk.
+
+        AI-assisted (Claude).
+        '''
+        import contextlib
+        import io
+
+        from music21 import dynamics
+        from music21 import instrument
+        from music21 import tempo
+
+        for transcribe, el, expected in (
+            (tempoTextToBraille, tempo.TempoText('Lento ♥ assai'), '⠜⠢⠔⠠⠇⠑⠝⠞⠕⠀⠁⠎⠎⠁⠊⠲'),
+            (tempoTextToBraille, tempo.TempoText('lento ♥'), '⠜⠢⠔⠄⠇⠑⠝⠞⠕⠲'),
+            (tempoTextToBraille, tempo.TempoText('♥'), '⠜⠢⠔'),
+            (textExpressionToBraille, expressions.TextExpression('dolce ♥'), '⠜⠢⠔⠄⠜⠙⠕⠇⠉⠑'),
+            (textExpressionToBraille, expressions.TextExpression('Ж'), '⠜⠢⠔'),
+            (dynamicToBraille, dynamics.Dynamic('p♥'), '⠜⠢⠔⠄⠜⠏'),
+            (instrumentToBraille, instrument.Instrument('Koto 箏'), '⠜⠢⠔⠠⠅⠕⠞⠕'),
+        ):
+            stderr = io.StringIO()
+            with self.subTest(el=el), contextlib.redirect_stderr(stderr):
+                self.assertEqual(transcribe(el), expected)
+                self.assertIn(asteriskEnglish, el.editorial.brailleEnglish[0])
+            self.assertIn('cannot be transcribed to braille', stderr.getvalue())
 
 
 if __name__ == '__main__':
