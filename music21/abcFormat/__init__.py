@@ -2274,7 +2274,8 @@ class ABCHandler:
                 j = self._getNextLineBreak(self.strSrc, self.pos)
                 self.skipAhead = j - (self.pos + 1)
                 continuation = self.strSrc[self.pos + 2:j].strip()
-                self.tokens[-1] = ABCMetadata(f'{self.tokens[-1].src} {continuation}')
+                fieldStart = ABCToken.stripComment(self.tokens[-1].src).rstrip()
+                self.tokens[-1] = ABCMetadata(f'{fieldStart} {continuation}')
                 continue
 
             if cNext == ':' and self.startsMetadata(
@@ -4236,6 +4237,14 @@ class Test(unittest.TestCase):
         s = converter.parse('X:1\nM:4/4\nL:1/4\nK:C\nC D E F|\nw:do re\n+:mi fa\n',
                             format='abc')
         self.assertEqual([n.lyric for n in s.recurse().notes], ['do', 're', 'mi', 'fa'])
+
+    def testFieldContinuationAfterComment(self):
+        ah = ABCHandler()
+        ah.tokenize('T:First % one\n+:second % two\n% three\n+:third')
+        self.assertEqual(len(ah.tokens), 1)
+        title = ah.tokens[0]
+        title.preParse()
+        self.assertEqual(title.data, 'First second third')
 
     def testGuineaPig(self):
         ah = ABCHandler()
