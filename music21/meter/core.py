@@ -72,10 +72,7 @@ class MeterNode:
         <music21.duration.FrozenDuration 1.5>
         '''
         # NOTE: this is a performance critical method.
-        try:
-            return FrozenDuration(quarterLength=(4.0 * numerator) / denominator)
-        except ZeroDivisionError:  # empty MeterSequence
-            return FrozenDuration(quarterLength=0.0)
+        return FrozenDuration(quarterLength=(4.0 * numerator) / denominator)
 
     @property
     def duration(self) -> FrozenDuration:
@@ -270,7 +267,7 @@ class MeterTerminal(prebase.ProtoM21Object, MeterNode, FrozenObject):
     * Changed in v11: cannot be changed after creation, so `mt.numerator = 2`
       becomes `mt = mt.modify(numerator=2)`, likewise for `denominator` and
       `weight`.  `duration` cannot be set.  A deepcopy is the same object, and
-      `==` compares values.
+      `==` compares values.  Numerator and denominator must be positive.
     '''
     # CLASS VARIABLES #
 
@@ -287,12 +284,15 @@ class MeterTerminal(prebase.ProtoM21Object, MeterNode, FrozenObject):
 
     # INITIALIZER #
     def __init__(self, slashNotation: str|None = None, weight: float = 1.0, *,
-                 numerator: int = 0, denominator: int = 1):
+                 numerator: int = 1, denominator: int = 1):
         if slashNotation is not None:
             # raise MeterException early if there is a problem.
             values = tools.slashToTuple(slashNotation)
             numerator = values.numerator
             denominator = values.denominator
+        if numerator <= 0 or denominator <= 0:
+            raise MeterException(
+                f'numerator and denominator must be positive, not {numerator}/{denominator}')
         # we use object.__setattr__ instead of just self._numerator = numerator
         # because FrozenObject's own __setattr__ searches the
         # call stack on every set to see if it is inside __init__, which is slow.
@@ -532,6 +532,7 @@ class MeterSequence(prebase.ProtoM21Object, MeterNode, FrozenObject):
       `ms = ms.withWeight(1.0)`, and `ms.load('4/4')` becomes
       `ms = meter.MeterSequence('4/4')`.  The old forms raise an exception.
       Removed `subdivideByOther()`: use `meter.MeterSequence(other)`.
+      `meter.MeterSequence()` is 1/1, not empty.
     '''
 
     # CLASS VARIABLES #
@@ -2214,7 +2215,7 @@ def _loadData(
         targetWeight = None
 
     if value is None:
-        return 1, 0, [], False
+        value = '1/1'
 
     summedNumerator = False
     partition: list[MeterNode] = []
