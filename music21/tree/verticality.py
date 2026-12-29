@@ -721,8 +721,8 @@ class Verticality(prebase.ProtoM21Object):
          <...AllAttachArticulation>,
          <...OtherAllAttachArticulation>]
 
-        With addPartIdAsGroup=True, each pitch gets the id of the Part that
-        holds its note or chord as a group, with spaces replaced by underscores.
+        If addPartIdAsGroup is True, the id of each pitch's Part is added to its groups,
+        with spaces replaced by underscores.
 
         * New in v6.3: copyPitches option.
 
