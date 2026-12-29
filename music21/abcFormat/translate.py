@@ -1017,14 +1017,29 @@ w:hel-lo world * one two three four
         '''
         from music21 import converter
 
-        src = ('M:2/4\nL:1/4\nK:C\nCD|EF|\nw:a * c d\nw:e f\n+:g h\n'
-               'GA|Bc|\nw:i j k l\nz2|]\nw:m n\n')
-        s = converter.parse(src, format='abc')
+        s = converter.parse('''M:4/4
+L:1/8
+K:F
+CC|CFFF F2EF|GABG A3
+w:On the first * day of Christ-mas my true love sent to me
+w:On the sec-ond day of Christ-mas
++:my true love sent to me
+B|c2(dB) AFG2|F6|]
+w:a par-tridge * in a pear tree.
+''', format='abc')
+        sung = {1: [], 2: []}
+        for n in s.recurse().notes:
+            words = {ly.number: ly.text for ly in n.lyrics}
+            for verse in sung:
+                sung[verse].append(words.get(verse, '*'))
         self.assertEqual(
-            [[(ly.number, ly.text) for ly in n.lyrics] for n in s.recurse().notes],
-            [[(1, 'a'), (2, 'e')], [(2, 'f')], [(1, 'c'), (2, 'g')], [(1, 'd'), (2, 'h')],
-             [(1, 'i')], [(1, 'j')], [(1, 'k')], [(1, 'l')]],
-        )
+            ' '.join(sung[1]),
+            'On the first * day of Christ mas my true love sent to me '
+            + 'a par tridge * in a pear tree.')
+        self.assertEqual(
+            ' '.join(sung[2]),
+            'On the sec ond day of Christ mas my true love sent to me '
+            + '* * * * * * * *')
 
     def testFieldAfterBarline(self):
         '''
