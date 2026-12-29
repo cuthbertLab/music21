@@ -97,6 +97,7 @@ def assembleLyrics(streamIn, lineNumber=1, *, wordSeparator=' '):
     noteStream = streamIn.flatten().notesAndRests
     # need to find maximum number of lyrics on each note
     for n in noteStream:
+        # TODO: match on Lyric.number, not position; a verse can skip a note that another sings.
         try:
             lyricObj = n.lyrics[lineNumber - 1]  # a list of lyric objs
         except IndexError:
