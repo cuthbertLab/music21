@@ -302,15 +302,19 @@ def parseTokens(
 
     postTransposition = 0
     clefSet = False
+    verse = 0  # w: fields since the last note
     for t in mh.tokens:
         if isinstance(t, abcFormat.ABCMetadata):
             if t.tag == 'w':
-                addABCLyrics(t.data, lyricTargets)
-                lyricTargets.clear()
+                verse += 1
+                addABCLyrics(t.data, lyricTargets, verse)
             postTransposition, clefSet = metadataToM21Object(
                 t, dst, postTransposition, clefSet
             )
         elif isinstance(t, abcFormat.ABCNote):
+            if verse:
+                lyricTargets.clear()
+                verse = 0
             m21Note = parseABCNote(t, dst)
             if m21Note is not None and not isinstance(m21Note, note.Rest) and not t.inGrace:
                 lyricTargets.append(m21Note)
@@ -326,11 +330,17 @@ def parseTokens(
             if typing.TYPE_CHECKING:
                 assert t.dimObj is not None
             p.coreAppend(t.dimObj)
+    if verse:
+        lyricTargets.clear()
     dst.coreElementsChanged()
     return postTransposition, clefSet
 
 
-def addABCLyrics(lyricData: str, lyricTargets: list[note.GeneralNote]) -> None:
+def addABCLyrics(
+    lyricData: str,
+    lyricTargets: list[note.GeneralNote],
+    verse: int = 1,
+) -> None:
     '''
     Attach simple ``w:`` ABC lyric syllables to their corresponding notes.
 
@@ -351,7 +361,7 @@ def addABCLyrics(lyricData: str, lyricTargets: list[note.GeneralNote]) -> None:
                 return
             prefix = '-' if syllableIndex else ''
             suffix = '-' if syllableIndex < len(syllables) - 1 else ''
-            lyricTargets[lyricTargetIndex].addLyric(prefix + syllable + suffix)
+            lyricTargets[lyricTargetIndex].addLyric(prefix + syllable + suffix, verse)
             lyricTargetIndex += 1
 
 
@@ -998,6 +1008,23 @@ w:hel-lo world * one two three four
         src = 'M:2/4\nL:1/4\nK:C\nCD|EF|\nw:a b c d\nGA|Bc|\nw:e f g h\ncB|AG|]\nw:i j k l\n'
         s = converter.parse(src, format='abc')
         self.assertEqual([n.lyric for n in s.recurse().notes], list('abcdefghijkl'))
+
+    def testLyricVerses(self):
+        '''
+        Adjacent w: lines are verses of the same music; new music starts again at verse 1.
+
+        AI-assisted (Claude).
+        '''
+        from music21 import converter
+
+        src = ('M:2/4\nL:1/4\nK:C\nCD|EF|\nw:a * c d\nw:e f\n+:g h\n'
+               'GA|Bc|\nw:i j k l\nz2|]\nw:m n\n')
+        s = converter.parse(src, format='abc')
+        self.assertEqual(
+            [[(ly.number, ly.text) for ly in n.lyrics] for n in s.recurse().notes],
+            [[(1, 'a'), (2, 'e')], [(2, 'f')], [(1, 'c'), (2, 'g')], [(1, 'd'), (2, 'h')],
+             [(1, 'i')], [(1, 'j')], [(1, 'k')], [(1, 'l')]],
+        )
 
     def testFieldAfterBarline(self):
         '''
