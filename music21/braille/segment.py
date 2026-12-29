@@ -1596,6 +1596,7 @@ def findSegments(music21Part,
         seg.upperFirstInNoteFingering = upperFirstInNoteFingering
         seg.descendingChords = descendingChords
         seg.addGroupingAttributes()
+        descendingChords = seg.descendingChords
 
         # Segment Attributes
         # ------------------
@@ -2874,6 +2875,31 @@ class Test(unittest.TestCase):
             with self.subTest(ornament=ornament.name, changed=changed.name):
                 self.assertTrue(areGroupingsIdentical(groupings[0], groupings[1]))
                 self.assertFalse(areGroupingsIdentical(groupings[0], groupings[2]))
+
+    def testClefChordDirectionInLaterSegments(self):
+        '''
+        The direction chords are spelled in, once taken from a clef, carries
+        over to the following segments.
+
+        AI-assisted (Claude).
+        '''
+        from music21.braille.objects import BrailleSegmentDivision
+
+        for startClef, expected in ((clef.TrebleClef(), True),
+                                    (clef.BassClef(), False)):
+            part = stream.Part()
+            for i in range(1, 4):
+                m = stream.Measure(number=i)
+                if i == 1:
+                    m.append(startClef)
+                if i == 3:
+                    m.append(BrailleSegmentDivision())
+                m.append(chord.Chord(['C3', 'E3', 'G3'], quarterLength=4.0))
+                part.append(m)
+            for seg in findSegments(part):
+                for groupingKey, grouping in seg.items():
+                    if groupingKey.affinity == Affinity.NOTEGROUP:
+                        self.assertIs(grouping.descendingChords, expected)
 
 
 if __name__ == '__main__':
