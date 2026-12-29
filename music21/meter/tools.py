@@ -57,6 +57,8 @@ def slashToTuple(value: str) -> MeterTerminalTuple:
     if not valueChars:
         division = MeterDivision.NONE  # speed up most common case
     else:
+        if '-' in valueChars:
+            raise MeterException(f'a meter cannot have a minus sign: {value}')
         valueChars = valueChars.strip()  # remove whitespace
         if 'slow' in valueChars.lower():
             division = MeterDivision.SLOW
@@ -69,6 +71,8 @@ def slashToTuple(value: str) -> MeterTerminalTuple:
     if matches is not None:
         n = int(matches.group(1))
         d = int(matches.group(2))
+        if n == 0 or d == 0:
+            raise MeterException(f'numerator and denominator must be positive, not {value}')
         return MeterTerminalTuple(n, d, division)
 
     raise MeterException(f'slashToTuple() cannot find two part fraction for {value}')
@@ -305,7 +309,7 @@ def divisionOptionsFractionsUpward(n: int, d: int) -> tuple[str, ...]:
     '''
     opts = []
     # equivalent fractions upward
-    if d < validDenominators[-1]:
+    if 0 < d < validDenominators[-1]:
         nMod = n * 2
         dMod = d * 2
         while dMod <= validDenominators[-1]:
@@ -347,7 +351,7 @@ def divisionOptionsAdditiveMultiplesDownward(n: int, d: int) -> MeterOptions:
     '''
     opts = []
     # this only takes n == 1
-    if d < validDenominators[-1] and n == 1:
+    if 0 < d < validDenominators[-1] and n == 1:
         i = 2
         dMod = d * 2
         while dMod <= validDenominators[-1]:

@@ -21,6 +21,7 @@ from music21 import duration
 from music21.exceptions21 import MeterException, TimeSignatureException
 from music21 import note
 from music21 import stream
+from music21.meter import tools
 from music21.meter.base import TimeSignature
 from music21.meter.core import (
     MeterSequence, MeterTerminal, getMeterSequence, getMeterTerminal,
@@ -222,8 +223,10 @@ class Test(unittest.TestCase):
         ts.barDuration = override
         self.assertIs(ts.barDuration, override)
 
-    def testEmptySequenceDuration(self):
-        self.assertEqual(MeterSequence().duration.quarterLength, 0.0)
+    def testDefaultsAreOneOne(self):
+        self.assertEqual(MeterTerminal(), MeterTerminal('1/1'))
+        self.assertEqual(MeterSequence(), MeterSequence('1/1'))
+        self.assertEqual(MeterSequence().partitioned(2), MeterSequence('1/1', 2))
 
     def testModifyDenominatorMustBePowerOfTwo(self):
         a = MeterTerminal('3/4')
@@ -860,6 +863,32 @@ class Test(unittest.TestCase):
             ts.numerator = 99999999
         self.assertEqual(ts.ratioString, '3/4')
         self.assertEqual(len(ts.beatSequence), 3)
+
+    def testMeterMustBePositive(self):
+        # https://github.com/cuthbertLab/music21/issues/2296
+        for value in ('0/0', '3/4+0/0', '0/4', '-1/4', '4/-1', '3-2/4'):
+            with self.assertRaises(TimeSignatureException, msg=value):
+                TimeSignature(value)
+        for value in ('0+3/8', '-1+3/8'):
+            with self.assertRaises(MeterException, msg=value):
+                TimeSignature(value)
+        for numerator, denominator in ((0, 4), (-1, 4), (1, 0), (1, -1)):
+            with self.assertRaises(MeterException, msg=f'{numerator}/{denominator}'):
+                MeterTerminal(numerator=numerator, denominator=denominator)
+        with self.assertRaises(MeterException):
+            MeterTerminal('3/4').modify(numerator=0)
+
+        ts = TimeSignature('3/4')
+        for badDenominator in (0, -1):
+            with self.assertRaises(TimeSignatureException):
+                ts.denominator = badDenominator
+        self.assertEqual(ts.ratioString, '3/4')
+
+    def testDivisionOptionsStopWithoutPositiveDenominator(self):
+        for denominator in (0, -1):
+            self.assertEqual(tools.divisionOptionsFractionsUpward(1, denominator), ())
+            self.assertEqual(
+                tools.divisionOptionsAdditiveMultiplesDownward(1, denominator), ())
 
     def testGetBeamsNoteEndingTheBarBeforeAnother(self):
         from music21.musicxml.m21ToXml import GeneralObjectExporter
