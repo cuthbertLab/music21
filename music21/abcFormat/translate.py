@@ -1029,16 +1029,16 @@ w:a par-tridge * in a pear tree.
 ''', format='abc')
         sung = {1: [], 2: []}
         for n in s.recurse().notes:
-            words = {ly.number: ly.text for ly in n.lyrics}
+            words = {ly.number: ly.rawText for ly in n.lyrics}
             for verse in sung:
                 sung[verse].append(words.get(verse, '*'))
         self.assertEqual(
             ' '.join(sung[1]),
-            'On the first * day of Christ mas my true love sent to me '
-            + 'a par tridge * in a pear tree.')
+            'On the first * day of Christ- -mas my true love sent to me '
+            + 'a par- -tridge * in a pear tree.')
         self.assertEqual(
             ' '.join(sung[2]),
-            'On the sec ond day of Christ mas my true love sent to me '
+            'On the sec- -ond day of Christ- -mas my true love sent to me '
             + '* * * * * * * *')
 
     def testFieldAfterBarline(self):
