@@ -405,8 +405,9 @@ Interval 4 ⠼
 Interval 6 ⠴
 ====
 Measure 7 Right, Note Grouping 1:
+Short grace note ⠢
 Octave 5 ⠨
-C eighth Gracenote--not supported ⠙
+C eighth ⠙
 B 16th ⠾
 Dot ⠄
 Opening single slur ⠉
@@ -451,8 +452,9 @@ Interval 5 ⠔
 Interval 7 ⠒
 ====
 Measure 9 Right, Note Grouping 1:
+Short grace note ⠢
 Octave 4 ⠐
-A eighth Gracenote--not supported ⠊
+A eighth ⠊
 G 16th ⠷
 Dot ⠄
 Opening single slur ⠉
@@ -601,8 +603,9 @@ Interval 3 ⠬
 F beam ⠛
 ====
 Measure 15 Right, Note Grouping 1:
+Short grace note ⠢
 Octave 5 ⠨
-C eighth Gracenote--not supported ⠙
+C eighth ⠙
 B 16th ⠾
 Dot ⠄
 Opening single slur ⠉
@@ -649,8 +652,9 @@ Interval 5 ⠔
 F beam ⠛
 ====
 Measure 17 Right, Note Grouping 1:
+Short grace note ⠢
 Octave 4 ⠐
-A eighth Gracenote--not supported ⠊
+A eighth ⠊
 G 16th ⠷
 Dot ⠄
 Opening single slur ⠉
@@ -699,9 +703,10 @@ Interval 3 ⠬
 Interval 4 ⠼
 ====
 Measure 19 Right, Note Grouping 1:
+Short grace note ⠢
 Accidental natural ⠡
 Octave 5 ⠨
-E eighth Gracenote--not supported ⠋
+E eighth ⠋
 Descending Chord:
 F 16th ⠿
 Interval 6 ⠴
@@ -749,9 +754,10 @@ Interval 3 ⠬
 Interval 4 ⠼
 ====
 Measure 21 Right, Note Grouping 1:
+Short grace note ⠢
 Accidental flat ⠣
 Octave 5 ⠨
-G eighth Gracenote--not supported ⠓
+G eighth ⠓
 Descending Chord:
 Accidental natural ⠡
 G 16th ⠷

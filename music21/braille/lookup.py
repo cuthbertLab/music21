@@ -21,6 +21,8 @@ and only if there is no conflict between them and BRL signs listed in IBMT2005.
 A place where other signs are found generally is
 New International Manual of Braille Music Notation (by Bettye Krolick), which we will cite as
 "Krolick" or "krolick".
+
+Signs for words from The Rules of Unified English Braille (Third Edition, 2024) are cited as "UEB".
 '''
 from __future__ import annotations
 
@@ -98,7 +100,8 @@ def makePitchNameToNotes():
                  'A': 24,
                  'B': 245,
                  }
-    durationTypes = {'128th': 0,
+    durationTypes = {'256th': 36,
+                     '128th': 0,
                      '64th': 6,
                      '32nd': 3,
                      '16th': 36,
@@ -216,6 +219,7 @@ numbersLower: dict[int, str] = {
 
 rests: dict[str, str] = {
     'dummy': _B[3],
+    '256th': _B[134],
     '128th': _B[1346],
     '64th': _B[1236],
     '32nd': _B[136],
@@ -228,11 +232,11 @@ rests: dict[str, str] = {
     'longa': _B[134] + _B[45] + _B[14] + _B[45] + _B[14] + _B[134],
 }
 
+# [Music Braille Code 2015, 2.4]
 lengthPrefixes: dict[str, str] = {
     'larger': _B[45] + _B[126] + _B[2],  # whole to eighth inclusive + longer (degarmo 15)
     'smaller': _B[6] + _B[126] + _B[2],  # 16th to 128th inclusive
     'xsmall': _B[56] + _B[126] + _B[2],  # 256th notes + presumably shorter?
-
 }
 
 barlines: dict[str, str] = {
@@ -293,6 +297,34 @@ beforeNoteExpr = {
     'detached legato': _B[5] + _B[236],  # Legato-staccato
 }
 
+# Jazz slides, currently all written as curved lines.  [Music Braille Code 2015, 16.7; Table 16(E)]
+slidesBeforeNote = {
+    'scoop': _B[126] + _B[3] + _B[14],
+}
+slidesAfterNote = {
+    'falloff': _B[14] + _B[126] + _B[12],
+}
+
+graceNotes = {
+    'short': _B[26],
+    'unslashed': _B[5] + _B[26],
+    'doubled_short': _B[26] + _B[26],  # starts four or more in a row; 'short' marks the last
+}
+
+# A delayed turn is printed after the note, not above or below it.
+# An upper mordent has no line through it; a lower one does.
+# [Music Braille Code 2015, 16.3-16.5; Table 16(B) and (C)]
+ornaments = {
+    'trill': _B[235],
+    'turn': _B[6] + _B[256],
+    'inverted_turn': _B[6] + _B[256] + _B[123],
+    'delayed_turn': _B[256],
+    'delayed_inverted_turn': _B[256] + _B[123],
+    'upper_mordent': _B[5] + _B[235],
+    'lower_mordent': _B[5] + _B[235] + _B[123],
+}
+lowerTurnAccidentalPrefix = _B[6]
+
 textExpressions = {
     'crescendo': _B[345] + _B[14] + _B[1235] + _B[3],
     'cresc.': _B[345] + _B[14] + _B[1235] + _B[3],
@@ -329,23 +361,51 @@ alphabet: dict[str, str] = {
     'x': _B[1346],
     'y': _B[13456],
     'z': _B[1356],
+    'ø': _B[4] + _B[16] + _B[135],
+    'ł': _B[4] + _B[16] + _B[123],
     ' ': _B[0],
     '!': _B[235],
     "'": _B[3],
+    '’': _B[3],
+    '‘': _B[3],
+    '“': _B[236],
+    '”': _B[356],
+    '"': _B[356],  # closing: wordToBraille finds the opening ones
     ',': _B[2],
-    '-': _B[356],
+    '-': _B[36],
+    '–': _B[6] + _B[36],
+    '—': _B[6] + _B[36],
     '.': _B[256],
     '/': _B[34],
     ':': _B[25],
+    ';': _B[23],
     '?': _B[236],
+    '&': _B[4] + _B[12346],
+    '+': _B[5] + _B[235],
+    '=': _B[5] + _B[2356],
+    '%': _B[46] + _B[356],
     '(': _B[2356],
     ')': _B[2356],
-    '^': _B[4],  # substitute for accent mark
+    '^': _B[4] + _B[26],
     '[': _B[6] + _B[2356],
     ']': _B[2356] + _B[3],
     '*': _B[35] + _B[35],
 }
 alphabet |= {str(k): v for k, v in numbersUpper.items()}
+
+# Written before the letter, after any capital sign.  Keys are combining characters.  [UEB 4.2]
+accents: dict[str, str] = {
+    '\u0300': _B[45] + _B[16],  # grave
+    '\u0301': _B[45] + _B[34],  # acute
+    '\u0302': _B[45] + _B[146],  # circumflex
+    '\u0303': _B[45] + _B[12456],  # tilde
+    '\u0304': _B[4] + _B[36],  # macron
+    '\u0306': _B[4] + _B[346],  # breve
+    '\u0308': _B[45] + _B[25],  # umlaut or diaeresis
+    '\u030a': _B[45] + _B[1246],  # ring
+    '\u030c': _B[45] + _B[346],  # caron (hacek)
+    '\u0327': _B[45] + _B[12346],  # cedilla
+}
 
 chordSymbols = {
     'plus': _B[346],
