@@ -2268,6 +2268,16 @@ class ABCHandler:
                 self.processComment()
                 continue
 
+            if (c == '+' and cNext == ':' and self._atLineStart()
+                    and self.tokens and isinstance(self.tokens[-1], ABCMetadata)):
+                # +: continues the field on the line before, joined with a space
+                j = self._getNextLineBreak(self.strSrc, self.pos)
+                self.skipAhead = j - (self.pos + 1)
+                continuation = self.strSrc[self.pos + 2:j].strip()
+                fieldStart = ABCToken.stripComment(self.tokens[-1].src).rstrip()
+                self.tokens[-1] = ABCMetadata(f'{fieldStart} {continuation}')
+                continue
+
             if cNext == ':' and self.startsMetadata(
                 c,
                 cNext,
@@ -4208,6 +4218,33 @@ class Test(unittest.TestCase):
         self.assertEqual(sources('E F\nA::B c'), ['E', 'F', 'A', ':|', '|:', 'B', 'c'])
         # H (fermata) before a double repeat, as in ryansMammoth/EyesRight.abc
         self.assertEqual(sources('E F H::B c'), ['E', 'F', ':|', '|:', 'B', 'c'])
+
+    def testFieldContinuation(self):
+        '''
+        A line beginning with +: continues the field on the line before it.
+
+        AI-assisted (Claude).
+        '''
+        ah = ABCHandler()
+        ah.tokenize('X:1\nT:First part\n+:second part\nL:1/4\nK:C\nC D E F|\nw:do re\n+:mi fa')
+        self.assertEqual(
+            [t.src for t in ah.tokens],
+            ['X:1', 'T:First part second part', 'L:1/4', 'K:C',
+             'C', 'D', 'E', 'F', '|', 'w:do re mi fa'],
+        )
+
+        from music21 import converter
+        s = converter.parse('X:1\nM:4/4\nL:1/4\nK:C\nC D E F|\nw:do re\n+:mi fa\n',
+                            format='abc')
+        self.assertEqual([n.lyric for n in s.recurse().notes], ['do', 're', 'mi', 'fa'])
+
+    def testFieldContinuationAfterComment(self):
+        ah = ABCHandler()
+        ah.tokenize('T:First % one\n+:second % two\n% three\n+:third')
+        self.assertEqual(len(ah.tokens), 1)
+        title = ah.tokens[0]
+        title.preParse()
+        self.assertEqual(title.data, 'First second third')
 
     def testGuineaPig(self):
         ah = ABCHandler()
