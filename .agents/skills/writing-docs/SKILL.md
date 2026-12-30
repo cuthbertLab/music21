@@ -85,6 +85,54 @@ nondeterministic and still have a fixed answer:
 
 Link with ``:class:`~music21.note.Note` `` and ``:meth:`~music21.note.Note.addLyric` ``.
 
+## Write docstrings like note.py
+
+Read some of `music21/note.py` before writing your first docstring of a session. Two
+habits there matter most.
+
+**The first line is easy to read and says broadly what the function does.** Conditions,
+exceptions, and mechanics wait for later sentences.
+
+```
+# yes
+Returns the string pitches that need to be written in this measure.
+
+# no
+Returns the open strings of the current instrument if this measure is on a tablature
+staff and they have not yet been written there.  Otherwise returns an empty list.
+```
+
+Lead with the thing itself: "Returns the pitches sounding at an offset," not "This method
+can be used to obtain the pitches that are sounding."
+
+**Most steps of an example have a sentence before them, usually a short one.** It says what
+the next lines show, or why a musician would want them. This is condensed from `addLyric`:
+
+```
+Adds a lyric, or an additional lyric, to a Note, Chord, or Rest's lyric list.
+
+>>> n1 = note.Note()
+>>> n1.addLyric('hello')
+>>> n1.lyrics[0].text
+'hello'
+
+Replace an existing lyric by specifying the same number:
+
+>>> n1.addLyric('ciao', 1)
+>>> n1.lyrics[0].text
+'ciao'
+
+Giving a lyric with a hyphen at either end will set whether it
+is part of a multisyllable word:
+
+>>> n1.addLyric('good-')
+>>> n1.lyrics[1].syllabic
+'begin'
+```
+
+These sentences are not the ones that "Length" asks you to cut. One dense sentence on top
+of an unbroken block of code is short, but nobody can read it.
+
 ## Examples
 
 Give steps that have meaningful intermediate output descriptive names instead of chaining — so readers can understand what the intermediate values are:
@@ -100,9 +148,6 @@ scramble "Chaminade", not "puppy". If you cannot think of a reason a musician wo
 
 Describe what a parameter is and does in English if it is not obvious; type alone is not
 documentation.
-
-Lead with the thing itself: "Returns the pitches sounding at an offset," not "This method
-can be used to obtain the pitches that are sounding."
 
 No dull repetition in docs. A bit of humor is welcome in docs; the docs are written
 for humans who will close the window if they are dull.  If seven methods do essentially the same thing, give extensive docs the first time and then later methods can refer back to the first method. Don't repeat the same docs over and over.
