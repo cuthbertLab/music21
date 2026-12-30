@@ -596,17 +596,32 @@ class StringInstrument(Instrument):
 
         >>> vln1.stringPitches = ['G3', 'G4', 'B4', 'D4']
 
+        Instruments without a single standard tuning, such as the lute, begin with
+        an empty list:
+
+        >>> lute = instrument.Lute()
+        >>> lute.stringPitches
+        []
+        >>> lute.stringPitches = ['G2', 'C3', 'F3', 'A3', 'D4', 'G4']
+        >>> lute.stringPitches[0]
+        <music21.pitch.Pitch G2>
+
+        MusicXML files store this tuning on tablature staves (those with a
+        :class:`~music21.clef.TabClef`).
+
         (`[*]In some tuning methods such as reentrant tuning on the ukulele,
         lute, or five-string banjo the order might not strictly be from lowest to
         highest.  The same would hold true for certain violin scordatura pieces, such
         as some of Biber's *Mystery Sonatas*`)
+
+        * Changed in v11: read from and written to MusicXML tablature staves.
         '''
         if hasattr(self, '_cachedPitches') and self._cachedPitches is not None:
             return self._cachedPitches
         elif not hasattr(self, '_stringPitches'):
             raise InstrumentException('cannot get stringPitches for these instruments')
         else:
-            self._cachedPitches = [pitch.Pitch(x) for x in self._stringPitches]
+            self._cachedPitches = [pitch.Pitch(x) for x in self._stringPitches or ()]
             return self._cachedPitches
 
     @stringPitches.setter
@@ -2889,6 +2904,12 @@ class Test(unittest.TestCase):
         cd.modifier = ''
         self.assertEqual(cd.modifier, 'low')
         self.assertEqual(cd.percMapPitch, 64)
+
+    def testStringPitchesUnknown(self):
+        lute = Lute()
+        self.assertEqual(lute.stringPitches, [])
+        lute.stringPitches = ['G2', 'C3']
+        self.assertEqual(lute.stringPitches, [pitch.Pitch('G2'), pitch.Pitch('C3')])
 
     def testGetAllNamesForInstrumentByClass(self):
         acousticBass = getAllNamesForInstrument(AcousticBass(), SearchLanguage.ENGLISH)

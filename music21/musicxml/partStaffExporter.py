@@ -779,6 +779,8 @@ class PartStaffExporterMixin:
                     continue
                 for midMeasureClef in elem.findall('clef'):
                     midMeasureClef.set('number', str(staffNumber))
+                for mxStaffDetails in elem.findall('staff-details'):
+                    mxStaffDetails.set('number', str(staffNumber))
             if elem.tag == 'barline':
                 # Remove existing <barline> with the same direction, if any
                 thisBarlineLocation = elem.get('location')

@@ -2659,6 +2659,8 @@ class PartExporter(XMLExporterBase):
         # keep track of this so that we only put out new attributes when something
         # has changed
         self.lastDivisions = None
+        self.lastStringPitches: list[pitch.Pitch] = []
+        self.onTabStaff = False
         # divisions per quarter for this part; computed in parse()
         self.currentDivisions = defaults.divisionsPerQuarter
 
@@ -7189,9 +7191,13 @@ class MeasureExporter(XMLExporterBase):
             mxAttributes.append(self.clefToXml(m.clef))
 
         found = m.getElementsByClass(layout.StaffLayout)
-        if found:
-            sl = found[0]  # assume only one per measure
-            mxAttributes.append(self.staffLayoutToXmlStaffDetails(sl))
+        stringPitches = self.getNewStringPitches()
+        if found or stringPitches:
+            sl = found[0] if found else layout.StaffLayout()  # assume only one per measure
+            mxStaffDetails = self.staffLayoutToXmlStaffDetails(sl)
+            if stringPitches:
+                self.addStaffTuning(mxStaffDetails, stringPitches)
+            mxAttributes.append(mxStaffDetails)
 
         if self.transpositionInterval is not None:
             mxAttributes.append(self.intervalToXmlTranspose(self.transpositionInterval))
@@ -7274,10 +7280,91 @@ class MeasureExporter(XMLExporterBase):
             mxStaffLines = SubElement(mxStaffDetails, 'staff-lines')
             mxStaffLines.text = str(staffLayout.staffLines)
 
-        # TODO: staff-tuning
         # TODO: capo
         # TODO: staff-size
         return mxStaffDetails
+
+    def getNewStringPitches(self) -> list[pitch.Pitch]:
+        '''
+        Returns the string pitches that need to be written in this measure.
+
+        On a tablature staff, these are the open strings of the current instrument:
+
+        >>> m = stream.Measure([instrument.ElectricBass(), clef.TabClef()])
+        >>> PEX = musicxml.m21ToXml.PartExporter(stream.Part([m]))
+        >>> MEX = musicxml.m21ToXml.MeasureExporter(m, parent=PEX)
+        >>> MEX.getNewStringPitches()
+        [<music21.pitch.Pitch E1>, <music21.pitch.Pitch A1>,
+         <music21.pitch.Pitch D2>, <music21.pitch.Pitch G2>]
+
+        After that the list is empty until the tuning changes:
+
+        >>> MEX.getNewStringPitches()
+        []
+
+        AI-assisted (Claude).
+        '''
+        if self.parent is None:
+            return []
+        m = self.stream
+        if m.clef is not None:
+            self.parent.onTabStaff = isinstance(m.clef, clef.TabClef)
+        if not self.parent.onTabStaff:
+            return []
+
+        inst = m.getContextByClass(instrument.Instrument)
+        if (not isinstance(inst, instrument.StringInstrument)
+                or inst.stringPitches == self.parent.lastStringPitches):
+            return []
+        self.parent.lastStringPitches = inst.stringPitches
+        return inst.stringPitches
+
+    def addStaffTuning(self, mxStaffDetails: Element, stringPitches: list[pitch.Pitch]) -> None:
+        '''
+        Adds the tuning of each string to a <staff-details> tag.
+
+        The first string goes on the bottom line of the staff.  If the number of staff
+        lines has not been set, there will be one line for each string.
+
+        A balalaika has three strings, and the lower two are tuned to the same note:
+
+        >>> from xml.etree.ElementTree import Element
+        >>> MEX = musicxml.m21ToXml.MeasureExporter()
+        >>> mxStaffDetails = Element('staff-details')
+        >>> stringPitches = [pitch.Pitch('E4'), pitch.Pitch('E4'), pitch.Pitch('A4')]
+        >>> MEX.addStaffTuning(mxStaffDetails, stringPitches)
+        >>> MEX.dump(mxStaffDetails)
+        <staff-details>
+          <staff-lines>3</staff-lines>
+          <staff-tuning line="1">
+            <tuning-step>E</tuning-step>
+            <tuning-octave>4</tuning-octave>
+          </staff-tuning>
+          <staff-tuning line="2">
+            <tuning-step>E</tuning-step>
+            <tuning-octave>4</tuning-octave>
+          </staff-tuning>
+          <staff-tuning line="3">
+            <tuning-step>A</tuning-step>
+            <tuning-octave>4</tuning-octave>
+          </staff-tuning>
+        </staff-details>
+
+        AI-assisted (Claude).
+        '''
+        if mxStaffDetails.find('staff-lines') is None:
+            mxStaffLines = SubElement(mxStaffDetails, 'staff-lines')
+            mxStaffLines.text = str(len(stringPitches))
+        for line, p in enumerate(stringPitches, start=1):
+            mxStaffTuning = SubElement(mxStaffDetails, 'staff-tuning')
+            mxStaffTuning.set('line', str(line))
+            mxStep = SubElement(mxStaffTuning, 'tuning-step')
+            mxStep.text = p.step
+            if p.accidental is not None:
+                mxAlter = SubElement(mxStaffTuning, 'tuning-alter')
+                mxAlter.text = str(common.numToIntOrFloat(p.accidental.alter))
+            mxOctave = SubElement(mxStaffTuning, 'tuning-octave')
+            mxOctave.text = str(p.implicitOctave)
 
     def timeSignatureToXml(self, ts: meter.TimeSignature|meter.SenzaMisuraTimeSignature):
         '''

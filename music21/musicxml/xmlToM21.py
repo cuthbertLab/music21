@@ -1752,6 +1752,11 @@ class PartParser(XMLParserBase):
             if inst_from_name.midiProgram == i.midiProgram or isinstance(i, instrument.Piano):
                 i = inst_from_name
 
+        if (not isinstance(i, instrument.StringInstrument)
+                and self.mxPart is not None
+                and next(self.mxPart.iter('staff-tuning'), None) is not None):
+            i = self.reclassifyInstrumentAsString(i)
+
         i.partId = self.partId
         if self.partId is not None:
             i.groups.append(self.partId)
@@ -1783,6 +1788,36 @@ class PartParser(XMLParserBase):
                 i = instrument.Instrument()
             i.midiChannel = previous_midi_channel
         return i
+
+    @staticmethod
+    def reclassifyInstrumentAsString(i: instrument.Instrument) -> instrument.StringInstrument:
+        '''
+        Returns a :class:`~music21.instrument.StringInstrument` to use in place of `i`.
+
+        Some parts give the pitches of their open strings without saying what
+        instrument the strings are on, so `i` is often a generic Instrument:
+
+        >>> i = instrument.Instrument()
+        >>> i.midiChannel = 3
+        >>> pp = musicxml.xmlToM21.PartParser()
+        >>> stringInstrument = pp.reclassifyInstrumentAsString(i)
+        >>> stringInstrument
+        <music21.instrument.StringInstrument ''>
+
+        The MIDI program and channel stay the same:
+
+        >>> stringInstrument.midiChannel
+        3
+
+        AI-assisted (Claude).
+        '''
+        stringInstrument = instrument.StringInstrument()
+        # only the file can name the instrument
+        stringInstrument.instrumentName = None
+        stringInstrument.instrumentAbbreviation = None
+        stringInstrument.midiProgram = i.midiProgram
+        stringInstrument.midiChannel = i.midiChannel
+        return stringInstrument
 
     def parseMeasures(self):
         '''
@@ -2026,6 +2061,8 @@ class PartParser(XMLParserBase):
 
         if measureParser.transposition is not None:
             self.updateTransposition(measureParser.transposition)
+        if measureParser.stringPitches:
+            self.updateStringPitches(measureParser.stringPitches)
 
         self.firstMeasureParsed = True
         self.staffReferenceList.append(measureParser.staffReference)
@@ -2109,6 +2146,40 @@ class PartParser(XMLParserBase):
         # and note that the part is definitely NOT all at sounding pitch
         self.activeInstrument.transposition = newTransposition
         self.atSoundingPitch = False
+
+    def updateStringPitches(self, newPitches: list[pitch.Pitch]) -> None:
+        '''
+        Tunes the strings of the active instrument to `newPitches`.
+
+        Here is a part that begins with a violin in standard tuning:
+
+        >>> pp = musicxml.xmlToM21.PartParser()
+        >>> pp.activeInstrument = instrument.Violin()
+        >>> pp.stream.insert(0, pp.activeInstrument)
+
+        If the instrument has already been playing, then a retuned copy takes over
+        at the current measure.  After four measures of 4/4, the violinist tunes the
+        G string down to F:
+
+        >>> pp.lastMeasureOffset = 16.0
+        >>> newPitches = [pitch.Pitch(p) for p in ('F3', 'D4', 'A4', 'E5')]
+        >>> pp.updateStringPitches(newPitches)
+        >>> pp.stream.show('text')
+        {0.0} <music21.instrument.Violin 'Violin'>
+        {16.0} <music21.instrument.Violin 'Violin'>
+        >>> pp.activeInstrument.stringPitches[0]
+        <music21.pitch.Pitch F3>
+
+        AI-assisted (Claude).
+        '''
+        inst = self.activeInstrument
+        if not isinstance(inst, instrument.StringInstrument) or inst.stringPitches == newPitches:
+            return
+        if self.stream.elementOffset(inst) != self.lastMeasureOffset:
+            inst = copy.deepcopy(inst)
+            self.activeInstrument = inst
+            self.stream.coreInsert(self.lastMeasureOffset, inst)
+        inst.stringPitches = newPitches
 
     def setLastMeasureInfo(self, m: stream.Measure):
         # noinspection PyShadowingNames
@@ -2418,6 +2489,7 @@ class MeasureParser(XMLParserBase):
         self.parent: PartParser = parent if parent is not None else PartParser()
 
         self.transposition = None
+        self.stringPitches: list[pitch.Pitch] = []  # open strings, if given in this measure
         self.spannerBundle = self.parent.spannerBundle
         self.staffReference: StaffReferenceType = {}
         self.activeTuplets: list[duration.Tuplet|None] = self.parent.activeTuplets
@@ -6456,6 +6528,48 @@ class MeasureParser(XMLParserBase):
             self.insertCoreAndRef(self.offsetMeasureNote, mxDetails, newStaffLayoutObject)
             self.staffLayoutObjects[layoutObjectKey] = newStaffLayoutObject
 
+        if stringPitches := self.xmlStaffTuningToPitches(mxDetails):
+            self.stringPitches = stringPitches
+
+    def xmlStaffTuningToPitches(self, mxDetails: ET.Element) -> list[pitch.Pitch]:
+        # noinspection PyShadowingNames
+        '''
+        Returns the pitches of the open strings of a tablature staff, starting from
+        the bottom line.
+
+        Here are the two lowest strings of a guitar tuned down a half step:
+
+        >>> from xml.etree.ElementTree import fromstring as EL
+        >>> MP = musicxml.xmlToM21.MeasureParser()
+        >>> mxDetails = EL('<staff-details><staff-lines>2</staff-lines>'
+        ...     '<staff-tuning line="1">'
+        ...     '<tuning-step>E</tuning-step><tuning-alter>-1</tuning-alter>'
+        ...     '<tuning-octave>2</tuning-octave></staff-tuning>'
+        ...     '<staff-tuning line="2">'
+        ...     '<tuning-step>A</tuning-step><tuning-alter>-1</tuning-alter>'
+        ...     '<tuning-octave>2</tuning-octave></staff-tuning></staff-details>')
+        >>> MP.xmlStaffTuningToPitches(mxDetails)
+        [<music21.pitch.Pitch E-2>, <music21.pitch.Pitch A-2>]
+
+        AI-assisted (Claude).
+        '''
+        stringPitches: list[pitch.Pitch] = []
+        try:
+            for mxTuning in sorted(mxDetails.findall('staff-tuning'),
+                                   key=lambda mx: int(mx.get('line', 0))):
+                p = pitch.Pitch(strippedText(mxTuning.find('tuning-step')))
+                p.octave = int(strippedText(mxTuning.find('tuning-octave')))
+                if alter := float(strippedText(mxTuning.find('tuning-alter')) or 0):
+                    p.accidental = pitch.Accidental(alter)
+                stringPitches.append(p)
+        except (ValueError, pitch.PitchException, pitch.AccidentalException) as e:
+            warnings.warn(
+                f'Ignoring an incorrect staff-tuning: {e}',
+                MusicXMLWarning,
+                stacklevel=2,
+            )
+            return []
+        return stringPitches
 
     def xmlStaffLayoutFromStaffDetails(
         self,
@@ -6524,7 +6638,7 @@ class MeasureParser(XMLParserBase):
                     MusicXMLWarning,
                     stacklevel=2,
                 )
-        # TODO: staff-tuning*
+        # staff-tuning* belongs to the instrument: see xmlStaffTuningToPitches
         # TODO: capo
         seta(stl, mxDetails, 'staff-size', transform=_floatOrIntStr)
         # TODO: musicxml 4: staff-size has a scaling attribute for the notation

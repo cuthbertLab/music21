@@ -1112,6 +1112,70 @@ class Test(unittest.TestCase):
         staffLines = [sl.staffLines for sl in s[layout.StaffLayout]]
         self.assertEqual(staffLines, [1])
 
+    def tabScore(self, *measureAttributes: str):
+        '''
+        A tablature part named "Lute" with these <attributes> in each measure
+        '''
+        from music21 import converter
+        note_tag = ('<note><pitch><step>A</step><octave>3</octave></pitch>'
+                    '<duration>4</duration><type>whole</type></note>')
+        measures = ''.join(
+            f'<measure number="{i}"><attributes>{attributes}</attributes>{note_tag}</measure>'
+            for i, attributes in enumerate(measureAttributes, start=1)
+        )
+        return converter.parseData(
+            '<score-partwise version="4.0"><part-list>'
+            '<score-part id="P1"><part-name>Lute</part-name></score-part></part-list>'
+            f'<part id="P1">{measures}</part></score-partwise>',
+            format='musicxml')
+
+    @staticmethod
+    def staffDetails(*tunings: tuple[int, str, str, int]) -> str:
+        '''
+        Each tuning is line, step, alter (as written), octave
+        '''
+        out = ''
+        for line, step, alter, octave in tunings:
+            mxAlter = f'<tuning-alter>{alter}</tuning-alter>' if alter else ''
+            out += (f'<staff-tuning line="{line}"><tuning-step>{step}</tuning-step>{mxAlter}'
+                    f'<tuning-octave>{octave}</tuning-octave></staff-tuning>')
+        return f'<staff-details>{out}</staff-details>'
+
+    def testStaffTuning(self):
+        # out of order, with a flat and an explicit natural
+        s = self.tabScore(
+            '<divisions>1</divisions><clef><sign>TAB</sign><line>5</line></clef>'
+            + self.staffDetails((2, 'A', '-1', 2), (1, 'E', '0', 2), (3, 'D', '', 3))
+        )
+        inst = s[instrument.Instrument].first()
+        self.assertIsInstance(inst, instrument.StringInstrument)
+        self.assertEqual(inst.stringPitches,
+                         [pitch.Pitch('E2'), pitch.Pitch('A-2'), pitch.Pitch('D3')])
+        # nothing but the tuning is invented
+        self.assertEqual(inst.partName, 'Lute')
+        self.assertIsNone(inst.instrumentName)
+        self.assertIsNone(inst.midiProgram)
+
+    def testStaffTuningChange(self):
+        low = self.staffDetails((1, 'D', '', 2), (2, 'A', '', 2))
+        high = self.staffDetails((1, 'E', '', 2), (2, 'A', '', 2))
+        transpose = '<transpose><chromatic>-2</chromatic></transpose>'
+        s = self.tabScore('<divisions>1</divisions>' + high, high, low + transpose, low)
+        instruments = s.parts.first()[instrument.Instrument]
+        # restating a tuning adds no instrument; retuning and transposing at once adds only one
+        self.assertEqual(
+            [(i.offset, [p.nameWithOctave for p in i.stringPitches]) for i in instruments],
+            [(0.0, ['E2', 'A2']), (8.0, ['D2', 'A2'])])
+        self.assertIsNone(instruments[0].transposition)
+        self.assertEqual(instruments[1].transposition.semitones, -2)
+
+    def testStaffTuningInvalid(self):
+        details = self.staffDetails((1, 'E', '', 2), (2, '', '', 2))
+        with self.assertWarnsRegex(MusicXMLWarning, 'staff-tuning'):
+            s = self.tabScore('<divisions>1</divisions>' + details)
+        self.assertEqual(s[instrument.Instrument].first().stringPitches, [])
+        self.assertEqual(len(s[note.Note]), 1)
+
     def testCountDynamics(self):
         '''
         good test of both dynamics and a PartStaff.

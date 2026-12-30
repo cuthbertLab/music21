@@ -33,6 +33,7 @@ from music21 import style
 from music21 import tempo
 
 from music21.musicxml import helpers
+from music21.musicxml import testFiles
 from music21.musicxml import testPrimitive
 from music21.musicxml.m21ToXml import (
     GeneralObjectExporter, MeasureExporter, ScoreExporter,
@@ -525,6 +526,71 @@ class Test(unittest.TestCase):
             {'Electric Piano', 'Voice', 'Electric Organ', 'Piano'}
         )
         self.assertEqual(len(tree.findall('.//measure/note/instrument')), 6)
+
+    def tunings(self, root) -> list[tuple[str, list[str]]]:
+        '''
+        Number of each measure with a <staff-tuning>, and the step, alter, and octave
+        (D-flat 2 is 'D-12') of each line.
+        '''
+        out = []
+        for mxMeasure in root.findall('.//measure'):
+            pitches = [''.join(el.text for el in mxTuning)
+                       for mxTuning in mxMeasure.findall('attributes/staff-details/staff-tuning')]
+            if pitches:
+                out.append((mxMeasure.get('number'), pitches))
+        return out
+
+    def testStaffTuning(self):
+        standard = ['E2', 'A2', 'D3', 'G3', 'B3', 'E4']
+        dropDFlat = instrument.Guitar()
+        dropDFlat.stringPitches = ['D-2', 'A2', 'D3', 'G3', 'B3', 'E4']
+
+        p = stream.Part([
+            stream.Measure([note.Note('A3', type='whole')], number=i) for i in range(1, 5)
+        ])
+        p.insert(0, instrument.Guitar())
+        p.insert(8, dropDFlat)
+        p.measure(1).insert(0, clef.TabClef())
+        # repeating the clef does not repeat the tuning
+        p.measure(2).insert(0, clef.TabClef())
+        root = self.getET(p)
+        self.assertEqual(self.tunings(root),
+                         [('1', standard), ('3', ['D-12'] + standard[1:])])
+        self.assertEqual([el.text for el in root.findall('.//staff-lines')], ['6', '6'])
+
+        # the staff's own number of lines is kept, and comes first
+        p.measure(1).insert(0, layout.StaffLayout(staffLines=7))
+        mxDetails = self.getET(p).find('.//staff-details')
+        self.assertEqual([el.tag for el in mxDetails], ['staff-lines'] + ['staff-tuning'] * 6)
+        self.assertEqual(mxDetails.find('staff-lines').text, '7')
+
+    def testStaffTuningOnlyOnTablature(self):
+        for inst, clefObj in ((instrument.Guitar(), clef.Treble8vbClef()),
+                              (instrument.Lute(), clef.TabClef()),
+                              (instrument.Flute(), clef.TabClef())):
+            p = stream.Part([inst, clefObj, note.Note('A4', type='whole')])
+            self.assertIsNone(self.getET(p).find('.//staff-details'), inst)
+
+    def testStaffTuningChangeOnSecondStaff(self):
+        dropD = instrument.Guitar()
+        dropD.stringPitches = ['D2', 'A2', 'D3', 'G3', 'B3', 'E4']
+        staves = []
+        for clefObj in (clef.Treble8vbClef(), clef.TabClef()):
+            staves.append(stream.PartStaff([
+                stream.Measure([clefObj, note.Note('A3', type='whole')], number=1),
+                stream.Measure([note.Note('A3', type='whole')], number=2),
+            ]))
+            staves[-1].insert(0, instrument.Guitar())
+            staves[-1].insert(4, copy.deepcopy(dropD))
+        s = stream.Score([*staves, layout.StaffGroup(staves)])
+        mxMeasure2 = self.getET(s).findall('.//measure')[1]
+        self.assertEqual([el.get('number') for el in mxMeasure2.findall('.//staff-details')],
+                         ['2'])
+
+    def testStaffTuningRoundTrip(self):
+        s = converter.parse(testFiles.tabTest)
+        self.assertEqual(self.tunings(self.getET(s)),
+                         [('0', ['E2', 'A2', 'D3', 'G3', 'B3', 'E4'])])
 
     def testExportIdOfMeasure(self):
         ''' Check that id of measure are exported
