@@ -105,6 +105,17 @@ class NetworkWalkStep:
 
 
 @dataclasses.dataclass
+class NetworkNeighbors:
+    '''
+    The steps of a realized network around a pitch: any that sound it, and the
+    steps just below and just above it.
+    '''
+    matches: list[NetworkWalkStep]
+    below: NetworkWalkStep|None = None
+    above: NetworkWalkStep|None = None
+
+
+@dataclasses.dataclass
 class NetworkWalkPath:
     '''
     An ascending walk from one start, kept so later calls can extend it.
@@ -826,14 +837,14 @@ class IntervalNetwork:
 
     # --------------------------------------------------------------------------
     # for weighted selection of nodes
-    def weightedSelection(
+    def weightedSelection[EdgeOrStep: (Edge, NetworkWalkStep)](
         self,
-        edges: list[Edge],
+        edges: list[EdgeOrStep],
         nodes: list[Node]
-    ) -> tuple[Edge, Node]:
+    ) -> tuple[EdgeOrStep, Node]:
         '''
         Perform weighted random selection on a parallel list of
-        edges and corresponding nodes.
+        edges (or steps) and corresponding nodes.
 
         >>> n1 = scale.intervalNetwork.Node(id=1, degree=1, weight=1000000)
         >>> n2 = scale.intervalNetwork.Node(id=2, degree=1, weight=1)
@@ -1241,12 +1252,28 @@ class IntervalNetwork:
         else:
             pitchOriginObj = pitchOrigin
 
-        nodeId, p = self._nodeAndPitchAt(pitchReference,
-                                         nodeName,
-                                         pitchOriginObj,
-                                         direction=direction,
-                                         getNeighbor=getNeighbor)
-        n = self.nodes[nodeId]
+        neighbors = self.getNeighbors(pitchReference,
+                                      nodeName,
+                                      pitchOriginObj,
+                                      direction=direction,
+                                      returnCachedPitches=True)
+        matches = neighbors.matches
+        start: NetworkWalkStep|None = None
+        if len(matches) == 1:
+            start = matches[0]
+        elif matches:
+            start, unused_node = self.weightedSelection(
+                matches, [self.nodes[step.nodeId] for step in matches])
+        elif getNeighbor == Direction.DESCENDING:
+            start = neighbors.below
+        elif getNeighbor:
+            start = neighbors.above
+        if start is None:
+            raise IntervalNetworkException(
+                'Could not find a pitch for the requested node degree')
+
+        p = start.realizedPitch
+        n = self.nodes[start.nodeId]
         pCollect: pitch.Pitch|None = None
         for i in range(stepSize):
             postEdge, postNode = self.getNext(n, direction)
@@ -1271,119 +1298,111 @@ class IntervalNetwork:
 
         return pCollect
 
-    def _nodeAndPitchAt(
+    def realizeAround(
         self,
         pitchReference: pitch.Pitch|str,
         nodeName: Node|int|Terminus|None,
-        pitchOrigin: pitch.Pitch,
+        pitchTarget: pitch.Pitch|str,
         *,
-        direction: Direction,
-        getNeighbor: bool|Direction,
-    ) -> tuple[Terminus|int, pitch.Pitch]:
+        direction: Direction = Direction.ASCENDING,
+        returnCachedPitches: bool = False,
+    ) -> list[NetworkWalkStep]:
         '''
-        Return the node that `nextPitch` steps from and its pitch.
+        Realize the part of the network around `pitchTarget`: an octave either side,
+        or the widest edge if that is wider, so its neighbors are always included.
 
-        The node is the one sounding `pitchOrigin` (a weighted choice if several
-        do), or else its neighbor above, or below if `getNeighbor` is
-        Direction.DESCENDING.  Its pitch is the one nearest `pitchOrigin`: at or
-        below it when stepping up from a match or down from a lower neighbor,
-        otherwise at or above it.
+        Which notes in a stack of fifths on a cello's low C are within an octave of A4?
 
-        One node can stand for several pitch classes (a cycle of major thirds is
-        one edge, so D, F# and A# after the first D are all its high terminus),
-        so the node and its pitch are both read off one realization around the
-        origin.
+        >>> net = scale.intervalNetwork.IntervalNetwork(['P5'])
+        >>> for step in net.realizeAround('c2', 1, 'a4'):
+        ...     print(step.realizedPitch, step.nodeId)
+        A3 Terminus.HIGH
+        E4 Terminus.HIGH
+        B4 Terminus.HIGH
+        F#5 Terminus.HIGH
+
+        One node can stand for several pitch classes, as here, so each node id comes
+        with its pitch.
+
+        If `returnCachedPitches` is True, the pitches are the network's own cached ones
+        and not copies.  This is faster, but changing one in any way will corrupt later
+        results.
+
+        * New in v11.
 
         AI-assisted (Claude).
         '''
-        originPs = pitchOrigin.ps
-        span = self._searchSpan()
-        minPitch = pitch.Pitch()
-        minPitch.ps = originPs - span
-        maxPitch = pitch.Pitch()
-        maxPitch.ps = originPs + span
-        realizedPitches, realizedNodes = self.realize(pitchReference,
-                                                      nodeName,
-                                                      minPitch=minPitch,
-                                                      maxPitch=maxPitch,
-                                                      direction=direction)
-        realizedPs = [p.ps for p in realizedPitches]
-        nodeId, atOrBelow = self._startNode(realizedPs,
-                                            realizedNodes,
-                                            originPs,
-                                            direction=direction,
-                                            getNeighbor=getNeighbor)
-
-        nodeIndices = [i for i, realizedNode in enumerate(realizedNodes)
-                       if realizedNode == nodeId]
-        found: int|None
-        if atOrBelow:
-            found = max((i for i in nodeIndices if realizedPs[i] <= originPs),
-                        key=realizedPs.__getitem__, default=None)
+        if isinstance(pitchTarget, str):
+            targetPs = pitch.Pitch(pitchTarget).ps
         else:
-            found = min((i for i in nodeIndices if realizedPs[i] >= originPs),
-                        key=realizedPs.__getitem__, default=None)
-        if nodeId is None or found is None:
-            raise IntervalNetworkException(
-                'Could not find a pitch for the requested node degree')
-        return nodeId, realizedPitches[found]
+            targetPs = pitchTarget.ps
+        widestEdge = max((abs(e.interval.semitones) for e in self.edges.values()), default=0)
+        span = max(12, math.ceil(widestEdge))
+        realizedPitches, realizedNodes = self.realize(
+            pitchReference,
+            nodeName,
+            minPitch=pitch.Pitch(ps=targetPs - span),
+            maxPitch=pitch.Pitch(ps=targetPs + span),
+            direction=direction)
+        if not returnCachedPitches:
+            realizedPitches = copy.deepcopy(realizedPitches)
+        return [NetworkWalkStep(p, nId) for p, nId in zip(realizedPitches, realizedNodes)]
 
-    def _startNode(
+    def getNeighbors(
         self,
-        realizedPs: list[float],
-        realizedNodes: list[Terminus|int],
-        originPs: float,
+        pitchReference: pitch.Pitch|str,
+        nodeName: Node|int|Terminus|None,
+        pitchTarget: pitch.Pitch|str,
         *,
-        direction: Direction,
-        getNeighbor: bool|Direction,
-    ) -> tuple[Terminus|int|None, bool]:
+        direction: Direction = Direction.ASCENDING,
+        returnCachedPitches: bool = False,
+    ) -> NetworkNeighbors:
         '''
-        Return the node id `nextPitch` starts from, given a realization's pitch
-        space values and node ids, and whether its pitch is to be found at or
-        below `originPs` rather than at or above it.
+        Return the steps of the network that sound `pitchTarget` and the steps just
+        below and just above it, each with its pitch and node id.
+
+        What could a stray F#5 in C major be corrected to?
+
+        >>> edgeList = ['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2']
+        >>> net = scale.intervalNetwork.IntervalNetwork(edgeList)
+        >>> neighbors = net.getNeighbors('c4', 1, 'f#5')
+        >>> neighbors.matches
+        []
+        >>> neighbors.below
+        NetworkWalkStep(realizedPitch=<music21.pitch.Pitch F5>, nodeId=2)
+        >>> neighbors.above
+        NetworkWalkStep(realizedPitch=<music21.pitch.Pitch G5>, nodeId=3)
+
+        For `returnCachedPitches`, see
+        :meth:`~music21.scale.intervalNetwork.IntervalNetwork.realizeAround`.
+
+        * New in v11.
 
         AI-assisted (Claude).
         '''
-        matchedIds: list[Terminus|int] = []
-        lowId: Terminus|int|None = None
-        highId: Terminus|int|None = None
-        for ps, realizedNode in zip(realizedPs, realizedNodes):
-            if ps == originPs:
-                if realizedNode not in matchedIds:
-                    matchedIds.append(realizedNode)
-            elif highId is None:
-                if ps < originPs:
-                    lowId = realizedNode
+        if isinstance(pitchTarget, str):
+            pitchTargetObj = pitch.Pitch(pitchTarget)
+        else:
+            pitchTargetObj = pitchTarget
+        targetPs = pitchTargetObj.ps
+
+        neighbors = NetworkNeighbors([])
+        for step in self.realizeAround(pitchReference, nodeName, pitchTargetObj,
+                                       direction=direction,
+                                       returnCachedPitches=True):
+            ps = step.realizedPitch.ps
+            if ps == targetPs:
+                if step.nodeId not in [match.nodeId for match in neighbors.matches]:
+                    neighbors.matches.append(step)
+            elif neighbors.above is None:
+                # some networks double back (RagMarwa), so stop at the first step above
+                if ps < targetPs:
+                    neighbors.below = step
                 else:
-                    highId = realizedNode
-
-        if len(matchedIds) == 1:
-            return matchedIds[0], (direction == Direction.ASCENDING)
-        if matchedIds:
-            chosenId = common.weightedSelection(t.cast('list[int]', matchedIds),
-                                                [self.nodes[x].weight for x in matchedIds])
-            return chosenId, (direction == Direction.ASCENDING)
-        if getNeighbor not in (True, Direction.ASCENDING, Direction.DESCENDING, Direction.BI):
-            return None, False
-        if getNeighbor == Direction.DESCENDING:
-            return lowId, True
-        return highId, False
-
-    def _searchSpan(self) -> int:
-        '''
-        Return how many semitones either side of a pitch to realize so that
-        its neighbors on the network are included: an octave, or the widest
-        edge if that is wider.
-
-        >>> net = scale.intervalNetwork.IntervalNetwork(['M2', 'M2', 'm2'])
-        >>> net._searchSpan()
-        12
-        >>> net = scale.intervalNetwork.IntervalNetwork(['m10'])
-        >>> net._searchSpan()
-        15
-        '''
-        widest = max((abs(e.interval.semitones) for e in self.edges.values()), default=0)
-        return max(12, math.ceil(widest))
+                    neighbors.above = step
+        if not returnCachedPitches:
+            neighbors = copy.deepcopy(neighbors)
+        return neighbors
 
     # TODO: need to collect intervals as well
 
@@ -2337,15 +2356,6 @@ class IntervalNetwork:
         '''
         # TODO: this always takes the first: need to add weighted selection
 
-        nodeObj: Node
-        if nodeId is None:  # assume first
-            nodeObj = self.terminusLowNodes[0]
-        else:
-            nodeObj = t.cast(list[Node], self.nodeNameToNodes(nodeId))[0]
-
-        # environLocal.printDebug(['getRelativeNodeId', 'result of nodeNameToNodes',
-        #   self.nodeNameToNodes(nodeName)])
-
         if isinstance(pitchTarget, str):
             pitchTargetObj = pitch.Pitch(pitchTarget)
         elif isinstance(pitchTarget, note.Note):
@@ -2353,35 +2363,15 @@ class IntervalNetwork:
         else:
             pitchTargetObj = pitchTarget
 
-        octaveWasImplicit = pitchTargetObj.octaveIsImplicit
-        pitchTargetObj.octaveIsImplicit = False
-
-        span = self._searchSpan()
-        minPitch = pitchTargetObj.transpose(-span, inPlace=False)
-        maxPitch = pitchTargetObj.transpose(span, inPlace=False)
-
-        realizedPitches, realizedNodes = self.realize(pitchReference,
-                                                      nodeObj,
-                                                      minPitch=minPitch,
-                                                      maxPitch=maxPitch,
-                                                      direction=direction)
-
-        # environLocal.printDebug(['getRelativeNodeId()', 'nodeObj', nodeObj,
-        #    'realizedPitch', realizedPitch, 'realizedNode', realizedNode])
-
         post: list[Terminus|int] = []  # collect more than one
-        for realizedPitch, realizedNode in zip(realizedPitches, realizedNodes):
-            # environLocal.printDebug(['getRelativeNodeId', 'comparing',
-            #   realizedPitch[i], realizedNode[i]])
-
+        for step in self.realizeAround(pitchReference, nodeId, pitchTargetObj,
+                                       direction=direction,
+                                       returnCachedPitches=True):
             # comparison of attributes, not object
             if (getattr(pitchTargetObj, comparisonAttribute)
-                    == getattr(realizedPitch, comparisonAttribute)):
-                if realizedNode not in post:  # may be more than one match
-                    post.append(realizedNode)
-
-        if octaveWasImplicit:
-            pitchTargetObj.octaveIsImplicit = True
+                    == getattr(step.realizedPitch, comparisonAttribute)):
+                if step.nodeId not in post:  # may be more than one match
+                    post.append(step.nodeId)
 
         if not post:
             return None
@@ -2414,41 +2404,19 @@ class IntervalNetwork:
         (5, Terminus.HIGH)
         '''
         # TODO: this takes the first, need to add probabilistic selection
-        nodeId: Node
-        if nodeName is None:  # assume first
-            nodeId = self.terminusLowNodes[0]
-        else:
-            nodeId = t.cast(list[Node], self.nodeNameToNodes(nodeName))[0]
-
         if isinstance(pitchTarget, str):
             pitchTargetObj = pitch.Pitch(pitchTarget)
         else:
             pitchTargetObj = pitchTarget
 
-        # don't alter permanently, in case a Pitch object was passed in.
-        octaveWasImplicit = pitchTargetObj.octaveIsImplicit
-        pitchTargetObj.octaveIsImplicit = False
-        span = self._searchSpan()
-        minPitch = pitchTargetObj.transpose(-span, inPlace=False)
-        maxPitch = pitchTargetObj.transpose(span, inPlace=False)
-
-        realizedPitches, realizedNodes = self.realize(pitchReference,
-                                                      nodeId,
-                                                      minPitch=minPitch,
-                                                      maxPitch=maxPitch,
-                                                      direction=direction)
-
         lowNeighbor = None
-        highNeighbor = None
-        for realizedPitch, realizedNode in zip(realizedPitches, realizedNodes):
-            if pitchTargetObj.ps < realizedPitch.ps:
-                highNeighbor = realizedNode
-                # low neighbor may be a previously-encountered pitch
-                return lowNeighbor, highNeighbor
-            lowNeighbor = realizedNode
-
-        if octaveWasImplicit:
-            pitchTargetObj.octaveIsImplicit = True
+        for step in self.realizeAround(pitchReference, nodeName, pitchTargetObj,
+                                       direction=direction,
+                                       returnCachedPitches=True):
+            if pitchTargetObj.ps < step.realizedPitch.ps:
+                return lowNeighbor, step.nodeId
+            # low neighbor may be a previously-encountered pitch
+            lowNeighbor = step.nodeId
         return None
 
     def getRelativeNodeDegree(

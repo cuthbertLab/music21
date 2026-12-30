@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 from music21 import common
+from music21 import pitch
 from music21 import scale
 from music21.scale.intervalNetwork import Terminus, Direction, IntervalNetwork
 
@@ -675,6 +676,52 @@ class Test(unittest.TestCase):
             with mock.patch.object(net, 'realize', wraps=net.realize) as realize:
                 self.assertEqual(str(net.nextPitch('c4', 1, origin)), 'E4')
             self.assertEqual(realize.call_count, 1)
+
+    def testNextPitchWeightedNodeAlwaysHasPitch(self):
+        '''
+        The blues scale chooses its path at random: the node that nextPitch starts
+        from must be on the path its pitch is read from.
+
+        AI-assisted (Claude).
+        '''
+        sc = scale.WeightedHexatonicBlues('c4')
+        for unused_counter in range(100):
+            self.assertIsNotNone(sc.nextPitch('f#4'))
+
+    def testGetNeighborNodeIdsKeepsImplicitOctave(self):
+        net = IntervalNetwork(['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2'])
+        p = pitch.Pitch('b-')
+        self.assertEqual(net.getNeighborNodeIds('c4', 1, p), (4, 5))
+        self.assertTrue(p.octaveIsImplicit)
+
+    def testNeighborsNotReusePitchInstances(self):
+        net = IntervalNetwork(['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2'])
+        net.getNeighbors('c4', 1, 'f#4').below.realizedPitch.octave = 1
+        for step in net.realizeAround('c4', 1, 'f#4'):
+            step.realizedPitch.octave = 1
+        below = net.getNeighbors('c4', 1, 'f#4').below.realizedPitch
+        self.assertEqual(str(below), 'F4')
+
+        cached = net.getNeighbors('c4', 1, 'f#4', returnCachedPitches=True).below.realizedPitch
+        cachedAgain = net.getNeighbors('c4', 1, 'f#4', returnCachedPitches=True).below.realizedPitch
+        self.assertIsNot(below, cached)
+        self.assertIs(cached, cachedAgain)
+
+    def testGetNeighborsDoublingBack(self):
+        '''
+        RagMarwa descends D-, C, D-, B, so two nodes sound D-, and below E
+        is the D- that leads to C.
+
+        AI-assisted (Claude).
+        '''
+        sc = scale.RagMarwa('c4')
+        net = sc.abstract._net
+        neighbors = net.getNeighbors('c4', 1, 'd-4', direction=Direction.DESCENDING)
+        self.assertEqual([step.nodeId for step in neighbors.matches], [6, 11])
+        neighbors = net.getNeighbors('c4', 1, 'e-4', direction=Direction.DESCENDING)
+        self.assertEqual(neighbors.below.nodeId, 11)
+        self.assertEqual(str(sc.nextPitch('e-4', Direction.DESCENDING,
+                                          getNeighbor=Direction.DESCENDING)), 'C4')
 
 
 # ------------------------------------------------------------------------------
