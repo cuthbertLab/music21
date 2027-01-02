@@ -5,7 +5,7 @@
 # Authors:      Christopher Ariza
 #               Michael Scott Asato Cuthbert
 #
-# Copyright:    Copyright © 2009-2024 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2027 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 from __future__ import annotations
@@ -64,6 +64,7 @@ TECHNICAL_MARKS = OrderedDict([('up-bow', articulations.UpBow),
                                ('double-tongue', articulations.DoubleTongue),
                                ('triple-tongue', articulations.TripleTongue),
                                ('stopped', articulations.Stopped),
+                               ('open', articulations.Open),
                                ('snap-pizzicato', articulations.SnapPizzicato),
                                ('string', articulations.StringIndication),
                                # hammer-on and pull-off not implemented because handled

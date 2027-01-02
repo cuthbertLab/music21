@@ -706,6 +706,32 @@ class Test(unittest.TestCase):
         self.assertIsNone(tree.find('.//string'))
         self.assertIsNone(tree.find('.//other-technical'))
 
+    def testSnapPizzicatoAndOpen(self):
+        '''
+        A snap pizzicato is written as <snap-pizzicato> (and not as a plain
+        pizzicato), so it reads back as one SnapPizzicato; Open is written as
+        <open>.
+
+        AI-assisted (Claude).
+        '''
+        n = note.Note('D2')
+        n.articulations.append(articulations.SnapPizzicato())
+        n2 = note.Note('G2')
+        n2.articulations.append(articulations.Open())
+        s = stream.Stream([n, n2])
+        tree = self.getET(s)
+        mxNotes = tree.findall('.//note')
+        self.assertIsNotNone(mxNotes[0].find('notations/technical/snap-pizzicato'))
+        self.assertIsNone(mxNotes[0].get('pizzicato'))
+        self.assertIsNotNone(mxNotes[1].find('notations/technical/open'))
+
+        back = converter.parse(self.getXml(s), format='musicxml')
+        backNotes = list(back.recurse().notes)
+        self.assertEqual([type(a) for a in backNotes[0].articulations],
+                         [articulations.SnapPizzicato])
+        self.assertEqual([type(a) for a in backNotes[1].articulations],
+                         [articulations.Open])
+
     def testMeasurePadding(self):
         s = stream.Score([converter.parse('tinyNotation: 4/4 c4')])
         s[stream.Measure].first().paddingLeft = 2.0
