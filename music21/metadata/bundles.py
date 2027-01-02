@@ -1294,10 +1294,13 @@ class MetadataBundle(prebase.ProtoM21Object):
             if not sourcePath.is_absolute():
                 sourcePath = common.getCorpusFilePath() / sourcePath
 
-            if not sourcePath.exists():
+            # Do not cache missing paths as validated: every entry sharing
+            # one (e.g. the tunes and whole-file entry of an ABC tunebook)
+            # must be invalidated.
+            if sourcePath.exists():
+                validatedPaths.add(metadataEntry.sourcePath)
+            else:
                 invalidatedKeys.append(key)
-
-            validatedPaths.add(metadataEntry.sourcePath)
         for key in invalidatedKeys:
             del self._metadataEntries[key]
         message = f'MetadataBundle: finished validating in {timer} seconds.'

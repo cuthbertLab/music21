@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import pathlib
 import re
+import tempfile
 import typing as t
 import unittest
 
@@ -666,6 +668,44 @@ class Test(unittest.TestCase):
         missing = [name for name in metadata.properties.ALL_LEGAL_ATTRIBUTES
                    if not hasattr(md, name)]
         self.assertEqual(missing, [])
+
+    def testMetadataBundleValidateMultiTune(self):
+        twoTunes = (
+            'X:1\nT:Tune One\nM:4/4\nL:1/4\nK:C\nC D E F |]\n\n'
+            'X:2\nT:Tune Two\nM:4/4\nL:1/4\nK:G\nG A B c |]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = pathlib.Path(tmpdir) / 'tunes.abc'
+            path.write_text(twoTunes, encoding='utf-8')
+            bundle = metadata.bundles.MetadataBundle('temp')
+            bundle.addFromPaths(
+                [path],
+                parseUsingCorpus=False,
+                useMultiprocessing=False,
+                storeOnDisk=False,
+            )
+            self.assertEqual(len(bundle), 3)
+            path.unlink()
+            self.assertEqual(bundle.validate(), 3)
+            self.assertEqual(len(bundle), 0)
+
+    def testMetadataCachingJobMultiTuneCorpusName(self):
+        twoTunes = (
+            'X:1\nT:Tune One\nM:4/4\nL:1/4\nK:C\nC D E F |]\n\n'
+            'X:2\nT:Tune Two\nM:4/4\nL:1/4\nK:G\nG A B c |]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = pathlib.Path(tmpdir) / 'tunes.abc'
+            path.write_text(twoTunes, encoding='utf-8')
+            job = metadata.caching.MetadataCachingJob(
+                path,
+                parseUsingCorpus=False,
+                corpusName='core',
+            )
+            results, errors = job.run()
+            self.assertEqual(errors, ())
+            self.assertEqual(len(results), 3)
+            self.assertEqual({result.corpusName for result in results}, {'core'})
 
 
 # -----------------------------------------------------------------------------
