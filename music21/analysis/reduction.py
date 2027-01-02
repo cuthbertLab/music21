@@ -698,10 +698,12 @@ class PartReduction:
                 pass
             elif not common.isIterable(targets):
                 targets = [targets]
+            if not targets:  # nothing to average
+                return 0.0
             summation = 0
             for e in targets:  # a Stream
                 summation += e.volumeScalar  # for dynamics
-            return summation / len(target)
+            return summation / len(targets)
 
         # supply function to convert one or more targets to number
         if targetToWeight is None:
@@ -1233,16 +1235,16 @@ class Test(unittest.TestCase):
         pr = analysis.reduction.PartReduction(s, normalize=False)
         pr.process()
         match = pr.getGraphHorizontalBarWeightedData()
-        target = [(0, [[0.0, 1.0, 0.07857142857142858, '#666666'],
-                       [1.0, 3.0, 0.09999999999999999, '#666666'],
-                       [4.0, 2.0, 0.05, '#666666'],
-                       [6.0, 4.0, 0.12142857142857143, '#666666'],
-                       [10.0, 2.0, 0.07857142857142858, '#666666']]),
-                  (1, [[0.0, 1.0, 0.07857142857142858, '#666666'],
-                       [1.0, 3.0, 0.09999999999999999, '#666666'],
-                       [4.0, 2.0, 0.05, '#666666'],
-                       [6.0, 4.0, 0.12142857142857143, '#666666'],
-                       [10.0, 2.0, 0.07857142857142858, '#666666']])]
+        target = [(0, [[0.0, 1.0, 0.55, '#666666'],
+                       [1.0, 3.0, 0.7, '#666666'],
+                       [4.0, 2.0, 0.35, '#666666'],
+                       [6.0, 4.0, 0.85, '#666666'],
+                       [10.0, 2.0, 0.55, '#666666']]),
+                  (1, [[0.0, 1.0, 0.55, '#666666'],
+                       [1.0, 3.0, 0.7, '#666666'],
+                       [4.0, 2.0, 0.35, '#666666'],
+                       [6.0, 4.0, 0.85, '#666666'],
+                       [10.0, 2.0, 0.55, '#666666']])]
 
         self._matchWeightedData(match, target)
 
@@ -1321,14 +1323,34 @@ class Test(unittest.TestCase):
         pr.process()
         match = pr.getGraphHorizontalBarWeightedData()
 
-        target = [(0, [[0.0, 2.0, 0.05, '#666666'],
-                       [2.0, 4.0, 0.1285714285714286, '#666666'],
-                       [6.0, 2.0, 0.0214285714286, '#666666']]),
-                  (1, [[0.0, 1.0, 0.05, '#666666'],
-                       [1.0, 1.0, 0.1285714285714286, '#666666'],
-                       [2.0, 6.0, 0.0214285714286, '#666666']])]
+        target = [(0, [[0.0, 2.0, 0.35, '#666666'],
+                       [2.0, 4.0, 0.9, '#666666'],
+                       [6.0, 2.0, 0.15, '#666666']]),
+                  (1, [[0.0, 1.0, 0.35, '#666666'],
+                       [1.0, 1.0, 0.9, '#666666'],
+                       [2.0, 6.0, 0.15, '#666666']])]
 
         self._matchWeightedData(match, target)
+
+
+    def testPartReductionAveragesMultipleDynamics(self):
+        '''
+        More than one target in a span is averaged, not summed.
+        '''
+        from music21 import analysis
+        from music21 import dynamics
+        p = stream.Part()
+        p.id = 'solo'
+        p.append(note.Note(quarterLength=4))
+        p.insert(0, dynamics.Dynamic('p'))  # volumeScalar 0.35
+        p.insert(2, dynamics.Dynamic('f'))  # volumeScalar 0.7
+        p.makeMeasures(inPlace=True)
+        s = stream.Score([p])
+
+        pr = analysis.reduction.PartReduction(s, segmentByTarget=False, normalize=False)
+        pr.process()
+        target = [('solo', [[0.0, 4.0, (0.35 + 0.7) / 2, '#666666']])]
+        self._matchWeightedData(pr.getGraphHorizontalBarWeightedData(), target)
 
 
     def testPartReductionD(self):
@@ -1424,12 +1446,12 @@ class Test(unittest.TestCase):
                                               segmentByTarget=False, normalize=False)
         pr.process()
         target = pr.getGraphHorizontalBarWeightedData()
-        match = [(0, [[0.0, 4.0, 0.178571428571, '#666666'],
-                      [4.0, 4.0, 0.0214285714286, '#666666'],
-                      [8.0, 4.0, 0.0214285714286, '#666666']]),
-                 (1, [[0.0, 4.0, 0.178571428571, '#666666'],
-                      [4.0, 4.0, 0.07857142857142858, '#666666'],
-                      [8.0, 4.0, 0.07857142857142858, '#666666']])]
+        match = [(0, [[0.0, 4.0, 0.625, '#666666'],
+                      [4.0, 4.0, 0.15, '#666666'],
+                      [8.0, 4.0, 0.15, '#666666']]),
+                 (1, [[0.0, 4.0, 0.625, '#666666'],
+                      [4.0, 4.0, 0.55, '#666666'],
+                      [8.0, 4.0, 0.55, '#666666']])]
 
         self._matchWeightedData(match, target)
 
@@ -1437,14 +1459,14 @@ class Test(unittest.TestCase):
                                               segmentByTarget=True, normalize=False)
         pr.process()
         target = pr.getGraphHorizontalBarWeightedData()
-        match = [(0, [[0.0, 2.0, 0.05, '#666666'],
-                      [2.0, 2.0, 0.1285714285714286, '#666666'],
-                      [6.0, 2.0, 0.0214285714286, '#666666'],
-                      [10.0, 2.0, 0.0214285714286, '#666666']]),
-                 (1, [[0.0, 2.0, 0.07857142857142858, '#666666'],
-                      [2.0, 2.0, 0.1, '#666666'],
-                      [6.0, 2.0, 0.07857142857142858, '#666666'],
-                      [10.0, 2.0, 0.07857142857142858, '#666666']])]
+        match = [(0, [[0.0, 2.0, 0.35, '#666666'],
+                      [2.0, 2.0, 0.9, '#666666'],
+                      [6.0, 2.0, 0.15, '#666666'],
+                      [10.0, 2.0, 0.15, '#666666']]),
+                 (1, [[0.0, 2.0, 0.55, '#666666'],
+                      [2.0, 2.0, 0.7, '#666666'],
+                      [6.0, 2.0, 0.55, '#666666'],
+                      [10.0, 2.0, 0.55, '#666666']])]
         # from pprint import pprint as print
         # print(target)
         self._matchWeightedData(match, target)
@@ -1456,11 +1478,11 @@ class Test(unittest.TestCase):
         target = pr.getGraphHorizontalBarWeightedData()
         # print(target)
         match = [(0, [[0.0, 4.0, 1.0, '#666666'],
-                      [6.0, 2.0, 0.12, '#666666'],
-                      [10.0, 2.0, 0.12, '#666666']]),
+                      [6.0, 2.0, 0.24, '#666666'],
+                      [10.0, 2.0, 0.24, '#666666']]),
                  (1, [[0.0, 4.0, 1.0, '#666666'],
-                      [6.0, 2.0, 0.44, '#666666'],
-                      [10.0, 2.0, 0.44, '#666666']])]
+                      [6.0, 2.0, 0.88, '#666666'],
+                      [10.0, 2.0, 0.88, '#666666']])]
         self._matchWeightedData(match, target)
 
 
