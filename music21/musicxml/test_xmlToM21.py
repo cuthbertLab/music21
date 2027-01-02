@@ -2250,6 +2250,22 @@ class Test(unittest.TestCase):
             self.assertEqual(MP.xmlToRest(mxRest).stepShift, 0)
 
 
+    def testOpenTechnical(self):
+        '''
+        The MusicXML 4.0 <open> technical mark (a circle: brass open, or the
+        open-string circle as MuseScore writes it) becomes an Open articulation.
+
+        AI-assisted (Claude).
+        '''
+        MP = MeasureParser()
+        mxNote = self.EL('<note><pitch><step>G</step><octave>2</octave></pitch>'
+                         '<duration>1</duration><type>quarter</type>'
+                         '<notations><technical><open smufl="brassMuteOpen"/></technical>'
+                         '</notations></note>')
+        n = MP.xmlToSimpleNote(mxNote)
+        self.assertEqual([type(a) for a in n.articulations], [articulations.Open])
+
+
 if __name__ == '__main__':
     import music21
     music21.mainTest(Test)

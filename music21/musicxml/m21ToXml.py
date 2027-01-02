@@ -6,7 +6,7 @@
 #               Christopher Ariza
 #               Jacob Tyler Walls
 #
-# Copyright:    Copyright © 2010-26 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2010-27 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -4128,7 +4128,7 @@ class MeasureExporter(XMLExporterBase):
             mxNote.set('print-spacing', 'yes')
 
         for art in chordOrN.articulations:
-            if 'Pizzicato' in art.classes:
+            if 'Pizzicato' in art.classes and 'SnapPizzicato' not in art.classes:
                 mxNote.set('pizzicato', 'yes')
 
         if addChordTag:
@@ -5043,7 +5043,10 @@ class MeasureExporter(XMLExporterBase):
                     applicableArticulations.append(aObj)
 
         for aObj in applicableArticulations:
-            if isinstance(aObj, articulations.Pizzicato):
+            # a plain pizzicato is the pizzicato attribute of <note>;
+            # a snap pizzicato has its own technical mark
+            if (isinstance(aObj, articulations.Pizzicato)
+                    and not isinstance(aObj, articulations.SnapPizzicato)):
                 continue
             if isinstance(aObj, articulations.StringIndication) and aObj.number < 1:
                 continue

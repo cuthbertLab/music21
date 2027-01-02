@@ -5,7 +5,7 @@
 # Authors:      Michael Scott Asato Cuthbert
 #               Christopher Ariza
 #
-# Copyright:    Copyright © 2009-2013 Michael Scott Asato Cuthbert
+# Copyright:    Copyright © 2009-2027 Michael Scott Asato Cuthbert
 # License:      BSD, see license.txt
 # ------------------------------------------------------------------------------
 '''
@@ -654,6 +654,20 @@ class TripleTongue(TonguingIndication):
     pass
 
 class Stopped(WindIndication):
+    pass
+
+class Open(WindIndication):
+    '''
+    The circle marking a note played open: on brass the opposite of
+    :class:`Stopped`.  MusicXML writes it as <open>; some applications
+    (MuseScore) also use it for the open-string circle on string instruments.
+
+    >>> o = articulations.Open()
+    >>> o.name
+    'open'
+
+    * New in v11.
+    '''
     pass
 
 # -------------------------------
