@@ -196,6 +196,7 @@ class MetadataCachingJob:
         metadataEntry = metadata.bundles.MetadataEntry(
             sourcePath=self.cleanFilePath,
             metadataPayload=None,
+            corpusName=self.corpusName,
         )
         self.results.append(metadataEntry)
 
@@ -227,6 +228,7 @@ class MetadataCachingJob:
                     sourcePath=self.cleanFilePath,
                     number=score.metadata.number,
                     metadataPayload=richMetadata,
+                    corpusName=self.corpusName,
                 )
                 self.results.append(metadataEntry)
         except Exception as exception:  # pylint: disable=broad-exception-caught
