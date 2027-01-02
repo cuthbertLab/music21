@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from music21 import common
 from music21 import scale
@@ -662,6 +663,18 @@ class Test(unittest.TestCase):
         missing[0].octave = 7
         self.assertEqual(self.pitchOut(net.realizePitch('c4')),
                          '[C4, D4, E4, F4, G4, A4, B4, C5]')
+
+    def testNextPitchRealizesOnce(self):
+        '''
+        One realization gives the start node, its neighbor, and its pitch.
+
+        AI-assisted (Claude).
+        '''
+        net = IntervalNetwork(['M2', 'M2', 'm2', 'M2', 'M2', 'M2', 'm2'])
+        for origin in ('d4', 'c#4'):
+            with mock.patch.object(net, 'realize', wraps=net.realize) as realize:
+                self.assertEqual(str(net.nextPitch('c4', 1, origin)), 'E4')
+            self.assertEqual(realize.call_count, 1)
 
 
 # ------------------------------------------------------------------------------
